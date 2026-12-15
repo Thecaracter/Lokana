@@ -489,9 +489,10 @@ pub fn parse_cell_ref(cell: &str) -> Result<(u32, u32), String> {
 fn sheet_dims(sheet: &umya_spreadsheet::Worksheet) -> (u32, u32) {
     let mut max_row = 0u32;
     let mut max_col = 0u32;
-    for (col, row) in sheet.collection_to_hashmap().keys() {
-        max_col = max_col.max(*col);
-        max_row = max_row.max(*row);
+    for cell in sheet.cells() {
+        let coord = cell.get_coordinate();
+        max_col = max_col.max(coord.get_col_num());
+        max_row = max_row.max(coord.get_row_num());
     }
     (max_row, max_col)
 }
