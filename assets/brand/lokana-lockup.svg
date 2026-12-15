@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 320" role="img" aria-label="Lokana">
+  <rect width="900" height="320" rx="48" fill="#FFFFFF"/>
+  <g transform="translate(54 34) scale(.49)">
+    <path d="M188 392V120h76v196h132v76z" fill="#16324F"/>
+    <path d="M188 392L150 300l38-62 38 34 42-92 46 54-50 82 132 76z" fill="none" stroke="#16324F" stroke-width="10" stroke-linejoin="round"/>
+    <g fill="#16324F"><circle cx="188" cy="392" r="18"/><circle cx="150" cy="300" r="14"/><circle cx="188" cy="238" r="14"/><circle cx="226" cy="272" r="14"/><circle cx="268" cy="180" r="16"/><circle cx="314" cy="234" r="14"/><circle cx="264" cy="316" r="14"/><circle cx="396" cy="392" r="18"/></g>
+  </g>
+  <text x="340" y="176" font-family="Inter, Arial, sans-serif" font-size="82" font-weight="700" letter-spacing="10" fill="#16324F">LOKANA</text>
+  <text x="344" y="226" font-family="Inter, Arial, sans-serif" font-size="28" fill="#64748B">Semua dunia chat, satu ruang.</text>
+</svg>
