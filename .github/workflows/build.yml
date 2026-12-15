@@ -1,4 +1,4 @@
-name: Build Sodium
+name: Build Lokana
 on:
   push:
     branches: [main]
@@ -56,8 +56,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
-          releaseName: ${{ startsWith(github.ref, 'refs/tags/v') && format('Sodium {0}', github.ref_name) || '' }}
-          releaseBody: 'Sodium for Windows - download the .exe (NSIS) or .msi installer below.'
+          releaseName: ${{ startsWith(github.ref, 'refs/tags/v') && format('Lokana {0}', github.ref_name) || '' }}
+          releaseBody: 'Lokana for Windows - download the .exe (NSIS) or .msi installer below.'
           releaseDraft: false
           prerelease: false
           args: '--bundles nsis,msi'
@@ -68,7 +68,7 @@ jobs:
             src-tauri/target/release/bundle/**
             src-tauri/target/release/sodium*
           if-no-files-found: ignore
-  # Porting Fase 0 (Linux/Mac): build-only proof that Sodium
+  # Porting Fase 0 (Linux/Mac): build-only proof that Lokana
   # compiles and bundles off Windows. Runs on pull requests and
   # manual dispatch only; its artifacts are internal check
   # artifacts and are NEVER attached to a GitHub Release.
