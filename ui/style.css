@@ -8,21 +8,21 @@
   /* surfaces: app background / window chrome (sidebar, topbar) /
      container (panels, drawers) / container-high (cards, rows,
      resting buttons) */
-  --bg:#0e0f12; --chrome:#15171c; --panel:#17191f; --raised:#1f2127;
+  --bg:#0B1020; --chrome:#0F2238; --panel:#111827; --raised:#16324F;
   /* state layer: hover step / press background */
-  --hover:#26282f; --pressed:#1a1c21;
+  --hover:#1E3A5F; --pressed:#0F2238;
   /* outline: hairline / strong / dashed (tombol tambah layanan +
      tombol tambah grup, dulu literal #3a3d46 di dua tempat) */
-  --border:#22242a; --border-strong:#2c2e36; --border-dash:#3a3d46;
+  --border:#1E3A5F; --border-strong:#2A4A73; --border-dash:#38BDF8;
   /* on-surface text: primary / secondary / muted / faint */
-  --text:#f2f3f5; --text-2:#c9cdd4; --muted:#9ba1ab; --faint:#6e727c;
-  /* accent (Sodium yellow): rest / hover / press / dim wash /
+  --text:#F8FAFC; --text-2:#E2E8F0; --muted:#94A3B8; --faint:#64748B;
+  /* accent (Lokana sky): rest / hover / press / dim wash /
      text on accent */
-  --accent:#f5c518; --accent-hover:#ffd23d; --accent-press:#e0af14;
-  --accent-dim:rgba(245,197,24,.12); --on-accent:#14161a;
+  --accent:#38BDF8; --accent-hover:#2DD4BF; --accent-press:#16324F;
+  --accent-dim:rgba(56,189,248,.14); --on-accent:#0B1020;
   /* danger: wash / wash hover / text; badge (unread, update dot) */
-  --danger-bg:rgba(229,72,77,.14); --danger-bg-hover:rgba(229,72,77,.2);
-  --danger-text:#f09399; --badge:#e5484d;
+  --danger-bg:rgba(251,113,133,.14); --danger-bg-hover:rgba(251,113,133,.22);
+  --danger-text:#FB7185; --badge:#FB7185;
   /* elevation */
   --shadow:0 12px 40px rgba(0,0,0,.5);
   /* motion */
@@ -774,3 +774,5 @@ body.drawerOccupied #welcome{margin-right:min(380px,calc(100vw - 108px))}
 .agentCodeCopy{padding:3px 8px;border-radius:6px;border:1px solid var(--border-strong);background:var(--raised);color:var(--text);font:inherit;font-size:11px;font-weight:600;cursor:pointer}
 .agentCodeCopy:hover{background:var(--hover);border-color:var(--accent);color:var(--accent)}
 .agentCode{margin:0;padding:8px 10px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;line-height:1.45;white-space:pre-wrap;word-break:break-word;color:var(--text);user-select:text}
+
+:root[data-theme="light"]{color-scheme:light;--bg:#F8FAFC;--chrome:#FFFFFF;--panel:#FFFFFF;--raised:#E2E8F0;--hover:#E0F2FE;--pressed:#CBD5E1;--border:#E2E8F0;--border-strong:#CBD5E1;--border-dash:#38BDF8;--text:#0B1020;--text-2:#16324F;--muted:#64748B;--faint:#94A3B8;--accent:#16324F;--accent-hover:#38BDF8;--accent-press:#0B1020;--accent-dim:rgba(22,50,79,.10);--on-accent:#F8FAFC;--badge:#FB7185}
