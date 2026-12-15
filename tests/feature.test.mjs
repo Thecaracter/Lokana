@@ -37,3 +37,12 @@ assert.ok(build.includes("assets/brand/lokana-icon-512.png"));
 assert.ok(!build.includes('"Na"'));
 assert.ok(build.includes("lokana-windows"));
 console.log("feature tests OK");
+// UI/UX polish: subtle Kawung, health dots, service icons stay visual
+assert.ok(html.includes('class="kawungAccent"'));
+assert.ok(html.includes('id="batikSel"'));
+assert.ok(css.includes('[data-batik="mati"] .kawungAccent'));
+assert.ok(css.includes('.healthDot.ok'));
+assert.ok(css.includes('.healthDot.bad'));
+assert.ok(js.includes('health.className = "healthDot "'));
+assert.ok(js.includes('iconVisual(s, svcGlyphPx())'));
+assert.ok(html.includes('Muse · Agent'));

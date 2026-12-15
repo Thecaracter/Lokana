@@ -91,6 +91,7 @@
   </div>
 
   <main id="welcome">
+    <span class="kawungAccent" aria-hidden="true"></span>
     <img class="lokanaLogo" src="lokana-mark.png" alt="Lokana" />
     <h1>Lokana</h1>
     <p class="tagline">Semua layanan chat dan sosial Anda dalam satu jendela yang ringan.</p>
@@ -371,7 +372,14 @@
                   <option value="light">Lokana Light</option>
                 </select>
               </label>
+              <label class="mgSetItem"><span>Batik Kawung</span>
+                <select id="batikSel" aria-label="Aksen batik Kawung">
+                  <option value="halus">Halus</option>
+                  <option value="mati">Mati</option>
+                </select>
+              </label>
             </div>
+            <p class="setHelp">Motif Kawung Jawa hanya aksen samar di welcome dan layar kunci, tidak memenuhi background.</p>
             </div>
           </div>
         </section>
@@ -551,7 +559,7 @@
 
   <div id="agentPanel" class="drawer" hidden>
     <div class="drawerHead">
-      <h2>Agent</h2>
+      <h2>Muse · Agent</h2>
       <button id="agentMenuBtn" class="toolBtn" title="Opsi agent" aria-label="Opsi agent" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button>
       <button id="agentClose" class="toolBtn" title="Tutup panel" aria-label="Tutup panel agent"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       <div id="agentMenu" class="popMenu" hidden role="menu" aria-label="Opsi agent">
@@ -760,6 +768,7 @@
        from Rust (set_services_visible) before it appears. -->
   <div id="lockScreen" hidden>
     <div class="lockCard">
+      <span class="kawungAccent lockKawung" aria-hidden="true"></span>
       <img class="lokanaLogo" src="lokana-mark.png" alt="Lokana" />
       <h1>Lokana terkunci</h1>
       <input id="lockPin" type="password" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="PIN" aria-label="PIN"/>

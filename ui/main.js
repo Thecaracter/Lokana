@@ -174,7 +174,7 @@ function healDuplicateIds(list) {
 // allowed services/poll. API key + Telegram token live encrypted in
 // config.json under sodium.agentSecrets (Rust/DPAPI) and never ride
 // CFG_KEYS, config export, or import.
-const CFG_KEYS = ["lokana.services", "lokana.pinned", "lokana.disabled", "lokana.groups", "lokana.showNames", "lokana.lastActive", "lokana.onboarded", "lokana.zoom", "lokana.zoomByService", "lokana.maxAlive", "lokana.downloads", "lokana.dlSeenAt", "lokana.lastUpdateCheck", "lokana.updateSource", "lokana.iconSize", "lokana.ytAdblock", "lokana.ytAdblockInfo", "lokana.splitRatio", "lokana.splitCompanion", "lokana.splitOn", "lokana.notifSeenAt", "lokana.inboxPinned", "lokana.mute", "lokana.lockAuto", "lokana.lockTrigger", "lokana.theme", "lokana.agent.enabled", "lokana.agent.tgChatId", "lokana.agent.apiBase", "lokana.agent.model", "lokana.agent.allowedServices", "lokana.agent.pollEnabled"];
+const CFG_KEYS = ["lokana.services", "lokana.pinned", "lokana.disabled", "lokana.groups", "lokana.showNames", "lokana.lastActive", "lokana.onboarded", "lokana.zoom", "lokana.zoomByService", "lokana.maxAlive", "lokana.downloads", "lokana.dlSeenAt", "lokana.lastUpdateCheck", "lokana.updateSource", "lokana.iconSize", "lokana.ytAdblock", "lokana.ytAdblockInfo", "lokana.splitRatio", "lokana.splitCompanion", "lokana.splitOn", "lokana.notifSeenAt", "lokana.inboxPinned", "lokana.mute", "lokana.lockAuto", "lokana.lockTrigger", "lokana.theme", "lokana.batik", "lokana.agent.enabled", "lokana.agent.tgChatId", "lokana.agent.apiBase", "lokana.agent.model", "lokana.agent.allowedServices", "lokana.agent.pollEnabled"];
 let cfgRev = parseInt(localStorage.getItem("lokana.cfgRev") || "0", 10) || 0;
 let cfgTimer = null;
 let applyingConfig = false;
@@ -271,6 +271,11 @@ function applyTheme() {
   document.documentElement.setAttribute("data-theme", theme);
 }
 applyTheme();
+let batik = localStorage.getItem("lokana.batik") === "mati" ? "mati" : "halus";
+function applyBatik() {
+  document.documentElement.setAttribute("data-batik", batik);
+}
+applyBatik();
 
 const nav = document.getElementById("services");
 const svcFadeTop = document.getElementById("svcFadeTop");
@@ -1564,7 +1569,7 @@ function render() {
     const b = document.createElement("button");
     b.className = "svc" + (s.id === activeId ? " active" : "");
     b.dataset.svc = s.id;
-    b.title = s.name + (pinned.has(s.id) ? " (pinned - tetap hidup)" : "") + (crashedServices.has(s.id) ? " (berhenti, klik untuk memulihkan)" : "");
+    b.title = s.name + (pinned.has(s.id) ? " (pinned - tetap hidup)" : "") + (crashedServices.has(s.id) ? " (error, klik untuk memulihkan)" : (s.id === activeId || s.id === companionId ? " (aktif)" : " (belum dibuka)"));
     b.setAttribute("aria-label", b.title);
     if (s.img) {
       const im = document.createElement("img");
@@ -1592,9 +1597,12 @@ function render() {
       nm.dir = "auto";
       b.appendChild(nm);
     }
-    if (crashedServices.has(s.id)) {
-      const cm = document.createElement("span"); cm.className = "crashMark"; b.appendChild(cm);
-    }
+    const health = document.createElement("span");
+    const healthState = crashedServices.has(s.id) ? "bad" : (s.id === activeId || s.id === companionId || pinned.has(s.id) ? "ok" : "idle");
+    health.className = "healthDot " + healthState;
+    health.title = healthState === "bad" ? "Error — klik untuk memulihkan" : healthState === "ok" ? "Aktif / sehat" : "Belum dibuka / parked";
+    health.setAttribute("aria-hidden", "true");
+    b.appendChild(health);
     const n = unread.get(s.id);
     if (n && !muteOnNow()) {
       const bd = document.createElement("span");
@@ -3061,6 +3069,11 @@ el("themeSel").addEventListener("change", () => {
   localStorage.setItem("lokana.theme", theme); scheduleConfigSave();
   applyTheme();
 });
+el("batikSel").addEventListener("change", () => {
+  batik = el("batikSel").value === "mati" ? "mati" : "halus";
+  localStorage.setItem("lokana.batik", batik); scheduleConfigSave();
+  applyBatik();
+});
 
 const MG_ICONS = {
   edit: '<path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>',
@@ -3222,6 +3235,7 @@ function renderManage() {
   el("showNamesToggle").checked = showNames;
   el("iconSizeSel").value = String(iconSize);
   el("themeSel").value = theme;
+  el("batikSel").value = batik;
   refreshGroupDatalist();
   // Filter state lives in the input itself (outside the list, so
   // re-renders after edit/delete keep both the text and the
@@ -6985,11 +6999,14 @@ async function reloadImportedState(oldUrls, oldPinned) {
   theme = localStorage.getItem("lokana.theme") || "obsidian";
   if (!["glass", "light"].includes(theme)) theme = "obsidian";
   applyTheme();
+  batik = localStorage.getItem("lokana.batik") === "mati" ? "mati" : "halus";
+  applyBatik();
   try { zoomByService = JSON.parse(localStorage.getItem("lokana.zoomByService") || "{}"); } catch { zoomByService = {}; }
   try { downloads = JSON.parse(localStorage.getItem("lokana.downloads") || "[]"); } catch { downloads = []; }
   renderDlBtn();
   el("showNamesToggle").checked = showNames;
   el("themeSel").value = theme;
+  el("batikSel").value = batik;
   el("maxAlive").value = localStorage.getItem("lokana.maxAlive") || "1";
   el("updateSourceSel").value = getUpdateSource();
 
@@ -7418,7 +7435,7 @@ function renderAgentMessages() {
   if (!agentMessages.length) {
     const empty = document.createElement("div");
     empty.className = "dlEmpty";
-    empty.textContent = "Belum ada percakapan. Ketik perintah (mis. ping) atau kirim lewat Telegram.";
+    empty.className = "agentEmpty"; empty.textContent = "Belum ada percakapan. Minta Muse membaca layanan aktif, menyiapkan draft balasan, atau melampirkan Excel untuk dianalisis. Aksi kirim/edit selalu menunggu konfirmasi.";
     agentList.appendChild(empty);
     return;
   }
@@ -8033,8 +8050,11 @@ async function applyConfigFromRust() {
     theme = localStorage.getItem("lokana.theme") || "obsidian";
     if (!["glass", "light"].includes(theme)) theme = "obsidian";
     applyTheme();
+    batik = localStorage.getItem("lokana.batik") === "mati" ? "mati" : "halus";
+    applyBatik();
     try { zoomByService = JSON.parse(localStorage.getItem("lokana.zoomByService") || "{}"); } catch { zoomByService = {}; }
     el("showNamesToggle").checked = showNames;
     el("themeSel").value = theme;
+    el("batikSel").value = batik;
   } catch { applyingConfig = false; }
 }
