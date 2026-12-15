@@ -41,8 +41,8 @@
       <button id="muteBtn" class="toolBtn" title="Mode Senyap" aria-label="Mode Senyap" aria-haspopup="menu"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></button>
       <button id="inboxBtn" class="toolBtn" title="Notifikasi semua layanan" aria-label="Buka panel notifikasi semua layanan"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg><span id="inboxBadge" class="inboxBadge" hidden></span></button>
       <button id="dlBtn" class="toolBtn" title="Unduhan" aria-label="Buka panel unduhan"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m6.5 10.5 5.5 5.5 5.5-5.5"/><path d="M4.5 20h15"/></svg><svg id="dlRing" class="dlRing" viewBox="0 0 36 36" width="30" height="30" hidden aria-hidden="true"><circle class="dlRingTrack" cx="18" cy="18" r="16"/><circle id="dlRingFill" class="dlRingFill" cx="18" cy="18" r="16"/></svg><span id="dlCount" class="inboxBadge" hidden></span></button>
-      <button id="agentBtn" class="toolBtn" title="Sodium AI Agent" aria-label="Buka panel AI Agent" aria-expanded="false"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg><span id="agentDot" class="updateDot" hidden></span></button>
-      <button id="updateBtn" class="toolBtn wide" title="Periksa update Sodium">Cek update<span id="updateDot" class="updateDot" hidden></span></button>
+      <button id="agentBtn" class="toolBtn" title="Lokana AI Agent" aria-label="Buka panel AI Agent" aria-expanded="false"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg><span id="agentDot" class="updateDot" hidden></span></button>
+      <button id="updateBtn" class="toolBtn wide" title="Periksa update Lokana">Cek update<span id="updateDot" class="updateDot" hidden></span></button>
       <span id="appVersion" class="appVersion"></span>
     </div>
   </header>
@@ -91,22 +91,22 @@
   </div>
 
   <main id="welcome">
-    <div class="naTile">Na</div>
+    <div class="naTile">L</div>
     <h1>Lokana</h1>
     <p class="tagline">Semua layanan chat dan sosial Anda dalam satu jendela yang ringan.</p>
     <div class="featureCards">
       <div class="fCard">
-        <div class="fIcon"><svg viewBox="0 0 24 24" width="20" height="20" fill="#f5c518" aria-hidden="true"><path d="M13 2 4.5 13.5H11L9.8 22l8.7-11.5H12L13 2z"/></svg></div>
+        <div class="fIcon"><svg viewBox="0 0 24 24" width="20" height="20" fill="#38BDF8" aria-hidden="true"><path d="M13 2 4.5 13.5H11L9.8 22l8.7-11.5H12L13 2z"/></svg></div>
         <div class="fTitle">Ringan</div>
         <p>Hanya layanan yang sedang dibuka yang berjalan. Layanan lain mati sepenuhnya, sehingga pemakaian RAM tetap rendah.</p>
       </div>
       <div class="fCard">
-        <div class="fIcon"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#f5c518" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3 2.8-4.5 5.5-4.5s4.9 1.5 5.5 4.5"/><circle cx="17" cy="9" r="2.4"/><path d="M16.2 14.6c2.2.3 3.7 1.7 4.2 4.1"/></svg></div>
+        <div class="fIcon"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#38BDF8" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3 2.8-4.5 5.5-4.5s4.9 1.5 5.5 4.5"/><circle cx="17" cy="9" r="2.4"/><path d="M16.2 14.6c2.2.3 3.7 1.7 4.2 4.1"/></svg></div>
         <div class="fTitle">Banyak akun</div>
         <p>Tambahkan layanan yang sama berkali-kali untuk akun yang berbeda, masing-masing dengan sesi masuknya sendiri.</p>
       </div>
       <div class="fCard">
-        <div class="fIcon"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#f5c518" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16v-5a6 6 0 1 1 12 0v5l1.5 3h-15L6 16z"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg></div>
+        <div class="fIcon"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#38BDF8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16v-5a6 6 0 1 1 12 0v5l1.5 3h-15L6 16z"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg></div>
         <div class="fTitle">Notifikasi Windows</div>
         <p>Pesan masuk tampil sebagai notifikasi Windows dari layanannya sendiri, sama seperti saat dibuka di browser.</p>
       </div>
@@ -332,7 +332,7 @@
                 <p class="setHelp" id="lockTriggerNote" hidden></p>
                 <label class="mgSetItem"><span>Buka dengan Windows Hello</span><input type="checkbox" id="lockHelloToggle"/><span class="switchVisual" aria-hidden="true"></span></label>
                 <p class="setHelp" id="lockHelloNote" hidden></p>
-                <p class="setHelp">Lupa PIN? Bila Windows Hello aktif, buka kunci dengan Hello lalu atur PIN baru di sini. Bila tidak, satu-satunya jalan adalah mengatur ulang dari luar aplikasi: tutup Sodium, buka berkas <b>config.json</b> di folder data aplikasi (<b>%APPDATA%\id.sodium.desktop</b>), hapus kunci <b>sodium.lock</b>, lalu buka Sodium lagi — kunci menjadi nonaktif dan sesi login semua layanan tetap utuh, karena sesi tersimpan di folder profil masing-masing, bukan di berkas itu.</p>
+                <p class="setHelp">Lupa PIN? Bila Windows Hello aktif, buka kunci dengan Hello lalu atur PIN baru di sini. Bila tidak, satu-satunya jalan adalah mengatur ulang dari luar aplikasi: tutup Lokana, buka berkas <b>config.json</b> di folder data aplikasi (<b>%APPDATA%\id.lokana.desktop</b>), hapus kunci <b>sodium.lock</b>, lalu buka Lokana lagi — kunci menjadi nonaktif dan sesi login semua layanan tetap utuh, karena sesi tersimpan di folder profil masing-masing, bukan di berkas itu.</p>
               </div>
               <div id="lockPinForm" class="pinFormBox" hidden>
                 <div class="setRow lockPinRow">
@@ -395,14 +395,14 @@
             <div class="setGroup" data-group="pembaruan" data-open="false">
               <button type="button" class="setLabel setGroupHead" aria-expanded="false" aria-controls="sgBody-pembaruan"><span class="setGroupChev" aria-hidden="true"></span>Pembaruan</button>
               <div class="setGroupBody" id="sgBody-pembaruan"><div class="setGroupInner">
-              <p class="setHelp">Periksa apakah ada versi Sodium yang lebih baru. Tombol "Cek update" di bar atas melakukan hal yang sama.</p>
+              <p class="setHelp">Periksa apakah ada versi Lokana yang lebih baru. Tombol "Cek update" di bar atas melakukan hal yang sama.</p>
               <label class="mgSetItem"><span>Sumber pembaruan</span>
                 <select id="updateSourceSel" aria-label="Sumber pembaruan">
                   <option value="fork">Fork — Thecaracter (AI Agent)</option>
                   <option value="upstream">Pusat — aindranto (standar)</option>
                 </select>
               </label>
-              <p class="setHelp">Fork adalah build ini: tetap mendapat pembaruan berisi AI Agent. Pusat adalah Sodium standar tanpa AI — memasangnya akan mengganti build ini dengan versi standar.</p>
+              <p class="setHelp">Lokana menerima pembaruan dari rilis GitHub Thecaracter/Lokana.</p>
               <div class="setBtnRow">
                 <button id="settingsUpdateBtn" class="btnGhost">Cek pembaruan</button>
               </div>
@@ -419,16 +419,16 @@
               </div>
             </div></div>
             </div>
-            <p class="setHelp">Sodium adalah aplikasi independen. WhatsApp, YouTube, dan nama serta logo layanan lain adalah merek dagang pemiliknya masing-masing dan tidak berafiliasi dengan Sodium.</p>
+            <p class="setHelp">Lokana adalah aplikasi independen. WhatsApp, YouTube, dan nama serta logo layanan lain adalah merek dagang pemiliknya masing-masing dan tidak berafiliasi dengan Lokana.</p>
           </div>
         </section>
         <section id="secAgent" class="setSection" data-section="agent" role="tabpanel" aria-labelledby="setTab-agent" hidden>
-          <h3>Sodium AI Agent</h3>
+          <h3>Lokana AI Agent</h3>
           <div class="setScroll">
             <div class="setGroup">
               <label class="mgToggle adblockToggleRow">
                 <input type="checkbox" id="agentEnabledToggle"/>
-                <span>Aktifkan Sodium Agent</span>
+                <span>Aktifkan Lokana Agent</span>
               </label>
               <p class="setHelp">Terima perintah lewat panel Agent di aplikasi dan dari bot Telegram. Hanya menerima pesan dari Chat ID Anda sendiri.</p>
             </div>
@@ -442,7 +442,7 @@
                     <button id="agentTgTokenShow" type="button" class="btnGhost">Lihat</button>
                   </div>
                 </label>
-                <p id="agentTgTokenCheck" class="setHelp" style="margin:4px 0 0">Tempel token dari @BotFather — Sodium otomatis cek koneksinya.</p>
+                <p id="agentTgTokenCheck" class="setHelp" style="margin:4px 0 0">Tempel token dari @BotFather — Lokana otomatis cek koneksinya.</p>
               </div>
               <div class="agentFormRow">
                 <label class="agentField">Chat ID (ID Telegram kamu sendiri)
@@ -760,8 +760,8 @@
        from Rust (set_services_visible) before it appears. -->
   <div id="lockScreen" hidden>
     <div class="lockCard">
-      <div class="naTile">Na</div>
-      <h1>Sodium terkunci</h1>
+      <div class="naTile">L</div>
+      <h1>Lokana terkunci</h1>
       <input id="lockPin" type="password" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="PIN" aria-label="PIN"/>
       <p class="lockMsg" id="lockMsg" hidden></p>
       <button id="lockUnlockBtn" class="btnPrimary">Buka</button>
