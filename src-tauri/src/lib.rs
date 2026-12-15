@@ -3376,6 +3376,13 @@ fn files_exist(paths: Vec<String>) -> Vec<bool> {
 /// becomes available. Sync command, no State, no new API
 /// surface beyond std::fs and the sha2 crate (already in
 /// Cargo.lock as a transitive dependency at 0.11.2).
+/// CPU architecture of this build ("x86_64", "x86", "aarch64", ...),
+/// so the update checker downloads the matching setup.exe asset.
+#[tauri::command]
+fn app_arch() -> &'static str {
+    std::env::consts::ARCH
+}
+
 #[tauri::command]
 fn file_sha256(path: String) -> Result<String, String> {
     // R40: stream in 64 KiB chunks instead of reading the whole
@@ -6353,6 +6360,7 @@ pub fn run() {
             download_live_ids,
             files_exist,
             file_sha256,
+            app_arch,
             load_config,
             save_config,
             export_config,

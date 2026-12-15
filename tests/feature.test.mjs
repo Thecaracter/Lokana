@@ -68,3 +68,11 @@ assert.ok(css.includes('.drawer.wide'));
 assert.ok(existsSync("tests/fixtures/kongsi-contoh.xlsx"));
 assert.ok(existsSync("docs/RELEASE-CHECKLIST.md"));
 console.log("excel feature tests OK");
+// Multi-arch Windows builds + arch-aware update asset selection
+for (const t of ["x86_64-pc-windows-msvc", "i686-pc-windows-msvc", "aarch64-pc-windows-msvc"]) {
+  assert.ok(build.includes(t), "build matrix missing " + t);
+}
+assert.ok(build.includes("lokana-windows-${{ matrix.arch }}"));
+assert.ok(js.includes('invoke("app_arch")'));
+assert.ok(js.includes('"_" + archToken + "-setup"'));
+console.log("multi-arch feature tests OK");

@@ -235,6 +235,7 @@ fn save_history_to_disk(app: &AppHandle, history: &[AgentMessage]) {
 
 /// Model embedding default. Ganti satu fungsi ini untuk ganti model
 /// (lihat catatan di atas; MultilingualE5Small juga 384-dim).
+#[cfg(lokana_semantic)]
 fn embed_model() -> fastembed::EmbeddingModel {
     fastembed::EmbeddingModel::AllMiniLML6V2Q
 }
@@ -253,8 +254,13 @@ const W_IMPORTANCE: f32 = 0.05;
 const BACKFILL_BATCH: usize = 20;
 
 /// Embedder dipakai ulang selama proses berjalan (sekali init, lalu cache).
-static EMBEDDER: OnceLock<Mutex<Option<Arc<Mutex<fastembed::TextEmbedding>>>>> =
-    OnceLock::new();
+#[cfg(lokana_semantic)]
+type Embedder = fastembed::TextEmbedding;
+/// Stub on Windows x86/ARM64: no ONNX Runtime, recall is FTS5-only.
+#[cfg(not(lokana_semantic))]
+struct Embedder;
+
+static EMBEDDER: OnceLock<Mutex<Option<Arc<Mutex<Embedder>>>>> = OnceLock::new();
 
 fn memory_db_path(app: &AppHandle) -> Option<std::path::PathBuf> {
     app.path()
@@ -263,6 +269,7 @@ fn memory_db_path(app: &AppHandle) -> Option<std::path::PathBuf> {
         .map(|d| d.join("agent_memory.sqlite"))
 }
 
+#[allow(dead_code)]
 fn embedding_cache_dir(app: &AppHandle) -> Option<std::path::PathBuf> {
     app.path()
         .app_data_dir()
@@ -464,6 +471,7 @@ fn sha256_hex(path: &std::path::Path) -> Option<String> {
 /// - Ada file tanpa sidecar -> tulis sidecar (pin hash unduhan pertama;
 ///   integritas unduhan itu sendiri sudah diverifikasi fastembed/hf-hub).
 /// - Ada file + sidecar tidak cocok -> hapus file (diunduh ulang saat init).
+#[allow(dead_code)]
 fn verify_embedding_cache(dir: &std::path::Path) -> Result<(), String> {
     let Some(model) = find_model_onnx(dir) else {
         return Ok(());
@@ -488,9 +496,13 @@ fn verify_embedding_cache(dir: &std::path::Path) -> Result<(), String> {
 /// Muat embedder (diunduh sekali dari Hugging Face saat pertama dipakai,
 /// lalu dari cache). Mengembalikan None kalau model tidak bisa dimuat
 /// (mis. offline) — pemanggil harus lanjut tanpa vektor, bukan gagal.
-fn get_embedder(
-    app: &AppHandle,
-) -> Option<Arc<Mutex<fastembed::TextEmbedding>>> {
+#[cfg(not(lokana_semantic))]
+fn get_embedder(_app: &AppHandle) -> Option<Arc<Mutex<Embedder>>> {
+    None
+}
+
+#[cfg(lokana_semantic)]
+fn get_embedder(app: &AppHandle) -> Option<Arc<Mutex<Embedder>>> {
     let cell = EMBEDDER.get_or_init(|| Mutex::new(None));
     let mut slot = match cell.lock() {
         Ok(g) => g,
@@ -554,25 +566,41 @@ fn cosine(a: &[f32], b: &[f32]) -> f32 {
 
 /// Embed beberapa teks sebagai `passage:` (dokumen). None kalau gagal.
 fn embed_texts(
-    model: &Mutex<fastembed::TextEmbedding>,
+    model: &Mutex<Embedder>,
     texts: &[String],
 ) -> Option<Vec<Vec<f32>>> {
-    let docs: Vec<String> = texts.iter().map(|t| format!("passage: {t}")).collect();
-    let guard = model.lock().ok()?;
-    guard.embed(docs, None).ok()
+    #[cfg(lokana_semantic)]
+    {
+        let docs: Vec<String> = texts.iter().map(|t| format!("passage: {t}")).collect();
+        let guard = model.lock().ok()?;
+        guard.embed(docs, None).ok()
+    }
+    #[cfg(not(lokana_semantic))]
+    {
+        let _ = (model, texts);
+        None
+    }
 }
 
 /// Embed satu query sebagai `query:`. None kalau gagal.
-fn embed_query(model: &Mutex<fastembed::TextEmbedding>, query: &str) -> Option<Vec<f32>> {
-    let guard = model.lock().ok()?;
-    guard
-        .embed(vec![format!("query: {query}")], None)
-        .ok()
-        .and_then(|v| v.into_iter().next())
+fn embed_query(model: &Mutex<Embedder>, query: &str) -> Option<Vec<f32>> {
+    #[cfg(lokana_semantic)]
+    {
+        let guard = model.lock().ok()?;
+        guard
+            .embed(vec![format!("query: {query}")], None)
+            .ok()
+            .and_then(|v| v.into_iter().next())
+    }
+    #[cfg(not(lokana_semantic))]
+    {
+        let _ = (model, query);
+        None
+    }
 }
 
 /// Isi embedding untuk memori yang masih NULL (maks 20 per panggilan).
-fn backfill_embeddings(db: &MemoryDb, model: &Mutex<fastembed::TextEmbedding>) {
+fn backfill_embeddings(db: &MemoryDb, model: &Mutex<Embedder>) {
     let mut stmt = match db.conn.prepare(
         "SELECT id, text FROM memories WHERE embedding IS NULL LIMIT ?1",
     ) {

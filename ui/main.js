@@ -5759,7 +5759,19 @@ async function checkUpdate(manual) {
       if (manual) showToast("Lokana sudah versi terbaru (v" + appVer + ").");
       return;
     }
-    const asset = (rel.assets || []).find(a => /setup\.exe$/i.test(a.name));
+    // Pick the setup.exe matching this build's architecture
+    // (x64 / x86 / arm64); unknown arch falls back to x64, and a
+    // release without the exact arch falls back to x64 then any setup.
+    let archToken = "x64";
+    try {
+      const arch = String(await invoke("app_arch")).toLowerCase();
+      archToken = arch === "aarch64" || arch === "arm64" ? "arm64"
+        : arch === "x86" || arch === "i686" || arch === "i386" ? "x86" : "x64";
+    } catch {}
+    const setups = (rel.assets || []).filter(a => /setup\.exe$/i.test(a.name));
+    const asset = setups.find(a => a.name.toLowerCase().includes("_" + archToken + "-setup"))
+      || setups.find(a => a.name.toLowerCase().includes("_x64-setup"))
+      || setups[0];
     // S7 (v0.17.2): no "first asset" fallback — only a setup
     // installer is accepted. The digest GitHub publishes for
     // the asset is the trust anchor for the Install button.

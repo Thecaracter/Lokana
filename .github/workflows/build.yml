@@ -8,13 +8,36 @@ on:
 permissions:
   contents: write
 jobs:
+  # Windows installers for every CPU family users actually have:
+  # x64 (Intel/AMD 64-bit), x86 (32-bit Windows 10) and ARM64
+  # (Snapdragon laptops). All cross-compiled on windows-latest;
+  # Windows x86/ARM64 omit fastembed/ONNX (see Cargo.toml) and
+  # agent recall falls back to SQLite FTS5 there.
   build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            target: x86_64-pc-windows-msvc
+            machine: '0x8664'
+            install_test: true
+          - arch: x86
+            target: i686-pc-windows-msvc
+            machine: '0x14c'
+            install_test: true
+          - arch: arm64
+            target: aarch64-pc-windows-msvc
+            machine: '0xaa64'
+            install_test: false
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
       - run: npm install
       - name: Generate app icon from Lokana logo
         shell: powershell
@@ -27,43 +50,90 @@ jobs:
           }
           if (!(Test-Path "src-tauri/icons/icon.ico")) { throw "icon.ico not found in src-tauri/icons after generation" }
           Get-ChildItem "src-tauri/icons" | Select-Object Name
-      - name: Run Rust unit tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml
-      - uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tagName: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
-          releaseName: ${{ startsWith(github.ref, 'refs/tags/v') && format('Lokana {0}', github.ref_name) || '' }}
-          releaseBody: 'Lokana for Windows - download the .exe (NSIS) or .msi installer below.'
-          releaseDraft: false
-          prerelease: false
-          args: '--bundles nsis,msi'
-
-      - name: Verify installer artifact and silent install test
+      - name: Feature tests (UI/update/theme/logo)
+        if: matrix.arch == 'x64'
+        run: node tests/feature.test.mjs
+      - name: Rust unit tests (run x64, compile-check other arch)
         shell: powershell
         run: |
-          $setup = Get-ChildItem -Recurse "src-tauri/target/release/bundle" -Filter "*setup.exe" | Select-Object -First 1
+          if ("${{ matrix.arch }}" -eq "x64") {
+            cargo test --manifest-path src-tauri/Cargo.toml --target ${{ matrix.target }}
+          } else {
+            cargo test --manifest-path src-tauri/Cargo.toml --target ${{ matrix.target }} --no-run
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build installers (${{ matrix.arch }})
+        run: npx tauri build --target ${{ matrix.target }} --bundles nsis,msi
+      - name: Verify installer artifact, PE arch, silent install test
+        shell: powershell
+        run: |
+          $bundle = "src-tauri/target/${{ matrix.target }}/release/bundle"
+          $setup = Get-ChildItem -Recurse $bundle -Filter "*setup.exe" | Select-Object -First 1
           if (-not $setup) { throw "setup.exe installer artifact not found" }
           Write-Host "Installer: $($setup.FullName) ($($setup.Length) bytes)"
           if ($setup.Length -lt 1MB) { throw "installer suspiciously small" }
-          $proc = Start-Process -FilePath $setup.FullName -ArgumentList "/S" -Wait -PassThru
-          Write-Host "Silent install exit code: $($proc.ExitCode)"
-          $candidates = @(
-            "$env:LOCALAPPDATA\Lokana\Lokana.exe",
-            "$env:ProgramFiles\Lokana\Lokana.exe",
-            "${env:ProgramFiles(x86)}\Lokana\Lokana.exe"
-          )
-          $installed = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
-          if (-not $installed) { throw "Lokana.exe not found after silent install" }
-          Write-Host "Installed OK: $installed"
+          if ($setup.Name -notmatch "_${{ matrix.arch }}-setup\.exe$") { throw "setup name $($setup.Name) does not carry arch ${{ matrix.arch }}" }
+          $msi = Get-ChildItem -Recurse $bundle -Filter "*.msi" | Select-Object -First 1
+          if (-not $msi) { throw "msi installer artifact not found" }
+          Write-Host "MSI: $($msi.FullName) ($($msi.Length) bytes)"
+          # PE machine type of the app exe must match the target arch
+          # (the NSIS stub itself is always 32-bit, so check Lokana.exe).
+          $exe = "src-tauri/target/${{ matrix.target }}/release/lokana.exe"
+          $bytes = [System.IO.File]::ReadAllBytes($exe)
+          $peOff = [BitConverter]::ToInt32($bytes, 0x3c)
+          $machine = [BitConverter]::ToUInt16($bytes, $peOff + 4)
+          Write-Host ("PE machine: 0x{0:x}" -f $machine)
+          if ($machine -ne ${{ matrix.machine }}) { throw "PE machine mismatch for ${{ matrix.arch }}" }
+          if ("${{ matrix.install_test }}" -eq "true") {
+            # x64 runs natively; x86 runs via WOW64 on the x64 runner.
+            # ARM64 payload cannot execute here, so it gets build +
+            # artifact + PE verification only (honest limitation).
+            $proc = Start-Process -FilePath $setup.FullName -ArgumentList "/S" -Wait -PassThru
+            Write-Host "Silent install exit code: $($proc.ExitCode)"
+            $candidates = @(
+              "$env:LOCALAPPDATA\Lokana\Lokana.exe",
+              "$env:ProgramFiles\Lokana\Lokana.exe",
+              "${env:ProgramFiles(x86)}\Lokana\Lokana.exe"
+            )
+            $installed = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+            if (-not $installed) { throw "Lokana.exe not found after silent install" }
+            Write-Host "Installed OK: $installed"
+          }
       - uses: actions/upload-artifact@v4
         with:
-          name: lokana-windows
+          name: lokana-windows-${{ matrix.arch }}
           path: |
-            src-tauri/target/release/bundle/**
-            src-tauri/target/release/lokana*
-          if-no-files-found: ignore
+            src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*setup.exe
+            src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi
+          if-no-files-found: error
+  # One release job after all three arch builds, so assets never race
+  # to create the GitHub Release.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: lokana-windows-*
+          path: dist
+          merge-multiple: true
+      - name: Publish GitHub Release with all arch installers
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ls -R dist
+          notes="docs/RELEASE-NOTES-${GITHUB_REF_NAME}.md"
+          if [ ! -f "$notes" ]; then notes="docs/RELEASE-NOTES-v0.1.1.md"; fi
+          assets=$(find dist -type f \( -name '*setup.exe' -o -name '*.msi' \) | sort)
+          echo "$assets"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" $assets --clobber
+            gh release edit "$GITHUB_REF_NAME" --title "Lokana $GITHUB_REF_NAME" --notes-file "$notes" --latest
+          else
+            gh release create "$GITHUB_REF_NAME" $assets --title "Lokana $GITHUB_REF_NAME" --notes-file "$notes" --latest
+          fi
   # Porting Fase 0 (Linux/Mac): build-only proof that Lokana
   # compiles and bundles off Windows. Runs on pull requests and
   # manual dispatch only; its artifacts are internal check

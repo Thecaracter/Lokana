@@ -1,6 +1,6 @@
 [package]
 name = "lokana"
-version = "0.1.0"
+version = "0.1.1"
 description = "Lokana - semua dunia chat, satu ruang"
 authors = ["Agung Indra Oktoverianto"]
 edition = "2021"
@@ -24,7 +24,6 @@ serde_json = "1"
 # (=0.11.2), bukan pin lama 0.10. Build butuh internet karena `ort`
 # (dependensi fastembed) mengunduh binari ONNX Runtime saat build.
 rusqlite = { version = "0.32", features = ["bundled"] }
-fastembed = "4"
 rfd = "0.15"
 tauri-plugin-single-instance = "2"
 tauri-plugin-global-shortcut = "2"
@@ -47,6 +46,13 @@ umya-spreadsheet = "3.1.1"
 # Cargo.lock (0.3.2, the windows crate's own async companion);
 # naming it only makes it direct so the Hello verification
 # operation's type can be named.
+# fastembed/ort prebuilt ONNX Runtime binaries are only relied on for
+# Windows x64 (and non-Windows desktop). Windows x86/ARM64 builds omit
+# fastembed and recall falls back to SQLite FTS5 keywords (agent.rs
+# cfg lokana_semantic, emitted by build.rs).
+[target.'cfg(not(all(target_os = "windows", not(target_arch = "x86_64"))))'.dependencies]
+fastembed = "4"
+
 [target.'cfg(target_os = "windows")'.dependencies]
 webview2-com = "0.39"
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Networking_WinHttp", "Win32_Security_Cryptography", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_SystemInformation", "Win32_System_WinRT", "Win32_UI_Input_KeyboardAndMouse", "Security_Credentials_UI"] }
