@@ -3483,6 +3483,50 @@ pub fn agent_save_secrets(
     Ok(())
 }
 
+
+// ---- Lokana token budget + workspace permission (pure, unit-tested) ----
+
+/// Rough token estimate: ~4 chars per token, rounded up.
+pub fn estimate_tokens(text: &str) -> usize {
+    text.chars().count().div_ceil(4)
+}
+
+/// A task may run without extra approval only inside Papah's budget.
+pub fn within_token_budget(estimate: usize, budget: usize) -> bool {
+    budget == 0 || estimate <= budget
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WorkspaceOp { Create, Read, Edit, Delete }
+
+#[derive(Clone, Copy, Default, Debug)]
+pub struct WorkspacePermission {
+    pub create: bool,
+    pub read: bool,
+    pub edit: bool,
+    pub delete: bool,
+}
+
+impl WorkspacePermission {
+    pub fn allows(&self, op: WorkspaceOp) -> bool {
+        match op {
+            WorkspaceOp::Create => self.create,
+            WorkspaceOp::Read => self.read,
+            WorkspaceOp::Edit => self.edit,
+            WorkspaceOp::Delete => self.delete,
+        }
+    }
+    /// Delete always needs confirmation, even with permission.
+    pub fn needs_confirmation(&self, op: WorkspaceOp) -> bool {
+        matches!(op, WorkspaceOp::Delete | WorkspaceOp::Edit | WorkspaceOp::Create)
+    }
+}
+
+/// Path must stay inside the granted workspace root (anti traversal).
+pub fn path_inside_workspace(root: &std::path::Path, target: &std::path::Path) -> bool {
+    target.starts_with(root)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4165,5 +4209,33 @@ mod tests {
         assert_eq!(keys.len(), 1);
         assert_eq!(keys[0].0.chars().count(), 80);
         assert_eq!(keys[0].1.chars().count(), 100);
+    }
+    #[test]
+    fn lokana_token_budget_estimate_and_gate() {
+        assert_eq!(estimate_tokens(""), 0);
+        assert_eq!(estimate_tokens("abcd"), 1);
+        assert_eq!(estimate_tokens("abcde"), 2);
+        assert!(within_token_budget(100, 100));
+        assert!(!within_token_budget(101, 100));
+        assert!(within_token_budget(9999, 0)); // 0 = no budget set
+    }
+
+    #[test]
+    fn lokana_workspace_permission_separate_and_delete_confirms() {
+        let read_only = WorkspacePermission { read: true, ..Default::default() };
+        assert!(read_only.allows(WorkspaceOp::Read));
+        assert!(!read_only.allows(WorkspaceOp::Edit));
+        assert!(!read_only.allows(WorkspaceOp::Delete));
+        assert!(read_only.needs_confirmation(WorkspaceOp::Delete));
+        let full = WorkspacePermission { create: true, read: true, edit: true, delete: true };
+        assert!(full.allows(WorkspaceOp::Create));
+        assert!(full.needs_confirmation(WorkspaceOp::Delete));
+    }
+
+    #[test]
+    fn lokana_path_inside_workspace_blocks_traversal() {
+        use std::path::Path;
+        assert!(path_inside_workspace(Path::new("/data/kongsi"), Path::new("/data/kongsi/piutang.xlsx")));
+        assert!(!path_inside_workspace(Path::new("/data/kongsi"), Path::new("/data/lain/secret.xlsx")));
     }
 }

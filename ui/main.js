@@ -3015,7 +3015,7 @@ el("settingsUpdateBtn").addEventListener("click", () => {
   checkUpdate(true);
 });
 el("updateSourceSel").addEventListener("change", () => {
-  const v = el("updateSourceSel").value === "upstream" ? "upstream" : "fork";
+  const v = "lokana";
   localStorage.setItem("lokana.updateSource", v); scheduleConfigSave();
   // A pending result belongs to the old source: drop it so the dot
   // and the panel never offer an installer from the other repo.
@@ -5641,23 +5641,14 @@ el("permSave").addEventListener("click", async () => {
 
 // Update check: the latest release from the chosen update source
 // is compared with the running version. The installer downloads
-// inside Sodium (the UI webview has the same download handler as
+// inside Lokana (the UI webview has the same download handler as
 // the service webviews); once it lands, the panel offers to run it.
-// Update source (fork build): "fork" (default) keeps this build on
-// the AI Agent line; "upstream" follows standard Sodium, which has
-// no AI — installing it replaces this build with the standard one.
-// Stored in localStorage (a CFG_KEYS entry, so it rides config.json
-// and exports); any unknown value means "fork".
-const UPDATE_SOURCES = {
-  fork: "https://api.github.com/repos/Thecaracter/Lokana/releases/latest",
-  upstream: "https://api.github.com/repos/Thecaracter/Lokana/releases/latest",
-};
-function getUpdateSource() {
-  return localStorage.getItem("lokana.updateSource") === "upstream" ? "upstream" : "fork";
-}
-function updateSourceUrl() {
-  return UPDATE_SOURCES[getUpdateSource()];
-}
+// Update source: Lokana releases only. Flexible in-app update so
+// users do not reinstall manually: check -> download setup.exe ->
+// SHA-256 verify -> session gate -> re-hash at install click.
+const UPDATE_SOURCE_URL = "https://api.github.com/repos/Thecaracter/Lokana/releases/latest";
+function getUpdateSource() { return "lokana"; }
+function updateSourceUrl() { return UPDATE_SOURCE_URL; }
 let appVer = "";
 let updateAssetUrl = "";
 let updateReleaseUrl = ""; // S26: the release page, for "Buka di browser"
@@ -5717,7 +5708,7 @@ async function verifyInstaller() {
 }
 // Persistent dot on the top-bar update button while a newer
 // version is known to exist: it survives the panel being closed
-// and only clears once Sodium is up to date again.
+// and only clears once Lokana is up to date again.
 function refreshUpdateDot() {
   el("updateDot").hidden = !pendingLatest;
 }
@@ -5749,7 +5740,7 @@ async function checkUpdate(manual) {
     if (!versionNewer(latest, appVer)) {
       pendingLatest = "";
       refreshUpdateDot();
-      if (manual) showToast("Sodium sudah versi terbaru (v" + appVer + ").");
+      if (manual) showToast("Lokana sudah versi terbaru (v" + appVer + ").");
       return;
     }
     const asset = (rel.assets || []).find(a => /setup\.exe$/i.test(a.name));
@@ -5787,7 +5778,7 @@ async function checkUpdate(manual) {
 }
 
 // Automatic checks: once shortly after startup, then every 6 hours
-// while Sodium keeps running — a release dropped mid-day is noticed
+// while Lokana keeps running — a release dropped mid-day is noticed
 // without waiting for a restart or the next day.
 function scheduleAutoUpdateChecks() {
   setTimeout(() => checkUpdate(false), 5000);

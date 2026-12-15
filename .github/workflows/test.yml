@@ -29,6 +29,8 @@ jobs:
           }
           if (!(Test-Path "src-tauri/icons/icon.ico")) { throw "icon.ico not found in src-tauri/icons after generation" }
           Get-ChildItem "src-tauri/icons" | Select-Object Name
+      - name: Run feature tests (UI/update/theme/logo)
+        run: node tests/feature.test.mjs
       - name: Run Rust unit tests (agent)
         working-directory: src-tauri
         run: cargo test --lib

@@ -39,6 +39,24 @@ jobs:
           releaseDraft: false
           prerelease: false
           args: '--bundles nsis,msi'
+
+      - name: Verify installer artifact and silent install test
+        shell: powershell
+        run: |
+          $setup = Get-ChildItem -Recurse "src-tauri/target/release/bundle" -Filter "*setup.exe" | Select-Object -First 1
+          if (-not $setup) { throw "setup.exe installer artifact not found" }
+          Write-Host "Installer: $($setup.FullName) ($($setup.Length) bytes)"
+          if ($setup.Length -lt 1MB) { throw "installer suspiciously small" }
+          $proc = Start-Process -FilePath $setup.FullName -ArgumentList "/S" -Wait -PassThru
+          Write-Host "Silent install exit code: $($proc.ExitCode)"
+          $candidates = @(
+            "$env:LOCALAPPDATA\Lokana\Lokana.exe",
+            "$env:ProgramFiles\Lokana\Lokana.exe",
+            "${env:ProgramFiles(x86)}\Lokana\Lokana.exe"
+          )
+          $installed = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $installed) { throw "Lokana.exe not found after silent install" }
+          Write-Host "Installed OK: $installed"
       - uses: actions/upload-artifact@v4
         with:
           name: lokana-windows

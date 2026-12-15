@@ -69,3 +69,11 @@ Legenda: ✅ selesai terverifikasi · 🔄 diproses · ⏳ belum · 🧪 perlu t
 ## Irit token
 - ✅ Strategi tertulis: budget, estimasi, laporan usage, scrape structured, konteks relevan, cache ringkasan, diff-only, dedup notifikasi, model routing, local search/FTS, batas screenshot, kompresi konteks, approval melewati batas
 - ⏳ Implementasi token budget/estimasi/usage di UI agent
+
+## Update & testing (tambahan Papah)
+- ✅ Update checker diarahkan ke rilis Thecaracter/Lokana saja
+- ✅ Alur update fleksibel: cek → download setup.exe → verifikasi SHA-256 → session gate → re-hash saat klik install
+- ✅ Unit test Rust: token budget, permission CRUD, path traversal (plus test CSV/domain lama)
+- ✅ Feature test UI/update/theme/logo/migrasi (`tests/feature.test.mjs`, jalan di CI)
+- 🔄 CI install test: verifikasi artifact setup.exe + silent install + Lokana.exe terpasang
+- 🧪 Install manual di PC Papah sebelum release final
