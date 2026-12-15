@@ -46,3 +46,9 @@ assert.ok(css.includes('.healthDot.bad'));
 assert.ok(js.includes('health.className = "healthDot "'));
 assert.ok(js.includes('iconVisual(s, svcGlyphPx())'));
 assert.ok(html.includes('Muse · Agent'));
+// Friendly UX: shortcut hints, agent safety copy, generous targets
+assert.ok(html.includes('shortcutChips'));
+assert.ok(html.includes('agentHint'));
+assert.ok(html.includes('selalu menunggu konfirmasi Papah'));
+assert.ok(css.includes('.toolBtn{min-width:36px;height:36px}'));
+assert.ok(css.includes('@media (pointer:coarse)'));

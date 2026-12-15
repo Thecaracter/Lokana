@@ -824,3 +824,25 @@ input,select,textarea{outline:none}input:focus-visible,select:focus-visible,text
 @media (max-width:900px){#welcome{padding-inline:18px}.featureCards{gap:10px}.fCard{flex-basis:100%;max-width:520px}.drawer{width:min(360px,calc(100vw - 92px))}}
 @media (max-width:680px){.zoomCtl{display:none}#updateBtn{padding-inline:8px}.topTools{gap:4px}#activeName{max-width:34vw}}
 @media (prefers-reduced-motion:reduce){.svc:hover,.fCard:hover,.tile:hover,.inboxRow.clickable:hover,#addBtn:hover,#parkedBtn:hover,#settingsBtn:hover,#lockBtn:hover{transform:none}}
+
+/* Friendly UX pass: clear in 3 seconds, one obvious next step,
+   generous targets, visible focus, calm motion. */
+body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+:root{--muted:#A8B6C8;--faint:#8CA0B8}
+:root[data-theme="light"]{--muted:#475569;--faint:#64748B}
+.toolBtn{min-width:36px;height:36px}
+.zoomCtl button{min-width:34px;height:32px}
+#addBtn,#parkedBtn,#settingsBtn,#lockBtn{width:46px;height:46px}
+.shortcutChips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:14px}
+.shortcutChips span{font-size:12px;color:var(--muted);background:var(--panel);border:1px solid var(--border);border-radius:999px;padding:6px 10px}
+.shortcutChips kbd{font-family:inherit;font-weight:700;color:var(--text);background:var(--raised);border:1px solid var(--border-strong);border-bottom-width:2px;border-radius:6px;padding:1px 5px}
+.welcomeHint{font-size:13.5px;color:var(--text-2)}
+.agentHint{margin:0;padding:10px 16px 0;font-size:12.5px;line-height:1.55;color:var(--muted)}
+.drawerHead h2{font-size:17px;letter-spacing:-.01em}
+.btnPrimary,.btnGhost,.btnDanger{min-height:38px}
+.popItem{min-height:38px}
+.mgAct{width:34px;height:34px}
+.dlIconBtn{width:34px;height:34px}
+input,select,textarea{font-size:13.5px}
+::placeholder{color:var(--faint);opacity:1}
+@media (pointer:coarse){.toolBtn{min-width:44px;height:44px}.popItem{min-height:44px}.mgAct,.dlIconBtn{width:40px;height:40px}}

@@ -94,7 +94,7 @@
     <span class="kawungAccent" aria-hidden="true"></span>
     <img class="lokanaLogo" src="lokana-mark.png" alt="Lokana" />
     <h1>Lokana</h1>
-    <p class="tagline">Semua layanan chat dan sosial Anda dalam satu jendela yang ringan.</p>
+    <p class="tagline">Semua dunia chat Papah dalam satu ruang yang ringan, rapi, dan enak dipakai.</p>
     <div class="featureCards">
       <div class="fCard">
         <div class="fIcon"><svg viewBox="0 0 24 24" width="20" height="20" fill="#38BDF8" aria-hidden="true"><path d="M13 2 4.5 13.5H11L9.8 22l8.7-11.5H12L13 2z"/></svg></div>
@@ -112,7 +112,8 @@
         <p>Pesan masuk tampil sebagai notifikasi Windows dari layanannya sendiri, sama seperti saat dibuka di browser.</p>
       </div>
     </div>
-    <p class="muted welcomeHint">Pilih layanan di sidebar untuk memulai · Ctrl+1–9 untuk berpindah cepat · Alt+Space ganti cepat · Klik + untuk menambah layanan</p>
+    <p class="muted welcomeHint">Mulai dari ikon layanan di kiri. Belum ada layanan? Klik tombol + untuk menambah.</p>
+    <div class="shortcutChips" aria-label="Pintasan keyboard"><span><kbd>Ctrl</kbd>+<kbd>1–9</kbd> pindah layanan</span><span><kbd>Alt</kbd>+<kbd>Space</kbd> cari cepat</span><span><kbd>Ctrl</kbd>+<kbd>P</kbd> cetak</span></div>
     <p class="muted" id="ramNote"></p>
   </main>
 
@@ -568,6 +569,7 @@
         <button id="agentClearBtn" class="popItem" role="menuitem">Bersihkan riwayat</button>
       </div>
     </div>
+    <p id="agentHint" class="agentHint">Muse bisa membaca layanan aktif dan menyiapkan draft. Kirim, edit, dan hapus selalu menunggu konfirmasi Papah.</p>
     <div class="agentStatusBar">
       <span id="agentStatusDot" class="agentDot"></span>
       <span id="agentStatusText">Menunggu perintah</span>
@@ -581,7 +583,7 @@
     <form id="agentForm" class="agentInputBar">
       <input id="agentFileInput" type="file" accept=".xlsx,.csv,.tsv,.txt,.json,.md" hidden/>
       <button id="agentAttachBtn" type="button" class="toolBtn" title="Lampirkan Excel / CSV / teks" aria-label="Lampirkan file untuk dianalisis"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
-      <input id="agentInput" type="text" autocomplete="off" placeholder="Ketik perintah atau lampirkan Excel…"/>
+      <input id="agentInput" type="text" autocomplete="off" aria-label="Perintah untuk Muse" aria-describedby="agentHint" placeholder="Tanya Muse atau lampirkan Excel…"/>
       <button id="agentSendBtn" type="submit" class="btnPrimary">Kirim</button>
     </form>
   </div>
