@@ -776,3 +776,6 @@ body.drawerOccupied #welcome{margin-right:min(380px,calc(100vw - 108px))}
 .agentCode{margin:0;padding:8px 10px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;line-height:1.45;white-space:pre-wrap;word-break:break-word;color:var(--text);user-select:text}
 
 :root[data-theme="light"]{color-scheme:light;--bg:#F8FAFC;--chrome:#FFFFFF;--panel:#FFFFFF;--raised:#E2E8F0;--hover:#E0F2FE;--pressed:#CBD5E1;--border:#E2E8F0;--border-strong:#CBD5E1;--border-dash:#38BDF8;--text:#0B1020;--text-2:#16324F;--muted:#64748B;--faint:#94A3B8;--accent:#16324F;--accent-hover:#38BDF8;--accent-press:#0B1020;--accent-dim:rgba(22,50,79,.10);--on-accent:#F8FAFC;--badge:#FB7185}
+
+.lokanaLogo{width:84px;height:84px;border-radius:20px;object-fit:cover;margin:0 0 16px;background:#fff}
+.lockCard .lokanaLogo{margin:0;width:64px;height:64px}

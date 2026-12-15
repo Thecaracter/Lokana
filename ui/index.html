@@ -91,7 +91,7 @@
   </div>
 
   <main id="welcome">
-    <div class="naTile">L</div>
+    <img class="lokanaLogo" src="lokana-mark.png" alt="Lokana" />
     <h1>Lokana</h1>
     <p class="tagline">Semua layanan chat dan sosial Anda dalam satu jendela yang ringan.</p>
     <div class="featureCards">
@@ -332,7 +332,7 @@
                 <p class="setHelp" id="lockTriggerNote" hidden></p>
                 <label class="mgSetItem"><span>Buka dengan Windows Hello</span><input type="checkbox" id="lockHelloToggle"/><span class="switchVisual" aria-hidden="true"></span></label>
                 <p class="setHelp" id="lockHelloNote" hidden></p>
-                <p class="setHelp">Lupa PIN? Bila Windows Hello aktif, buka kunci dengan Hello lalu atur PIN baru di sini. Bila tidak, satu-satunya jalan adalah mengatur ulang dari luar aplikasi: tutup Lokana, buka berkas <b>config.json</b> di folder data aplikasi (<b>%APPDATA%\id.lokana.desktop</b>), hapus kunci <b>sodium.lock</b>, lalu buka Lokana lagi — kunci menjadi nonaktif dan sesi login semua layanan tetap utuh, karena sesi tersimpan di folder profil masing-masing, bukan di berkas itu.</p>
+                <p class="setHelp">Lupa PIN? Bila Windows Hello aktif, buka kunci dengan Hello lalu atur PIN baru di sini. Bila tidak, satu-satunya jalan adalah mengatur ulang dari luar aplikasi: tutup Lokana, buka berkas <b>config.json</b> di folder data aplikasi (<b>%APPDATA%\id.lokana.desktop</b>), hapus kunci <b>lokana.lock</b>, lalu buka Lokana lagi — kunci menjadi nonaktif dan sesi login semua layanan tetap utuh, karena sesi tersimpan di folder profil masing-masing, bukan di berkas itu.</p>
               </div>
               <div id="lockPinForm" class="pinFormBox" hidden>
                 <div class="setRow lockPinRow">
@@ -366,8 +366,9 @@
               </label>
               <label class="mgSetItem"><span>Tema</span>
                 <select id="themeSel" aria-label="Tema tampilan">
-                  <option value="obsidian">Obsidian Na</option>
+                  <option value="obsidian">Lokana Dark</option>
                   <option value="glass">Glass</option>
+                  <option value="light">Lokana Light</option>
                 </select>
               </label>
             </div>
@@ -760,7 +761,7 @@
        from Rust (set_services_visible) before it appears. -->
   <div id="lockScreen" hidden>
     <div class="lockCard">
-      <div class="naTile">L</div>
+      <img class="lokanaLogo" src="lokana-mark.png" alt="Lokana" />
       <h1>Lokana terkunci</h1>
       <input id="lockPin" type="password" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="PIN" aria-label="PIN"/>
       <p class="lockMsg" id="lockMsg" hidden></p>

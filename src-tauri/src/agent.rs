@@ -101,7 +101,7 @@ pub struct AgentMemory {
 
 fn load_secrets_from_store(app: &AppHandle) -> AgentSecrets {
     let cfg = crate::read_config_value(app);
-    let Some(b64) = cfg.get("sodium.agentSecrets").and_then(|v| v.as_str()) else {
+    let Some(b64) = cfg.get("lokana.agentSecrets").or_else(|| cfg.get("sodium.agentSecrets")).and_then(|v| v.as_str()) else {
         return AgentSecrets::default();
     };
     let Some(blob) = crate::b64_decode(b64) else {
@@ -120,12 +120,12 @@ fn save_secrets_to_store(app: &AppHandle, secrets: &AgentSecrets) -> Result<(), 
     }
     let obj = cfg.as_object_mut().expect("config object");
     if secrets.tg_token.is_empty() && secrets.api_key.is_empty() {
-        obj.remove("sodium.agentSecrets");
+        obj.remove("lokana.agentSecrets"); obj.remove("sodium.agentSecrets");
     } else {
         let json = serde_json::to_vec(secrets).map_err(|e| e.to_string())?;
         let blob = crate::dpapi_protect(&json, None)?;
         obj.insert(
-            "sodium.agentSecrets".to_string(),
+            "lokana.agentSecrets".to_string(),
             serde_json::Value::String(crate::b64_encode(&blob)),
         );
     }
@@ -1188,7 +1188,7 @@ fn ensure_agent_webview(
                     crate::evict_down_to(&app_clone, &state, max - 1);
                 }
             }
-            crate::create_service_webview(&app_clone, &state, &window, &id_s, &url_s)?;
+            crate::create_service_webview(&app_clone, &state, &window, &id_s, &url_s, crate::InitialRole::Parked)?;
             if let Some(wv) = app_clone.get_webview(&lbl) {
                 let z = state.zoom.lock().unwrap().get(&id_s).copied().unwrap_or(1.0);
                 let _ = wv.set_zoom(z);
@@ -2594,7 +2594,7 @@ fn execute_tool(app: &AppHandle, name: &str, args: &serde_json::Value) -> String
             emit_status(app, "thinking", &format!("Mengambil screenshot {svc_id}…"));
             match capture_webview_png(app, svc_id) {
                 Ok(png) => {
-                    let fname = format!("sodium_{svc_id}_{}.png", now_ms());
+                    let fname = format!("lokana_{svc_id}_{}.png", now_ms());
                     let dl_dir = app.state::<AppState>().download_dir.lock().unwrap().clone();
                     let out_dir = if dl_dir.as_os_str().is_empty() {
                         app.path().download_dir().unwrap_or_else(|_| std::env::temp_dir())

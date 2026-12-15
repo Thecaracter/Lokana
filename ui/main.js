@@ -2,6 +2,20 @@
 // The heavy lifting (creating / destroying webviews) happens in Rust:
 // see src-tauri/src/lib.rs -> switch_service()
 
+// Lokana key migration: copy legacy sodium.* localStorage keys to
+// lokana.* once, without deleting the old keys (rollback-safe).
+(function migrateLokanaKeys() {
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith("sodium.")) {
+        const nk = "lokana." + k.slice("sodium.".length);
+        if (localStorage.getItem(nk) === null) localStorage.setItem(nk, localStorage.getItem(k));
+      }
+    }
+  } catch {}
+})();
+
 // Catalog of popular services with their official web apps, shown in the
 // picker (first run, and whenever "+" is clicked). "slug" points into
 // ICON_PATHS (icons.js, Simple Icons paths): the service renders as the
@@ -51,20 +65,20 @@ const DEFAULT_SERVICES = [
 
 const store = {
   load() {
-    try { return JSON.parse(localStorage.getItem("sodium.services")) || structuredClone(DEFAULT_SERVICES); }
+    try { return JSON.parse(localStorage.getItem("lokana.services")) || structuredClone(DEFAULT_SERVICES); }
     catch { return structuredClone(DEFAULT_SERVICES); }
   },
-  save(list) { storageSet("sodium.services", JSON.stringify(list)); scheduleConfigSave(); if (typeof pushAgentConfig === "function") pushAgentConfig(); },
+  save(list) { storageSet("lokana.services", JSON.stringify(list)); scheduleConfigSave(); if (typeof pushAgentConfig === "function") pushAgentConfig(); },
   pinned() {
-    try { return new Set(JSON.parse(localStorage.getItem("sodium.pinned") || "[]")); }
+    try { return new Set(JSON.parse(localStorage.getItem("lokana.pinned") || "[]")); }
     catch { return new Set(); }
   },
-  savePinned(set) { storageSet("sodium.pinned", JSON.stringify([...set])); scheduleConfigSave(); },
+  savePinned(set) { storageSet("lokana.pinned", JSON.stringify([...set])); scheduleConfigSave(); },
   disabled() {
-    try { return new Set(JSON.parse(localStorage.getItem("sodium.disabled") || "[]")); }
+    try { return new Set(JSON.parse(localStorage.getItem("lokana.disabled") || "[]")); }
     catch { return new Set(); }
   },
-  saveDisabled(set) { storageSet("sodium.disabled", JSON.stringify([...set])); scheduleConfigSave(); },
+  saveDisabled(set) { storageSet("lokana.disabled", JSON.stringify([...set])); scheduleConfigSave(); },
 };
 
 // Storage writes that must not fail silently (S4, v0.17.2):
@@ -147,7 +161,7 @@ function healDuplicateIds(list) {
 // side: localStorage is the working copy, but it dies with the
 // webview profile data; config.json survives that. Saves are
 // debounced and revisioned; at startup a newer config.json wins.
-// M1 (5 Des 2026, audit 3 Des 2026): "sodium.ytAdblockScript" is
+// M1 (5 Des 2026, audit 3 Des 2026): "lokana.ytAdblockScript" is
 // deliberately NOT a CFG_KEYS entry. The script is code injected
 // into YouTube webviews, so it must never ride config import,
 // export, or the config.json mirror — a crafted config file could
@@ -160,8 +174,8 @@ function healDuplicateIds(list) {
 // allowed services/poll. API key + Telegram token live encrypted in
 // config.json under sodium.agentSecrets (Rust/DPAPI) and never ride
 // CFG_KEYS, config export, or import.
-const CFG_KEYS = ["sodium.services", "sodium.pinned", "sodium.disabled", "sodium.groups", "sodium.showNames", "sodium.lastActive", "sodium.onboarded", "sodium.zoom", "sodium.zoomByService", "sodium.maxAlive", "sodium.downloads", "sodium.dlSeenAt", "sodium.lastUpdateCheck", "sodium.updateSource", "sodium.iconSize", "sodium.ytAdblock", "sodium.ytAdblockInfo", "sodium.splitRatio", "sodium.splitCompanion", "sodium.splitOn", "sodium.notifSeenAt", "sodium.inboxPinned", "sodium.mute", "sodium.lockAuto", "sodium.lockTrigger", "sodium.theme", "sodium.agent.enabled", "sodium.agent.tgChatId", "sodium.agent.apiBase", "sodium.agent.model", "sodium.agent.allowedServices", "sodium.agent.pollEnabled"];
-let cfgRev = parseInt(localStorage.getItem("sodium.cfgRev") || "0", 10) || 0;
+const CFG_KEYS = ["lokana.services", "lokana.pinned", "lokana.disabled", "lokana.groups", "lokana.showNames", "lokana.lastActive", "lokana.onboarded", "lokana.zoom", "lokana.zoomByService", "lokana.maxAlive", "lokana.downloads", "lokana.dlSeenAt", "lokana.lastUpdateCheck", "lokana.updateSource", "lokana.iconSize", "lokana.ytAdblock", "lokana.ytAdblockInfo", "lokana.splitRatio", "lokana.splitCompanion", "lokana.splitOn", "lokana.notifSeenAt", "lokana.inboxPinned", "lokana.mute", "lokana.lockAuto", "lokana.lockTrigger", "lokana.theme", "lokana.agent.enabled", "lokana.agent.tgChatId", "lokana.agent.apiBase", "lokana.agent.model", "lokana.agent.allowedServices", "lokana.agent.pollEnabled"];
+let cfgRev = parseInt(localStorage.getItem("lokana.cfgRev") || "0", 10) || 0;
 let cfgTimer = null;
 let applyingConfig = false;
 function scheduleConfigSave() {
@@ -169,7 +183,7 @@ function scheduleConfigSave() {
   clearTimeout(cfgTimer);
   cfgTimer = setTimeout(() => {
     cfgRev += 1;
-    storageSet("sodium.cfgRev", String(cfgRev));
+    storageSet("lokana.cfgRev", String(cfgRev));
     const data = {};
     for (const k of CFG_KEYS) {
       const v = localStorage.getItem(k);
@@ -237,10 +251,10 @@ function loadStageCeiling(phase) {
   const st = LOAD_STAGE[phase];
   return st ? st[1] : 0;
 }
-let showNames = localStorage.getItem("sodium.showNames") === "1";
+let showNames = localStorage.getItem("lokana.showNames") === "1";
 // Sidebar icon size (40/48/56 px button): a CSS variable the
 // stylesheet reads, so low-resolution screens can shrink the icons.
-let iconSize = parseInt(localStorage.getItem("sodium.iconSize") || "48", 10) || 48;
+let iconSize = parseInt(localStorage.getItem("lokana.iconSize") || "48", 10) || 48;
 function applyIconSize() {
   document.documentElement.style.setProperty("--svc", iconSize + "px");
   document.documentElement.style.setProperty("--svc-sm", Math.round(iconSize * 28 / 48) + "px");
@@ -251,8 +265,8 @@ applyIconSize();
 // Tema tampilan (v0.18.1): Obsidian Na (bawaan, opak) atau Glass
 // (chrome blur, CSS saja). Nilai liar dari impor/config lama
 // jatuh ke obsidian, jadi tampilan lama tidak pernah rusak.
-let theme = localStorage.getItem("sodium.theme") || "obsidian";
-if (theme !== "glass") theme = "obsidian";
+let theme = localStorage.getItem("lokana.theme") || "obsidian";
+if (!["glass", "light"].includes(theme)) theme = "obsidian";
 function applyTheme() {
   document.documentElement.setAttribute("data-theme", theme);
 }
@@ -376,7 +390,7 @@ let lockMuteHold = false;
 
 function loadMuteCfg() {
   let c = {};
-  try { c = JSON.parse(localStorage.getItem("sodium.mute") || "{}"); } catch { c = {}; }
+  try { c = JSON.parse(localStorage.getItem("lokana.mute") || "{}"); } catch { c = {}; }
   const out = { ...MUTE_DEFAULTS };
   if (c && typeof c === "object") {
     if (typeof c.manualUntil === "number" && c.manualUntil > 0) out.manualUntil = c.manualUntil;
@@ -390,7 +404,7 @@ function loadMuteCfg() {
   return out;
 }
 function saveMuteCfg() {
-  localStorage.setItem("sodium.mute", JSON.stringify(muteCfg));
+  localStorage.setItem("lokana.mute", JSON.stringify(muteCfg));
   scheduleConfigSave();
 }
 
@@ -563,12 +577,12 @@ function groupIsEmpty(name) {
   return !services.some(s => sameGroupName(groupOf(s), name));
 }
 function saveGroups() {
-  storageSet("sodium.groups", JSON.stringify(groups));
+  storageSet("lokana.groups", JSON.stringify(groups));
   scheduleConfigSave();
 }
 function loadGroups() {
   let stored = [];
-  try { stored = JSON.parse(localStorage.getItem("sodium.groups") || "[]"); } catch { stored = []; }
+  try { stored = JSON.parse(localStorage.getItem("lokana.groups") || "[]"); } catch { stored = []; }
   if (!Array.isArray(stored)) stored = [];
   groups = [];
   for (const g of stored) {
@@ -647,7 +661,7 @@ let barRenderedKey = null;
 // under a modal panel, or while the app is locked. Declared
 // here, before the split geometry that reads the strip.
 const INBOX_PIN_MIN_W = 1100;
-let inboxPinnedPref = localStorage.getItem("sodium.inboxPinned") === "1";
+let inboxPinnedPref = localStorage.getItem("lokana.inboxPinned") === "1";
 let drawerState = "closed";
 let drawerReturn = null; // "inbox" | "inboxPinned": confirm return
 let drawerHiddenByModal = false;
@@ -674,15 +688,15 @@ function drawerWidthPx() {
     : 0;
 }
 function reloadSplitPrefs() {
-  const r = parseFloat(localStorage.getItem("sodium.splitRatio") || "0.5");
+  const r = parseFloat(localStorage.getItem("lokana.splitRatio") || "0.5");
   splitRatio = Number.isFinite(r) && r > 0 && r < 1 ? r : 0.5;
-  companionId = localStorage.getItem("sodium.splitCompanion") || null;
+  companionId = localStorage.getItem("lokana.splitCompanion") || null;
 }
 reloadSplitPrefs();
 function saveSplitPrefs() {
-  localStorage.setItem("sodium.splitRatio", String(splitRatio));
-  if (companionId) localStorage.setItem("sodium.splitCompanion", companionId);
-  else localStorage.removeItem("sodium.splitCompanion");
+  localStorage.setItem("lokana.splitRatio", String(splitRatio));
+  if (companionId) localStorage.setItem("lokana.splitCompanion", companionId);
+  else localStorage.removeItem("lokana.splitCompanion");
   // The mode itself is persisted too (v0.15.1): before this,
   // only the ratio and the companion CHOICE were stored, and
   // boot restore treated a stored choice as "split was on" —
@@ -691,7 +705,7 @@ function saveSplitPrefs() {
   // user-driven paths (enterSplit / exitSplit) write this
   // flag; a gate collapse mirrors splitOn in memory but must
   // not rewrite the stored preference.
-  localStorage.setItem("sodium.splitOn", splitOn ? "1" : "0");
+  localStorage.setItem("lokana.splitOn", splitOn ? "1" : "0");
   scheduleConfigSave();
 }
 // The main pane's width in logical px for the current window,
@@ -1222,8 +1236,8 @@ async function closeDrawer() {
 // CFG_KEYS, so it survives the config mirror, export and
 // import; only the exact value "1" means pinned).
 function saveInboxPinnedPref() {
-  if (inboxPinnedPref) localStorage.setItem("sodium.inboxPinned", "1");
-  else localStorage.removeItem("sodium.inboxPinned");
+  if (inboxPinnedPref) localStorage.setItem("lokana.inboxPinned", "1");
+  else localStorage.removeItem("lokana.inboxPinned");
   scheduleConfigSave();
 }
 // Re-read the preference after the config mirror or an import
@@ -1231,7 +1245,7 @@ function saveInboxPinnedPref() {
 // preference says — without stealing focus. Called once boot
 // restore finished, and after an import's modal has closed.
 async function applyInboxPinnedPref() {
-  inboxPinnedPref = localStorage.getItem("sodium.inboxPinned") === "1";
+  inboxPinnedPref = localStorage.getItem("lokana.inboxPinned") === "1";
   if (!drawerBootReady) { paintDrawer(); return; }
   if (inboxPinnedPref) {
     if (drawerState === "closed" || drawerState === "inbox" || drawerState === "downloads") {
@@ -1839,7 +1853,7 @@ async function switchTo(s) {
     companionId = prevMainId;
     saveSplitPrefs();
     activeId = s.id;
-    localStorage.setItem("sodium.lastActive", s.id); scheduleConfigSave();
+    localStorage.setItem("lokana.lastActive", s.id); scheduleConfigSave();
     noteRecentUse(s.id);
     el("activeName").textContent = s.name;
     render();
@@ -1850,7 +1864,7 @@ async function switchTo(s) {
   }
   activeId = s.id; render();
   scrollActiveTileIntoView(); positionPill(true);
-  localStorage.setItem("sodium.lastActive", s.id); scheduleConfigSave();
+  localStorage.setItem("lokana.lastActive", s.id); scheduleConfigSave();
   noteRecentUse(s.id);
   el("activeName").textContent = s.name;
   el("welcome").style.display = "none";
@@ -1965,11 +1979,11 @@ function renderPicker() {
   }
 }
 
-function markOnboarded() { localStorage.setItem("sodium.onboarded", "1"); scheduleConfigSave(); }
+function markOnboarded() { localStorage.setItem("lokana.onboarded", "1"); scheduleConfigSave(); }
 
 async function openPicker() {
   searchInput.value = "";
-  el("pickerSkip").textContent = localStorage.getItem("sodium.onboarded") ? "Tutup" : "Lewati";
+  el("pickerSkip").textContent = localStorage.getItem("lokana.onboarded") ? "Tutup" : "Lewati";
   renderPicker();
   await openPanel(pickerPanel);
   searchInput.focus();
@@ -2205,7 +2219,7 @@ async function setServiceDisabled(s, off) {
     await invoke("close_webview", { id });
     if (activeId === id) {
       activeId = null;
-      if (localStorage.getItem("sodium.lastActive") === id) localStorage.removeItem("sodium.lastActive"); scheduleConfigSave();
+      if (localStorage.getItem("lokana.lastActive") === id) localStorage.removeItem("lokana.lastActive"); scheduleConfigSave();
       el("activeName").textContent = "Lokana";
       el("welcome").style.display = "";
       showZoom();
@@ -2261,7 +2275,7 @@ async function deleteService(id) {
     el("activeName").textContent = "Lokana";
     el("welcome").style.display = "";
   }
-  if (localStorage.getItem("sodium.lastActive") === id) localStorage.removeItem("sodium.lastActive"); scheduleConfigSave();
+  if (localStorage.getItem("lokana.lastActive") === id) localStorage.removeItem("lokana.lastActive"); scheduleConfigSave();
   await invoke("close_webview", { id });
   render();
 }
@@ -2833,7 +2847,7 @@ for (const b of settingsPanel.querySelectorAll(".setNavItem")) {
 // config import/export. Default (v0.16.12): every group closed;
 // only a stored `false` entry means open. Accordion per section:
 // opening one group closes the others in the same section.
-const SET_COLLAPSED_KEY = "sodium.setCollapsed";
+const SET_COLLAPSED_KEY = "lokana.setCollapsed";
 function readSetCollapsed() {
   try {
     const v = JSON.parse(localStorage.getItem(SET_COLLAPSED_KEY) || "{}");
@@ -3002,7 +3016,7 @@ el("settingsUpdateBtn").addEventListener("click", () => {
 });
 el("updateSourceSel").addEventListener("change", () => {
   const v = el("updateSourceSel").value === "upstream" ? "upstream" : "fork";
-  localStorage.setItem("sodium.updateSource", v); scheduleConfigSave();
+  localStorage.setItem("lokana.updateSource", v); scheduleConfigSave();
   // A pending result belongs to the old source: drop it so the dot
   // and the panel never offer an installer from the other repo.
   pendingLatest = "";
@@ -3017,7 +3031,7 @@ el("updateSourceSel").addEventListener("change", () => {
 el("defaultZoomSel").addEventListener("change", () => {
   const v = parseFloat(el("defaultZoomSel").value);
   if (!ZOOM_STEPS.includes(v)) return;
-  localStorage.setItem("sodium.zoom", String(v)); scheduleConfigSave();
+  localStorage.setItem("lokana.zoom", String(v)); scheduleConfigSave();
   showZoom();
 });
 
@@ -3033,18 +3047,18 @@ el("manageFilter").addEventListener("keydown", (e) => {
 });
 el("showNamesToggle").addEventListener("change", () => {
   showNames = el("showNamesToggle").checked;
-  localStorage.setItem("sodium.showNames", showNames ? "1" : "0"); scheduleConfigSave();
+  localStorage.setItem("lokana.showNames", showNames ? "1" : "0"); scheduleConfigSave();
   render();
 });
 el("iconSizeSel").addEventListener("change", () => {
   iconSize = Number(el("iconSizeSel").value) || 48;
-  localStorage.setItem("sodium.iconSize", String(iconSize)); scheduleConfigSave();
+  localStorage.setItem("lokana.iconSize", String(iconSize)); scheduleConfigSave();
   applyIconSize();
   render();
 });
 el("themeSel").addEventListener("change", () => {
-  theme = el("themeSel").value === "glass" ? "glass" : "obsidian";
-  localStorage.setItem("sodium.theme", theme); scheduleConfigSave();
+  theme = ["glass", "light"].includes(el("themeSel").value) ? el("themeSel").value : "obsidian";
+  localStorage.setItem("lokana.theme", theme); scheduleConfigSave();
   applyTheme();
 });
 
@@ -3790,14 +3804,14 @@ function showToast(text, title) {
 // and the failed / cancelled history entries.
 //
 // History stays where it always was — localStorage
-// ["sodium.downloads"], newest first, capped at 50 — with
+// ["lokana.downloads"], newest first, capped at 50 — with
 // the entry shape extended by status / size / reason.
 // Entries written before v0.14.0 have no status and read
 // as "completed". Update-installer downloads (source
-// "sodium-update") never enter this drawer: they keep
+// "lokana-update") never enter this drawer: they keep
 // their own updater flow, exactly as before.
 let downloads = [];
-try { downloads = JSON.parse(localStorage.getItem("sodium.downloads") || "[]"); } catch { downloads = []; }
+try { downloads = JSON.parse(localStorage.getItem("lokana.downloads") || "[]"); } catch { downloads = []; }
 let activeDownloads = 0;
 let installerPath = ""; // set when an update installer finishes downloading
 // Paths downloaded in THIS session only (T8): the history
@@ -3832,28 +3846,28 @@ const dlExist = new Map();
 // watermark to now and the count clears. The first run of
 // this version seeds the watermark to now, so the existing
 // history does not flood the badge.
-let dlSeenAt = parseInt(localStorage.getItem("sodium.dlSeenAt") || "", 10);
+let dlSeenAt = parseInt(localStorage.getItem("lokana.dlSeenAt") || "", 10);
 if (!Number.isFinite(dlSeenAt)) {
   dlSeenAt = Date.now();
-  localStorage.setItem("sodium.dlSeenAt", String(dlSeenAt));
+  localStorage.setItem("lokana.dlSeenAt", String(dlSeenAt));
 }
 function dlUnseenCount() {
   return downloads.reduce((n, d) => n + ((d.status || "completed") === "completed" && d.time > dlSeenAt ? 1 : 0), 0);
 }
 function markDlSeen() {
   dlSeenAt = Date.now();
-  localStorage.setItem("sodium.dlSeenAt", String(dlSeenAt));
+  localStorage.setItem("lokana.dlSeenAt", String(dlSeenAt));
   scheduleConfigSave();
 }
 
 function saveDownloads() {
-  storageSet("sodium.downloads", JSON.stringify(downloads.slice(0, 50)));
+  storageSet("lokana.downloads", JSON.stringify(downloads.slice(0, 50)));
   scheduleConfigSave();
 }
 
 function sourceName(sourceId) {
   if (sourceId === "link-popup") return "Popup link";
-  if (sourceId === "sodium-update") return "Update Lokana";
+  if (sourceId === "lokana-update") return "Update Lokana";
   const s = services.find(x => x.id === sourceId);
   return s ? s.name : sourceId;
 }
@@ -3941,7 +3955,7 @@ window.__TAURI__.event.listen("service-evicted", async (e) => {
   if (activeId === id) {
     if (splitOn) await exitSplit();
     activeId = null;
-    if (localStorage.getItem("sodium.lastActive") === id) localStorage.removeItem("sodium.lastActive");
+    if (localStorage.getItem("lokana.lastActive") === id) localStorage.removeItem("lokana.lastActive");
     scheduleConfigSave();
     el("activeName").textContent = "Lokana";
     el("welcome").style.display = "";
@@ -3966,7 +3980,7 @@ window.__TAURI__.event.listen("download-finished", (e) => {
     // from the history drawer. Imported or older entries are
     // never added here.
     sessionDownloadPaths.add(String(path));
-    if (sourceId === "sodium-update") { installerPath = String(path); refreshUpdateButtons(); verifyInstaller(); }
+    if (sourceId === "lokana-update") { installerPath = String(path); refreshUpdateButtons(); verifyInstaller(); }
     showToast("Tersimpan: " + path, path);
     // A running row for this path is done either way; the
     // observer's own "completed" may land a beat later and
@@ -3989,7 +4003,7 @@ window.__TAURI__.event.listen("download-finished", (e) => {
 // dialog leaves no trace.
 window.__TAURI__.event.listen("download-progress", (e) => {
   const p = e.payload || {};
-  if (!p.id || p.source === "sodium-update") return;
+  if (!p.id || p.source === "lokana-update") return;
   const prev = runningDownloads.get(p.id);
   const now = Date.now();
   const speed = prev && now > prev.at && p.received >= prev.received
@@ -4356,7 +4370,7 @@ el("dlClearDone").addEventListener("click", () => {
 // watermark moves (inboxUnreadSnapshot), so the badge can
 // clear immediately while the dots stay until the next open.
 let inboxItems = [];
-let inboxSeenAt = parseInt(localStorage.getItem("sodium.notifSeenAt") || "0", 10) || 0;
+let inboxSeenAt = parseInt(localStorage.getItem("lokana.notifSeenAt") || "0", 10) || 0;
 let inboxUnreadSnapshot = new Set();
 
 function hideInboxMenu() {
@@ -4380,7 +4394,7 @@ function renderInboxBadge(popped) {
   if (popped) popBadge(bd);
 }
 function saveInboxSeenAt() {
-  localStorage.setItem("sodium.notifSeenAt", String(inboxSeenAt));
+  localStorage.setItem("lokana.notifSeenAt", String(inboxSeenAt));
   scheduleConfigSave();
 }
 
@@ -5077,7 +5091,7 @@ for (const c of el("muteSchedCustom").querySelectorAll("input[data-mute-day]")) 
 // App lock (v0.15.0) — Kunci Aplikasi PIN, Opsi B. The UI owns
 // the lock SCREEN and the triggers; the credential itself
 // lives entirely in Rust (DPAPI blobs in config.json under
-// "sodium.lock" — the PIN only ever crosses as a command
+// "lokana.lock" — the PIN only ever crosses as a command
 // argument and is never stored here). Triggers: the boot gate
 // (initLockGate, called from init before any restore), the
 // tray item / Alt+Shift+L / idle watcher (all arrive as the
@@ -5098,7 +5112,7 @@ let deferredRestore = null; // boot restore, run on first unlock
 let lockFormMode = null; // "setup" | "change" | "disable" | "hello"
 
 function lockAutoMinutes() {
-  const v = parseInt(localStorage.getItem("sodium.lockAuto") || "15", 10);
+  const v = parseInt(localStorage.getItem("lokana.lockAuto") || "15", 10);
   return [0, 1, 5, 15, 30, 60].includes(v) ? v : 15;
 }
 // Lock trigger (v0.16.12, corrected in v0.19.1): the stored
@@ -5109,7 +5123,7 @@ function lockAutoMinutes() {
 // either mode, as it did before v0.16.12. Default "startup"
 // so existing PIN users see no silent change at open.
 function lockTriggerMode() {
-  const v = localStorage.getItem("sodium.lockTrigger") || "startup";
+  const v = localStorage.getItem("lokana.lockTrigger") || "startup";
   return v === "idle" ? "idle" : "startup";
 }
 function pushLockIdle() {
@@ -5450,13 +5464,13 @@ document.addEventListener("keydown", (e) => {
 });
 
 el("lockAutoSel").addEventListener("change", () => {
-  localStorage.setItem("sodium.lockAuto", el("lockAutoSel").value);
+  localStorage.setItem("lokana.lockAuto", el("lockAutoSel").value);
   scheduleConfigSave();
   pushLockIdle();
   paintLockNote();
 });
 el("lockTriggerSel").addEventListener("change", () => {
-  localStorage.setItem("sodium.lockTrigger", el("lockTriggerSel").value === "idle" ? "idle" : "startup");
+  localStorage.setItem("lokana.lockTrigger", el("lockTriggerSel").value === "idle" ? "idle" : "startup");
   scheduleConfigSave();
   pushLockIdle();
   paintLockNote();
@@ -5639,7 +5653,7 @@ const UPDATE_SOURCES = {
   upstream: "https://api.github.com/repos/Thecaracter/Lokana/releases/latest",
 };
 function getUpdateSource() {
-  return localStorage.getItem("sodium.updateSource") === "upstream" ? "upstream" : "fork";
+  return localStorage.getItem("lokana.updateSource") === "upstream" ? "upstream" : "fork";
 }
 function updateSourceUrl() {
   return UPDATE_SOURCES[getUpdateSource()];
@@ -5659,7 +5673,7 @@ function installerReady() {
   // closing that hole.
   return !!installerPath
     && sessionDownloadPaths.has(installerPath)
-    && downloads.some(d => d.source === "sodium-update" && d.path === installerPath);
+    && downloads.some(d => d.source === "lokana-update" && d.path === installerPath);
 }
 function refreshUpdateButtons() {
   // S7: the Install button appears only when the installer
@@ -5729,7 +5743,7 @@ async function checkUpdate(manual) {
     // The fetch succeeded: only now is the check schedule consumed.
     // A failed check (offline at startup, say) must not burn the
     // day's slot the way the pre-v0.8.0 code did.
-    localStorage.setItem("sodium.lastUpdateCheck", new Date().toDateString()); scheduleConfigSave();
+    localStorage.setItem("lokana.lastUpdateCheck", new Date().toDateString()); scheduleConfigSave();
     const latest = String(rel.tag_name || "").replace(/^v/, "");
     if (!latest || !appVer) throw new Error("no version");
     if (!versionNewer(latest, appVer)) {
@@ -5753,7 +5767,7 @@ async function checkUpdate(manual) {
     // An installer for this exact version may already sit in the
     // download history (e.g. downloaded in a previous session).
     if (!installerPath) {
-      const d = downloads.find(x => x.source === "sodium-update" && x.name.includes(latest));
+      const d = downloads.find(x => x.source === "lokana-update" && x.name.includes(latest));
       if (d) installerPath = d.path;
     }
     refreshUpdateButtons();
@@ -5840,19 +5854,19 @@ async function sha256Hex(text) {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
 }
-let ytAdblockEnabled = localStorage.getItem("sodium.ytAdblock") !== "0";
+let ytAdblockEnabled = localStorage.getItem("lokana.ytAdblock") !== "0";
 function ytAdblockInfo() {
-  try { return JSON.parse(localStorage.getItem("sodium.ytAdblockInfo") || "{}"); } catch { return {}; }
+  try { return JSON.parse(localStorage.getItem("lokana.ytAdblockInfo") || "{}"); } catch { return {}; }
 }
 function saveYtAdblockInfo(info) {
-  localStorage.setItem("sodium.ytAdblockInfo", JSON.stringify(info)); scheduleConfigSave();
+  localStorage.setItem("lokana.ytAdblockInfo", JSON.stringify(info)); scheduleConfigSave();
 }
 function ytAdblockVersion() {
   return ytAdblockInfo().version || ADBLOCK_BUNDLED_VERSION;
 }
 async function pushAdblockToRust() {
   try { await invoke("set_adblock_enabled", { enabled: ytAdblockEnabled }); } catch { /* older Rust */ }
-  const script = localStorage.getItem("sodium.ytAdblockScript");
+  const script = localStorage.getItem("lokana.ytAdblockScript");
   if (!script) return;
   // R41: the stored script may predate the hash pin (or have
   // been edited by hand) — verify it before handing it to Rust.
@@ -5860,7 +5874,7 @@ async function pushAdblockToRust() {
   // check re-downloads; Rust keeps its bundled script meanwhile.
   try {
     if ((await sha256Hex(script)) !== ADBLOCK_EXPECTED_SHA256) {
-      localStorage.removeItem("sodium.ytAdblockScript");
+      localStorage.removeItem("lokana.ytAdblockScript");
       const info = ytAdblockInfo();
       info.version = ADBLOCK_BUNDLED_VERSION;
       saveYtAdblockInfo(info);
@@ -5888,7 +5902,7 @@ async function checkYtAdblock(manual) {
       // before it is stored or handed to Rust.
       const hash = await sha256Hex(text);
       if (hash !== ADBLOCK_EXPECTED_SHA256) throw new Error("bad hash");
-      localStorage.setItem("sodium.ytAdblockScript", text); scheduleConfigSave();
+      localStorage.setItem("lokana.ytAdblockScript", text); scheduleConfigSave();
       info.version = latest;
       info.source = "Unduhan";
       saveYtAdblockInfo(info);
@@ -5922,7 +5936,7 @@ function paintAdblockPanel() {
 }
 el("adblockToggle").addEventListener("change", async () => {
   ytAdblockEnabled = el("adblockToggle").checked;
-  localStorage.setItem("sodium.ytAdblock", ytAdblockEnabled ? "1" : "0"); scheduleConfigSave();
+  localStorage.setItem("lokana.ytAdblock", ytAdblockEnabled ? "1" : "0"); scheduleConfigSave();
   try { await invoke("set_adblock_enabled", { enabled: ytAdblockEnabled }); } catch { /* older Rust */ }
 });
 el("adblockCheckBtn").addEventListener("click", () => checkYtAdblock(true));
@@ -6394,7 +6408,7 @@ function renderQuickList(q, keepId) {
     const settings = quickCommands().find(c => c.id === "settings");
     if (settings) addRow(quickCommandEntry(settings, null));
     const recentIds = [];
-    for (const id of [localStorage.getItem("sodium.lastActive"), ...recentUse]) {
+    for (const id of [localStorage.getItem("lokana.lastActive"), ...recentUse]) {
       if (id && !recentIds.includes(id)) recentIds.push(id);
     }
     const shown = new Set();
@@ -6580,7 +6594,7 @@ el("importBtn").addEventListener("click", importConfig);
 // Data & Tentang and is only enabled while a backup exists.
 function readPreImportBackup() {
   try {
-    const b = JSON.parse(localStorage.getItem("sodium.preImportBackup") || "null");
+    const b = JSON.parse(localStorage.getItem("lokana.preImportBackup") || "null");
     if (!b || typeof b !== "object" || !b.data || typeof b.data !== "object") return null;
     return b;
   } catch { return null; }
@@ -6636,7 +6650,7 @@ function validateImport(snap) {
   if (!snap || typeof snap !== "object" || Array.isArray(snap)) throw new Error("shape");
   if (!snap.data || typeof snap.data !== "object" || Array.isArray(snap.data)) throw new Error("data");
   if (snap.rev !== undefined && typeof snap.rev !== "number") throw new Error("rev");
-  const raw = snap.data["sodium.services"];
+  const raw = snap.data["lokana.services"];
   if (typeof raw !== "string") throw new Error("services");
   const list = JSON.parse(raw);
   if (!Array.isArray(list) || !list.length) throw new Error("services list");
@@ -6669,7 +6683,7 @@ function validateImport(snap) {
   // The script key is not in CFG_KEYS, so applyImport would
   // ignore it — but strip it here too, so no later code path
   // can ever pick it up from the snapshot.
-  delete snap.data["sodium.ytAdblockScript"];
+  delete snap.data["lokana.ytAdblockScript"];
   // Group names are stored title-cased (v0.17.0): an old export
   // carrying lowercase names is normalised on import, in the
   // services and in the group list alike.
@@ -6677,13 +6691,13 @@ function validateImport(snap) {
     if (s.group) s.group = normalizeGroupName(s.group);
   }
   try {
-    const importedGroups = JSON.parse(snap.data["sodium.groups"] || "[]");
+    const importedGroups = JSON.parse(snap.data["lokana.groups"] || "[]");
     if (Array.isArray(importedGroups)) {
-      snap.data["sodium.groups"] = JSON.stringify(importedGroups.map(g => normalizeGroupName(g)).filter(Boolean));
+      snap.data["lokana.groups"] = JSON.stringify(importedGroups.map(g => normalizeGroupName(g)).filter(Boolean));
     }
   } catch { /* leave the group list as the file has it */ }
   // The sanitised list is what applyImport will store.
-  snap.data["sodium.services"] = JSON.stringify(list);
+  snap.data["lokana.services"] = JSON.stringify(list);
   // sodium.maxAlive must be one of the values the settings
   // select can hold ("0" is ∞). Anything else in the file is
   // coerced to the current value, like the colour fields
@@ -6692,10 +6706,10 @@ function validateImport(snap) {
   // silently at the serde bridge — Rust would keep its old
   // limit while the UI believes the imported one applies.
   const MAX_ALIVE_VALUES = ["1", "2", "3", "5", "0"];
-  if (snap.data["sodium.maxAlive"] !== undefined
-      && !MAX_ALIVE_VALUES.includes(String(snap.data["sodium.maxAlive"]))) {
-    const curMax = localStorage.getItem("sodium.maxAlive");
-    snap.data["sodium.maxAlive"] = MAX_ALIVE_VALUES.includes(String(curMax)) ? String(curMax) : "1";
+  if (snap.data["lokana.maxAlive"] !== undefined
+      && !MAX_ALIVE_VALUES.includes(String(snap.data["lokana.maxAlive"]))) {
+    const curMax = localStorage.getItem("lokana.maxAlive");
+    snap.data["lokana.maxAlive"] = MAX_ALIVE_VALUES.includes(String(curMax)) ? String(curMax) : "1";
   }
   // S1 (v0.17.2): the keys below used to ride the import
   // unvalidated. A wild zoom ("abc" or 999) failed serde in
@@ -6705,21 +6719,21 @@ function validateImport(snap) {
   // drop what cannot be trusted, keep the rest.
   const serviceIds = new Set(list.map(s => s.id));
   try {
-    const rawZoom = snap.data["sodium.zoomByService"];
+    const rawZoom = snap.data["lokana.zoomByService"];
     if (rawZoom !== undefined) {
       const parsedZoom = JSON.parse(rawZoom);
       if (!parsedZoom || typeof parsedZoom !== "object" || Array.isArray(parsedZoom)) {
-        delete snap.data["sodium.zoomByService"];
+        delete snap.data["lokana.zoomByService"];
       } else {
         const cleanZoom = {};
         for (const [id, v] of Object.entries(parsedZoom)) {
           if (serviceIds.has(id) && typeof v === "number" && ZOOM_STEPS.includes(v)) cleanZoom[id] = v;
         }
-        snap.data["sodium.zoomByService"] = JSON.stringify(cleanZoom);
+        snap.data["lokana.zoomByService"] = JSON.stringify(cleanZoom);
       }
     }
-  } catch { delete snap.data["sodium.zoomByService"]; }
-  for (const key of ["sodium.pinned", "sodium.disabled"]) {
+  } catch { delete snap.data["lokana.zoomByService"]; }
+  for (const key of ["lokana.pinned", "lokana.disabled"]) {
     try {
       const rawIds = snap.data[key];
       if (rawIds !== undefined) {
@@ -6732,48 +6746,53 @@ function validateImport(snap) {
   // The pinned notification panel (v0.19.0): only the exact
   // value "1" pins; anything else in the file is dropped, so
   // a hand-edited value can never pin by accident.
-  if (snap.data["sodium.inboxPinned"] !== undefined
-      && snap.data["sodium.inboxPinned"] !== "1") {
-    delete snap.data["sodium.inboxPinned"];
+  if (snap.data["lokana.inboxPinned"] !== undefined
+      && snap.data["lokana.inboxPinned"] !== "1") {
+    delete snap.data["lokana.inboxPinned"];
   }
-  const splitR = parseFloat(snap.data["sodium.splitRatio"]);
-  if (snap.data["sodium.splitRatio"] !== undefined && !(Number.isFinite(splitR) && splitR > 0 && splitR < 1)) {
-    delete snap.data["sodium.splitRatio"];
+  const splitR = parseFloat(snap.data["lokana.splitRatio"]);
+  if (snap.data["lokana.splitRatio"] !== undefined && !(Number.isFinite(splitR) && splitR > 0 && splitR < 1)) {
+    delete snap.data["lokana.splitRatio"];
   }
-  if (snap.data["sodium.splitCompanion"] !== undefined) {
+  if (snap.data["lokana.splitCompanion"] !== undefined) {
     // R38: the companion must exist, not be disabled, and not be
     // the imported last-active service — otherwise it is dropped
     // here instead of being cleaned up at the next split entry.
-    const comp = String(snap.data["sodium.splitCompanion"]);
+    const comp = String(snap.data["lokana.splitCompanion"]);
     let compBad = !list.some(s => s.id === comp);
     if (!compBad) {
       try {
-        const dis = JSON.parse(snap.data["sodium.disabled"] || "[]");
+        const dis = JSON.parse(snap.data["lokana.disabled"] || "[]");
         if (Array.isArray(dis) && dis.includes(comp)) compBad = true;
       } catch { /* treated as not disabled */ }
-      if (String(snap.data["sodium.lastActive"] || "") === comp) compBad = true;
+      if (String(snap.data["lokana.lastActive"] || "") === comp) compBad = true;
     }
-    if (compBad) delete snap.data["sodium.splitCompanion"];
+    if (compBad) delete snap.data["lokana.splitCompanion"];
   }
   // S29 (v0.17.2): the global zoom and icon size also ride the
   // import unvalidated — a wild zoom ("999") breaks every
   // service view, a wild icon size blows up the sidebar.
-  if (snap.data["sodium.zoom"] !== undefined) {
-    const z = parseFloat(snap.data["sodium.zoom"]);
-    if (!ZOOM_STEPS.includes(z)) delete snap.data["sodium.zoom"];
+  if (snap.data["lokana.zoom"] !== undefined) {
+    const z = parseFloat(snap.data["lokana.zoom"]);
+    if (!ZOOM_STEPS.includes(z)) delete snap.data["lokana.zoom"];
   }
-  if (snap.data["sodium.iconSize"] !== undefined) {
-    const iz = parseInt(snap.data["sodium.iconSize"], 10);
-    if (![40, 48, 56].includes(iz)) delete snap.data["sodium.iconSize"];
+  if (snap.data["lokana.iconSize"] !== undefined) {
+    const iz = parseInt(snap.data["lokana.iconSize"], 10);
+    if (![40, 48, 56].includes(iz)) delete snap.data["lokana.iconSize"];
   }
-  if (snap.data["sodium.theme"] !== undefined) {
-    if (!["obsidian", "glass"].includes(snap.data["sodium.theme"])) delete snap.data["sodium.theme"];
+  for (const k of Object.keys(snap.data)) {
+      if (k.startsWith("sodium.") && snap.data["lokana." + k.slice(7)] === undefined) {
+        snap.data["lokana." + k.slice(7)] = snap.data[k];
+      }
+    }
+    if (snap.data["lokana.theme"] !== undefined) {
+    if (!["obsidian", "glass", "light"].includes(snap.data["lokana.theme"])) delete snap.data["lokana.theme"];
   }
   // S5 (v0.17.2): lock settings never ride an import — the
   // user's own lock stays exactly as it is. Overwrite with
   // the current values (or drop the keys when no lock is set,
   // so applyImport leaves them untouched either way).
-  for (const k of ["sodium.lockTrigger", "sodium.lockAuto"]) {
+  for (const k of ["lokana.lockTrigger", "lokana.lockAuto"]) {
     const cur = localStorage.getItem(k);
     if (cur === null) delete snap.data[k];
     else snap.data[k] = cur;
@@ -6788,14 +6807,14 @@ function validateImport(snap) {
   // session gate at open/install time.)
   const DL_STATUSES = ["completed", "failed", "cancelled"];
   try {
-    const rawDl = snap.data["sodium.downloads"];
+    const rawDl = snap.data["lokana.downloads"];
     if (rawDl !== undefined) {
       const parsedDl = JSON.parse(rawDl);
       if (!Array.isArray(parsedDl)) {
-        snap.data["sodium.downloads"] = "[]";
+        snap.data["lokana.downloads"] = "[]";
       } else {
         const knownSources = new Set(list.map(s => s.id));
-        knownSources.add("sodium-update");
+        knownSources.add("lokana-update");
         knownSources.add("");
         const cleanDl = parsedDl.filter(d => {
           if (!d || typeof d !== "object" || Array.isArray(d)) return false;
@@ -6808,23 +6827,23 @@ function validateImport(snap) {
         // R38: the download history is capped at 50 like the live
         // store (saveDownloads) — an import must not grow it
         // without bound.
-        snap.data["sodium.downloads"] = JSON.stringify(cleanDl.slice(0, 50));
+        snap.data["lokana.downloads"] = JSON.stringify(cleanDl.slice(0, 50));
       }
     }
-  } catch { snap.data["sodium.downloads"] = "[]"; }
+  } catch { snap.data["lokana.downloads"] = "[]"; }
   // R44: a hand-edited version newer than the bundled script
   // freezes adblock updates forever (nothing is ever "newer"),
   // and a lastCheck in the future skips the 24h check — drop
   // the whole record so the next check starts from the bundle.
-  if (snap.data["sodium.ytAdblockInfo"] !== undefined) {
+  if (snap.data["lokana.ytAdblockInfo"] !== undefined) {
     try {
-      const info = JSON.parse(snap.data["sodium.ytAdblockInfo"]);
+      const info = JSON.parse(snap.data["lokana.ytAdblockInfo"]);
       const verOk = info && typeof info.version === "string"
         && /^\d+\.\d+\.\d+$/.test(info.version)
         && !versionNewer(info.version, ADBLOCK_BUNDLED_VERSION);
       const checkOk = !info || typeof info.lastCheck !== "number" || info.lastCheck <= Date.now();
-      if (!verOk || !checkOk) delete snap.data["sodium.ytAdblockInfo"];
-    } catch { delete snap.data["sodium.ytAdblockInfo"]; }
+      if (!verOk || !checkOk) delete snap.data["lokana.ytAdblockInfo"];
+    } catch { delete snap.data["lokana.ytAdblockInfo"]; }
   }
   return list;
 }
@@ -6840,7 +6859,7 @@ function backupCurrentConfig() {
     if (v !== null) data[k] = v;
   }
   try {
-    localStorage.setItem("sodium.preImportBackup", JSON.stringify({ rev: cfgRev, data, at: Date.now() }));
+    localStorage.setItem("lokana.preImportBackup", JSON.stringify({ rev: cfgRev, data, at: Date.now() }));
     return true;
   } catch {
     // R35: the caller now knows the backup failed, so the
@@ -6872,7 +6891,7 @@ async function importConfig() {
     if (g) grpNames.add(g);
   }
   try {
-    for (const g of JSON.parse(snap.data["sodium.groups"] || "[]")) {
+    for (const g of JSON.parse(snap.data["lokana.groups"] || "[]")) {
       const n = String(g || "").trim().toLowerCase();
       if (n) grpNames.add(n);
     }
@@ -6916,7 +6935,7 @@ async function applyImport(snap) {
       else localStorage.removeItem(k);
     }
     if (typeof snap.rev === "number") cfgRev = snap.rev;
-    localStorage.setItem("sodium.cfgRev", String(cfgRev));
+    localStorage.setItem("lokana.cfgRev", String(cfgRev));
     applyingConfig = false;
     scheduleConfigSave();
     await reloadImportedState(oldUrls, oldPinned);
@@ -6955,7 +6974,7 @@ function restoreConfigSnapshot(prevData, prevRev) {
     } catch {}
   }
   cfgRev = prevRev;
-  try { localStorage.setItem("sodium.cfgRev", String(cfgRev)); } catch {}
+  try { localStorage.setItem("lokana.cfgRev", String(cfgRev)); } catch {}
 }
 
 // Reload the in-memory state from localStorage after an import
@@ -6969,24 +6988,24 @@ async function reloadImportedState(oldUrls, oldPinned) {
   disabled = store.disabled();
   loadGroups();
   reloadSplitPrefs();
-  showNames = localStorage.getItem("sodium.showNames") === "1";
-  iconSize = parseInt(localStorage.getItem("sodium.iconSize") || "48", 10) || 48;
+  showNames = localStorage.getItem("lokana.showNames") === "1";
+  iconSize = parseInt(localStorage.getItem("lokana.iconSize") || "48", 10) || 48;
   applyIconSize();
-  theme = localStorage.getItem("sodium.theme") || "obsidian";
-  if (theme !== "glass") theme = "obsidian";
+  theme = localStorage.getItem("lokana.theme") || "obsidian";
+  if (!["glass", "light"].includes(theme)) theme = "obsidian";
   applyTheme();
-  try { zoomByService = JSON.parse(localStorage.getItem("sodium.zoomByService") || "{}"); } catch { zoomByService = {}; }
-  try { downloads = JSON.parse(localStorage.getItem("sodium.downloads") || "[]"); } catch { downloads = []; }
+  try { zoomByService = JSON.parse(localStorage.getItem("lokana.zoomByService") || "{}"); } catch { zoomByService = {}; }
+  try { downloads = JSON.parse(localStorage.getItem("lokana.downloads") || "[]"); } catch { downloads = []; }
   renderDlBtn();
   el("showNamesToggle").checked = showNames;
   el("themeSel").value = theme;
-  el("maxAlive").value = localStorage.getItem("sodium.maxAlive") || "1";
+  el("maxAlive").value = localStorage.getItem("lokana.maxAlive") || "1";
   el("updateSourceSel").value = getUpdateSource();
 
   // Push the restored settings into Rust. The maxAlive value
   // goes through parseInt with a hard fallback so a corrupt
   // stored string can never reach set_max_alive as NaN.
-  const importedMax = parseInt(localStorage.getItem("sodium.maxAlive") || "1", 10);
+  const importedMax = parseInt(localStorage.getItem("lokana.maxAlive") || "1", 10);
   invoke("set_max_alive", { max: Number.isNaN(importedMax) ? 1 : importedMax });
   resyncMute();
   pushAgentConfig();
@@ -7118,12 +7137,12 @@ window.addEventListener("keydown", async (e) => {
 
 // Zoom for the service view (browser-style page zoom), remembered PER
 // SERVICE: WhatsApp can sit at 125% while Gmail stays at 100%. The old
-// single "sodium.zoom" value remains as the default for services that
+// single "lokana.zoom" value remains as the default for services that
 // have never been adjusted individually.
 const ZOOM_STEPS = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
-function getDefaultZoom() { return parseFloat(localStorage.getItem("sodium.zoom") || "1") || 1; }
+function getDefaultZoom() { return parseFloat(localStorage.getItem("lokana.zoom") || "1") || 1; }
 let zoomByService = {};
-try { zoomByService = JSON.parse(localStorage.getItem("sodium.zoomByService") || "{}"); } catch { zoomByService = {}; }
+try { zoomByService = JSON.parse(localStorage.getItem("lokana.zoomByService") || "{}"); } catch { zoomByService = {}; }
 function zoomFor(id) { return (id && zoomByService[id]) || getDefaultZoom(); }
 function zoomIdxFor(id) {
   const i = ZOOM_STEPS.indexOf(zoomFor(id));
@@ -7134,11 +7153,11 @@ async function setZoomIdx(idx) {
   const scale = ZOOM_STEPS[idx];
   if (activeId) {
     zoomByService[activeId] = scale;
-    localStorage.setItem("sodium.zoomByService", JSON.stringify(zoomByService)); scheduleConfigSave();
+    localStorage.setItem("lokana.zoomByService", JSON.stringify(zoomByService)); scheduleConfigSave();
     await invoke("set_service_zoom", { id: activeId, scale });
   } else {
     // No service open: the buttons adjust the default for new services.
-    localStorage.setItem("sodium.zoom", String(scale)); scheduleConfigSave();
+    localStorage.setItem("lokana.zoom", String(scale)); scheduleConfigSave();
   }
   showZoom();
 }
@@ -7165,7 +7184,7 @@ function hideAgentMenu() {
 
 function agentAllowedSet() {
   try {
-    const raw = localStorage.getItem("sodium.agent.allowedServices");
+    const raw = localStorage.getItem("lokana.agent.allowedServices");
     if (raw) return new Set(JSON.parse(raw));
   } catch {}
   return new Set();
@@ -7176,12 +7195,12 @@ let agentSecretsReady = false;
 
 async function initAgentSecrets() {
   if (agentSecretsReady) return;
-  const legacyTg = localStorage.getItem("sodium.agent.tgToken") || "";
-  const legacyApi = localStorage.getItem("sodium.agent.apiKey") || "";
+  const legacyTg = localStorage.getItem("lokana.agent.tgToken") || "";
+  const legacyApi = localStorage.getItem("lokana.agent.apiKey") || "";
   if (legacyTg || legacyApi) {
     await invoke("agent_save_secrets", { tgToken: legacyTg, apiKey: legacyApi }).catch(() => {});
-    localStorage.removeItem("sodium.agent.tgToken");
-    localStorage.removeItem("sodium.agent.apiKey");
+    localStorage.removeItem("lokana.agent.tgToken");
+    localStorage.removeItem("lokana.agent.apiKey");
   }
   try {
     const sec = await invoke("agent_load_secrets");
@@ -7193,13 +7212,13 @@ async function initAgentSecrets() {
 
 function agentCfg() {
   return {
-    enabled: localStorage.getItem("sodium.agent.enabled") === "1",
+    enabled: localStorage.getItem("lokana.agent.enabled") === "1",
     tgToken: agentSecrets.tgToken,
-    tgChatId: localStorage.getItem("sodium.agent.tgChatId") || "",
-    apiBase: localStorage.getItem("sodium.agent.apiBase") || "",
+    tgChatId: localStorage.getItem("lokana.agent.tgChatId") || "",
+    apiBase: localStorage.getItem("lokana.agent.apiBase") || "",
     apiKey: agentSecrets.apiKey,
-    model: localStorage.getItem("sodium.agent.model") || "",
-    pollEnabled: localStorage.getItem("sodium.agent.pollEnabled") !== "0",
+    model: localStorage.getItem("lokana.agent.model") || "",
+    pollEnabled: localStorage.getItem("lokana.agent.pollEnabled") !== "0",
     allowed: agentAllowedSet(),
   };
 }
@@ -7278,7 +7297,7 @@ function paintAgentServicesList(allowed) {
       const next = agentAllowedSet();
       if (cb.checked) next.add(s.id);
       else next.delete(s.id);
-      localStorage.setItem("sodium.agent.allowedServices", JSON.stringify([...next]));
+      localStorage.setItem("lokana.agent.allowedServices", JSON.stringify([...next]));
       scheduleConfigSave();
       pushAgentConfig();
     });
@@ -7618,12 +7637,12 @@ el("agentForm").addEventListener("submit", async (e) => {
 
 // Settings → Agent handlers
 el("agentEnabledToggle").addEventListener("change", () => {
-  localStorage.setItem("sodium.agent.enabled", el("agentEnabledToggle").checked ? "1" : "0");
+  localStorage.setItem("lokana.agent.enabled", el("agentEnabledToggle").checked ? "1" : "0");
   scheduleConfigSave();
   pushAgentConfig();
 });
 el("agentPollToggle").addEventListener("change", () => {
-  localStorage.setItem("sodium.agent.pollEnabled", el("agentPollToggle").checked ? "1" : "0");
+  localStorage.setItem("lokana.agent.pollEnabled", el("agentPollToggle").checked ? "1" : "0");
   scheduleConfigSave();
   pushAgentConfig();
 });
@@ -7663,7 +7682,7 @@ el("agentTgToken").addEventListener("input", () => {
   scheduleAgentTokenCheck(val);
 });
 el("agentTgChatId").addEventListener("input", () => {
-  localStorage.setItem("sodium.agent.tgChatId", el("agentTgChatId").value.trim());
+  localStorage.setItem("lokana.agent.tgChatId", el("agentTgChatId").value.trim());
   scheduleConfigSave();
   pushAgentConfig();
 });
@@ -7698,7 +7717,7 @@ el("agentTgDetectBtn").addEventListener("click", async () => {
   try {
     const res = await invoke("agent_detect_chat_id", { token: el("agentTgToken").value });
     el("agentTgChatId").value = res.chat_id;
-    localStorage.setItem("sodium.agent.tgChatId", res.chat_id);
+    localStorage.setItem("lokana.agent.tgChatId", res.chat_id);
     scheduleConfigSave();
     pushAgentConfig();
     st.textContent = "Chat ID ditemukan (" + res.label + ")";
@@ -7710,7 +7729,7 @@ el("agentTgDetectBtn").addEventListener("click", async () => {
 });
 
 el("agentApiBase").addEventListener("input", () => {
-  localStorage.setItem("sodium.agent.apiBase", el("agentApiBase").value.trim());
+  localStorage.setItem("lokana.agent.apiBase", el("agentApiBase").value.trim());
   scheduleConfigSave();
   pushAgentConfig();
 });
@@ -7726,7 +7745,7 @@ el("agentApiKeyShow").addEventListener("click", () => {
   el("agentApiKeyShow").textContent = show ? "Tutup" : "Lihat";
 });
 el("agentModelSel").addEventListener("change", () => {
-  localStorage.setItem("sodium.agent.model", el("agentModelSel").value);
+  localStorage.setItem("lokana.agent.model", el("agentModelSel").value);
   scheduleConfigSave();
   pushAgentConfig();
 });
@@ -7741,9 +7760,9 @@ el("agentModelRefreshBtn").addEventListener("click", async () => {
       apiKey: el("agentApiKey").value,
     });
     agentModelOptions = models;
-    const prev = localStorage.getItem("sodium.agent.model") || "";
+    const prev = localStorage.getItem("lokana.agent.model") || "";
     const chosen = models.includes(prev) ? prev : models[0];
-    localStorage.setItem("sodium.agent.model", chosen);
+    localStorage.setItem("lokana.agent.model", chosen);
     scheduleConfigSave();
     paintAgentModelSelect(chosen);
     pushAgentConfig();
@@ -7876,18 +7895,18 @@ async function init() {
   // Adblock state goes to Rust before any service webview is
   // created below: the script and the switch only apply at
   // webview-creation time.
-  ytAdblockEnabled = localStorage.getItem("sodium.ytAdblock") !== "0";
+  ytAdblockEnabled = localStorage.getItem("lokana.ytAdblock") !== "0";
   await pushAdblockToRust();
 
   // "Hidup bareng" setting: how many non-pinned services may stay
   // alive. Stored locally, pushed to Rust on startup and on change.
   const maxAliveSel = el("maxAlive");
-  const savedMax = localStorage.getItem("sodium.maxAlive") || "1";
+  const savedMax = localStorage.getItem("lokana.maxAlive") || "1";
   maxAliveSel.value = savedMax;
   const savedMaxParsed = parseInt(savedMax, 10);
   invoke("set_max_alive", { max: Number.isNaN(savedMaxParsed) ? 1 : savedMaxParsed });
   maxAliveSel.addEventListener("change", () => {
-    localStorage.setItem("sodium.maxAlive", maxAliveSel.value); scheduleConfigSave();
+    localStorage.setItem("lokana.maxAlive", maxAliveSel.value); scheduleConfigSave();
     invoke("set_max_alive", { max: Number(maxAliveSel.value) });
   });
 
@@ -7933,10 +7952,10 @@ async function init() {
   // runs on unlock (pinned services above still start hidden —
   // they are parked, never shown, while locked).
   const restoreSession = async () => {
-    if (!localStorage.getItem("sodium.onboarded")) {
+    if (!localStorage.getItem("lokana.onboarded")) {
       openPicker();
     } else {
-      const lastId = localStorage.getItem("sodium.lastActive");
+      const lastId = localStorage.getItem("lokana.lastActive");
       const last = services.find(s => s.id === lastId);
       let mainRestored = false;
       if (last && !disabled.has(last.id)) { await switchTo(last); mainRestored = true; }
@@ -7956,7 +7975,7 @@ async function init() {
       // R37: split can only come back with a main service — if
       // the main restore failed, say so instead of silently
       // leaving the flag set for next boot.
-      if (localStorage.getItem("sodium.splitOn") === "1") {
+      if (localStorage.getItem("lokana.splitOn") === "1") {
         if (mainRestored) await enterSplit();
         else el("ramNote").textContent += " Tampilan split tidak dipulihkan karena layanan terakhir tidak bisa dibuka.";
       }
@@ -8009,7 +8028,7 @@ async function applyConfigFromRust() {
       else localStorage.removeItem(k);
     }
     cfgRev = snap.rev;
-    localStorage.setItem("sodium.cfgRev", String(cfgRev));
+    localStorage.setItem("lokana.cfgRev", String(cfgRev));
     applyingConfig = false;
     services = store.load();
     if (healDuplicateIds(services) > 0) store.save(services);
@@ -8017,13 +8036,13 @@ async function applyConfigFromRust() {
     disabled = store.disabled();
     loadGroups();
     reloadSplitPrefs();
-    showNames = localStorage.getItem("sodium.showNames") === "1";
-    iconSize = parseInt(localStorage.getItem("sodium.iconSize") || "48", 10) || 48;
+    showNames = localStorage.getItem("lokana.showNames") === "1";
+    iconSize = parseInt(localStorage.getItem("lokana.iconSize") || "48", 10) || 48;
     applyIconSize();
-    theme = localStorage.getItem("sodium.theme") || "obsidian";
-    if (theme !== "glass") theme = "obsidian";
+    theme = localStorage.getItem("lokana.theme") || "obsidian";
+    if (!["glass", "light"].includes(theme)) theme = "obsidian";
     applyTheme();
-    try { zoomByService = JSON.parse(localStorage.getItem("sodium.zoomByService") || "{}"); } catch { zoomByService = {}; }
+    try { zoomByService = JSON.parse(localStorage.getItem("lokana.zoomByService") || "{}"); } catch { zoomByService = {}; }
     el("showNamesToggle").checked = showNames;
     el("themeSel").value = theme;
   } catch { applyingConfig = false; }

@@ -953,7 +953,7 @@ unsafe impl Sync for DlOperation {}
 
 /// One download the v0.14.0 observer is tracking: the live
 /// operation (the Batal / Jeda / Lanjut target), where it
-/// came from (a service id, "link-popup" or "sodium-update"),
+/// came from (a service id, "link-popup" or "lokana-update"),
 /// and the progress-emit throttle bookkeeping.
 struct DlOp {
     op: DlOperation,
@@ -1652,7 +1652,7 @@ fn make_download_handler(
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .filter(|n| !n.trim().is_empty())
-                    .unwrap_or_else(|| "sodium-download".to_string());
+                    .unwrap_or_else(|| "lokana-download".to_string());
                 let start_dir = download_dir.lock().unwrap().clone();
                 let mut dialog = rfd::FileDialog::new().set_file_name(&suggested);
                 if !start_dir.as_os_str().is_empty() {
@@ -4048,7 +4048,7 @@ fn evict_down_to(app: &tauri::AppHandle, state: &AppState, target: usize) {
             // with its webview, so evicting its source would
             // silently kill the download mid-flight. (Sources
             // that are not services — "link-popup",
-            // "sodium-update" — map to labels that never match
+            // "lokana-update" — map to labels that never match
             // a service webview, so they exempt nothing.)
             let downloading: HashSet<String> = state
                 .dl_ops
@@ -5394,7 +5394,7 @@ fn preserve_lock_key(path: &std::path::Path, data: String) -> String {
         return data;
     };
     let mut changed = false;
-    for key in ["sodium.lock", "sodium.agentSecrets"] {
+    for key in ["lokana.lock", "lokana.agentSecrets", "sodium.lock", "sodium.agentSecrets"] {
         if !obj.contains_key(key) {
             if let Some(val) = existing.get(key) {
                 obj.insert(key.to_string(), val.clone());
@@ -5476,7 +5476,7 @@ pub(crate) fn write_config_value(app: &tauri::AppHandle, value: &serde_json::Val
 
 fn read_lock_store(app: &tauri::AppHandle) -> Option<LockStore> {
     let cfg = read_config_value(app);
-    serde_json::from_value(cfg.get("sodium.lock")?.clone()).ok()
+    serde_json::from_value(cfg.get("lokana.lock").or_else(|| cfg.get("sodium.lock"))?.clone()).ok()
 }
 
 fn write_lock_store(app: &tauri::AppHandle, store: Option<&LockStore>) -> Result<(), String> {
@@ -5495,12 +5495,12 @@ fn write_lock_store(app: &tauri::AppHandle, store: Option<&LockStore>) -> Result
     match store {
         Some(s) => {
             obj.insert(
-                "sodium.lock".to_string(),
+                "lokana.lock".to_string(),
                 serde_json::to_value(s).map_err(|e| e.to_string())?,
             );
         }
         None => {
-            obj.remove("sodium.lock");
+            obj.remove("lokana.lock"); obj.remove("sodium.lock");
         }
     }
     write_config_value(app, &cfg)
@@ -6024,7 +6024,7 @@ fn spawn_idle_watcher(app: tauri::AppHandle) {
 #[tauri::command]
 fn export_config(data: String) -> Result<bool, String> {
     let Some(path) = rfd::FileDialog::new()
-        .set_file_name("sodium-config.json")
+        .set_file_name("lokana-config.json")
         .add_filter("JSON", &["json"])
         .save_file()
     else {
@@ -6261,21 +6261,21 @@ pub fn run() {
                 *state.page_notifications.lock().unwrap() = saved_notifs;
             }
             // The UI webview gets the download handler too (source
-            // "sodium-update") so update installers download inside
+            // "lokana-update") so update installers download inside
             // Sodium instead of opening the system browser.
             let ui_builder = WebviewBuilder::new(UI_LABEL, WebviewUrl::App("index.html".into()))
                 .on_download(make_download_handler(
                     app.handle().clone(),
                     state.download_dir.clone(),
-                    "sodium-update".to_string(),
+                    "lokana-update".to_string(),
                 ));
             let ui_wv = window.add_child(ui_builder, LogicalPosition::new(0.0, 0.0), size)?;
             // Download observer (v0.14.0) for the UI webview
             // too — but its downloads are the app's own
-            // update installers (source "sodium-update"),
+            // update installers (source "lokana-update"),
             // which keep their separate updater flow: the UI
             // never shows them in the downloads drawer.
-            attach_download_observer(app.handle(), &ui_wv, "sodium-update", None);
+            attach_download_observer(app.handle(), &ui_wv, "lokana-update", None);
             *state.main_window.lock().unwrap() = Some(window);
             if let Ok(dir) = app.path().download_dir() {
                 *state.download_dir.lock().unwrap() = dir;
