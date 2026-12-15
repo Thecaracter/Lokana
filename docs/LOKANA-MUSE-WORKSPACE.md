@@ -231,3 +231,62 @@ agent tools yang sudah ada (scrape/click/type/screenshot):
 
 Status: desain/fondasi. Implementasi health dot, CRUD API, dan reply flow
 penuh belum teruji malam ini dan tidak diklaim selesai.
+
+## Multi-akun: 5 akun WhatsApp sekaligus
+
+Papah menegaskan: bila login 5 akun WA, Muse harus bisa membaca dan
+menjalankan mereka juga.
+
+- **Isolated session per akun:** tiap akun layanan punya profil webview,
+  cookie, dan storage sendiri (fondasi multi-akun sudah ada di Lokana:
+  layanan sama bisa ditambah berkali-kali dengan sesi terpisah).
+- **Label akun jelas:** tiap akun diberi label user (mis. WA Pribadi,
+  WA Toko 1..4) yang tampil di sidebar, panel notifikasi, dan draft reply.
+- **Agent target akun tertentu:** perintah agent selalu menyebut akun target;
+  **wrong-account safeguard** menampilkan label akun + kontak tujuan dan
+  membatalkan kirim bila akun aktif berubah sebelum konfirmasi.
+- **Health icon per akun** (hijau/kuning/merah/abu) dan **notifikasi per
+  akun** di panel pin, tidak tercampur antar akun.
+- **Parked/lazy webview:** akun tidak aktif diparkir/evicted untuk hemat RAM,
+  kecuali akun yang dipin user; Muse membangunkan akun target saat perlu
+  dengan izin, lalu memarkirnya lagi.
+
+## Layout fleksibel & responsive: 1/2/4 pane
+
+- Mode **1 pane** (fokus), **2 pane** split horizontal/vertikal (fondasi
+  split sudah ada), dan **4 pane grid 2x2** untuk membuka 4 layanan/akun
+  dalam satu workspace.
+- Divider bisa di-resize per pane; layout tersimpan per workspace.
+- **Responsive breakpoint:** jendela sempit otomatis turun ke 2 lalu 1 pane;
+  sidebar menyusut jadi ikon; panel notifikasi pin jadi overlay.
+- **Muse side panel** tetap bisa dibuka bersama grid (panel kanan yang
+  menggeser grid, bukan menutup layanan).
+- Pane kosong menampilkan picker layanan/akun; drag layanan ke pane untuk
+  mengganti isi pane.
+
+Status: multi-akun isolated session dan split 2 pane adalah fondasi yang
+sudah ada; grid 4 pane, resize penuh, dan responsive breakpoint adalah
+roadmap dan belum teruji malam ini.
+
+## Strategi irit token
+
+- **Token budget per tugas:** batas token yang Papah tetapkan per tugas/hari.
+- **Estimasi sebelum jalan:** tampilkan estimasi token dan biaya sebelum
+  agent mulai; **approval bila estimasi melewati batas Papah**.
+- **Laporan usage sesudah:** token masuk/keluar, model, dan sisa budget.
+- **Scrape structured, bukan full page:** ambil hanya elemen relevan
+  (daftar chat, chat terbuka), bukan seluruh HTML halaman.
+- **Hanya konteks relevan:** hanya chat yang dituju dan range Excel yang
+  perlu, bukan seluruh workbook/riwayat.
+- **Ringkasan cache:** ringkasan chat/file disimpan lokal dan dipakai ulang;
+  hanya perubahan baru yang dikirim.
+- **Diff-only:** file/Excel yang berubah dikirim sebagai diff cell/baris.
+- **Deduplikasi notifikasi:** notifikasi identik digabung sebelum diringkas.
+- **Model routing:** model murah untuk klasifikasi/ringkasan/draf pendek,
+  model kuat hanya untuk keputusan dan tugas kompleks.
+- **Local search dulu:** FTS/embedding lokal memilih potongan konteks paling
+  relevan sebelum apa pun dikirim ke model.
+- **Batas screenshot:** screenshot hanya bila scrape teks tidak cukup,
+  dikompresi dan dipotong ke area relevan.
+- **Kompresi konteks:** riwayat panjang diringkas bertingkat, bukan dikirim
+  mentah setiap giliran.
