@@ -120,3 +120,67 @@ tidak boleh masuk mode "setujui semua".
 - **Shortcut global** ganti layanan, buka panel notifikasi pin, STOP agent.
 - **Health check layanan:** tandai layanan yang crash/logout dan tawarkan
   muat ulang tanpa kehilangan sesi.
+
+## Persetujuan Papah (2026-12-15): side panel + workspace picker read/edit/delete
+
+Papah menyetujui Muse side panel + workspace picker dengan izin **read,
+edit, dan delete** per folder. Izinnya terpisah dan eksplisit:
+
+| Izin folder | Arti | Default |
+|---|---|---|
+| Read | Muse melihat daftar file, isi file, dan isi Excel | hanya folder yang dipilih |
+| Edit | Muse mengubah file/Excel | mati sampai Papah menyalakan |
+| Delete | Muse menghapus file | mati; selalu konfirmasi per file |
+
+Aturan delete: selalu konfirmasi, file dipindah ke trash/backup Lokana dulu
+(bukan hapus permanen), tercatat di audit log, dan bisa dipulihkan selama
+masa simpan trash.
+
+## Excel di Lokana (wajib)
+
+Lokana harus bisa membuka Excel, dan Muse bisa melihat serta mengakses file
+Excel di folder yang Papah beri izin.
+
+- **Excel viewer/preview sheet:** buka `.xlsx`/`.xls`/`.csv` di panel Lokana,
+  tampilkan daftar sheet, grid cell, dan nilai terhitung.
+- **Baca cell/range/formula:** Muse membaca cell, range, dan formula asli
+  (bukan hanya nilai), supaya bisa menjelaskan VLOOKUP/SUMIF/pivot yang ada.
+- **Edit dengan preview diff:** sebelum simpan, tampilkan diff cell lama vs
+  baru; Papah konfirmasi; Lokana membuat backup file sebelum menulis.
+- **Tidak merusak file:** simpan ke file sementara lalu ganti atomik; bila
+  gagal, file asli utuh. File terkunci Excel lain hanya boleh dibaca.
+- **Audit log Excel:** file, sheet, range, aksi, diff ringkas, hasil.
+
+## Muse belajar dari file yang diizinkan
+
+- Hanya file di folder berizin read yang boleh menjadi bahan belajar/memory.
+- Memory menyimpan ringkasan dan provenance (file + sheet + range asal),
+  bukan menyalin seluruh file diam-diam.
+- Papah bisa melihat, menghapus, dan mencabut memory per workspace.
+- Cabut izin folder = Muse berhenti mengakses dan memory turunan ditandai
+  tidak aktif sampai Papah memutuskan hapus atau simpan.
+
+## Workflow admin kongsi (Excel)
+
+Lokana + Muse membantu kerja admin kongsi yang berhubungan dengan Excel:
+
+1. **Cek piutang:** baca sheet piutang, tandai jatuh tempo, total per pelanggan,
+   draf pesan pengingat (kirim tetap konfirmasi).
+2. **Stok:** cek stok menipis, selisih stok fisik vs sheet, usulan PO.
+3. **VLOOKUP/HLOOKUP/SUMIF/pivot:** jelaskan formula yang ada, perbaiki yang
+   error (#N/A, #REF), buat ringkasan pivot dengan preview diff.
+4. **Rekonsiliasi:** cocokkan dua sheet/file (penjualan vs pembayaran),
+   tampilkan selisih per baris.
+5. **Laporan:** buat laporan harian/mingguan dari sheet yang diizinkan,
+   simpan sebagai file baru di folder berizin edit setelah konfirmasi.
+
+Semua workflow di atas read-only secara default; menulis hasil kembali ke
+Excel selalu lewat preview diff + backup + konfirmasi.
+
+## Status implementasi
+
+Malam ini fondasinya adalah desain ini + roadmap fase di atas. Implementasi
+penuh (workspace picker, Excel viewer, Local Workspace API, MCP) belum
+teruji dan tidak diklaim selesai. Urutan bangun: picker + read-only API,
+Excel viewer read-only, side panel + audit + STOP, edit/delete dengan
+konfirmasi dan backup, lalu MCP lokal.
