@@ -1,0 +1,14 @@
+:root[data-theme="dark"] {
+  --lokana-ink: #0B1020;
+  --lokana-navy: #16324F;
+  --lokana-deep: #0F2238;
+  --lokana-panel: #111827;
+  --lokana-border: #1E3A5F;
+  --lokana-sky: #38BDF8;
+  --lokana-teal: #2DD4BF;
+  --lokana-lime: #A3E635;
+  --lokana-amber: #FBBF24;
+  --lokana-rose: #FB7185;
+  --lokana-cloud: #F8FAFC;
+  --lokana-muted: #94A3B8;
+}
