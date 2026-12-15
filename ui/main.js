@@ -1,4 +1,4 @@
-// Sodium UI - no framework, no bundler. Sidebar + service picker.
+// Lokana UI - no framework, no bundler. Sidebar + service picker.
 // The heavy lifting (creating / destroying webviews) happens in Rust:
 // see src-tauri/src/lib.rs -> switch_service()
 
@@ -2278,7 +2278,7 @@ async function deleteService(id) {
 // (1-2 initials), "image" (uploaded image / favicon, with a hue
 // slider). Saving a non-brand mode clears the fields it overrides,
 // so an explicit user choice always wins over the brand logo.
-const COLOR_SWATCHES = ["#ffffff", "#e8eaf0", "#9aa3b5", "#14161a", "#f5c518", "#1faa55", "#229ed9", "#1877f2", "#5865f2", "#c13584", "#e60023", "#ee4d2d", "#ff4500", "#42b549", "#611f69", "#b20710"];
+const COLOR_SWATCHES = ["#ffffff", "#e8eaf0", "#9aa3b5", "#14161a", "#38BDF8", "#1faa55", "#229ed9", "#1877f2", "#5865f2", "#c13584", "#e60023", "#ee4d2d", "#ff4500", "#42b549", "#611f69", "#b20710"];
 let editId = null;
 let editDraft = null;
 // Snapshot of the whole edit form (fields + icon draft) taken
@@ -2802,7 +2802,7 @@ function paintSettings() {
     dz = ZOOM_STEPS.reduce((a, b) => Math.abs(b - dz) < Math.abs(a - dz) ? b : a, 1);
   }
   el("defaultZoomSel").value = String(dz);
-  el("settingsVersion").textContent = appVer ? "Sodium v" + appVer : "Lokana";
+  el("settingsVersion").textContent = appVer ? "Lokana v" + appVer : "Lokana";
   el("updateSourceSel").value = getUpdateSource();
   paintSettingsSection();
   paintSetGroups();
@@ -3431,7 +3431,7 @@ function renderManage() {
 function askDeleteService(s) {
   openConfirm({
     title: "Hapus layanan",
-    body: "Hapus \"" + s.name + "\" dari Sodium? Webview-nya akan ditutup dan layanan hilang dari daftar.",
+    body: "Hapus \"" + s.name + "\" dari Lokana? Webview-nya akan ditutup dan layanan hilang dari daftar.",
     okLabel: "Hapus",
     fromManage: true,
     onOk: async () => { await deleteService(s.id); renderManage(); },
@@ -3853,7 +3853,7 @@ function saveDownloads() {
 
 function sourceName(sourceId) {
   if (sourceId === "link-popup") return "Popup link";
-  if (sourceId === "sodium-update") return "Update Sodium";
+  if (sourceId === "sodium-update") return "Update Lokana";
   const s = services.find(x => x.id === sourceId);
   return s ? s.name : sourceId;
 }
@@ -5292,7 +5292,7 @@ el("lockPin").addEventListener("input", () => {
 el("lockForgot").addEventListener("click", () => {
   el("lockForgotText").hidden = !el("lockForgotText").hidden;
 });
-// Tray "Kunci Sodium", Alt+Shift+L and the Rust idle watcher
+// Tray "Kunci Lokana", Alt+Shift+L and the Rust idle watcher
 // all arrive as this one event; lockApp no-ops when no PIN is
 // configured or the app is already locked.
 window.__TAURI__.event.listen("lock-app", () => { lockApp(); });
@@ -5762,7 +5762,7 @@ async function checkUpdate(manual) {
     // the Download button is hidden, the browser link is the way.
     if (!asset) updateNote("Rilis ini tidak membawa installer setup.exe — unduh dari halaman rilis lewat \"Buka di browser\".");
     refreshUpdateDot();
-    el("updateTitle").textContent = "Sodium v" + latest + " tersedia";
+    el("updateTitle").textContent = "Lokana v" + latest + " tersedia";
     el("updateBody").textContent = (rel.body || "").trim() || "Catatan rilis tidak tersedia.";
     // Automatic checks only light the dot; the panel opens from the
     // button (or a manual check), never by popping up on its own.
@@ -5929,7 +5929,7 @@ el("adblockCheckBtn").addEventListener("click", () => checkYtAdblock(true));
 
 // Read the version from the app so it cannot go stale.
 window.__TAURI__.app.getVersion()
-  .then(v => { appVer = v; el("appVersion").textContent = "Sodium v" + v; el("settingsVersion").textContent = "Sodium v" + v; })
+  .then(v => { appVer = v; el("appVersion").textContent = "Lokana v" + v; el("settingsVersion").textContent = "Lokana v" + v; })
   .catch(() => {});
 
 // Unread badge counts from Rust (page-title watcher in each service
@@ -6187,7 +6187,7 @@ function quickCommands() {
     run: async () => { await closePanels(); await openSettings(); },
   });
   if (lockConfigured) cmds.push({
-    id: "lock", label: "Kunci Sodium", caption: "Perintah",
+    id: "lock", label: "Kunci Lokana", caption: "Perintah",
     keywords: "lock kunci pin gembok lock app",
     shortcut: "Alt+Shift+L", icon: QUICK_ICONS.lock,
     run: async () => { await closePanels(); await lockApp(); },
@@ -7147,7 +7147,7 @@ el("zoomOut").addEventListener("click", () => { const i = zoomIdxFor(activeId); 
 el("zoomLabel").addEventListener("click", () => setZoomIdx(ZOOM_STEPS.indexOf(1.0)));
 showZoom();
 
-// Sodium AI Agent (v0.17.0 Fase 1): drawer kanan + integrasi Telegram.
+// Lokana AI Agent (v0.17.0 Fase 1): drawer kanan + integrasi Telegram.
 const agentList = el("agentList");
 const agentInput = el("agentInput");
 const agentStatusDot = el("agentStatusDot");
