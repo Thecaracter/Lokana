@@ -7,6 +7,7 @@ use tauri::webview::{
 use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, State, WebviewUrl, WindowEvent};
 
 mod agent;
+mod workspace;
 
 /// Width of the sidebar rendered by Sodium's own UI (ui/index.html).
 const SIDEBAR_W: f64 = 76.0;
@@ -6386,7 +6387,25 @@ pub fn run() {
             agent::agent_save_skill,
             agent::agent_delete_skill,
             agent::agent_load_secrets,
-            agent::agent_save_secrets
+            agent::agent_save_secrets,
+            workspace::ws_list,
+            workspace::ws_pick_folder,
+            workspace::ws_set_permissions,
+            workspace::ws_remove,
+            workspace::ws_stop,
+            workspace::ws_resume,
+            workspace::ws_list_files,
+            workspace::ws_create_file,
+            workspace::ws_read_text,
+            workspace::ws_delete_file,
+            workspace::ws_list_trash,
+            workspace::ws_restore_trash,
+            workspace::xl_open,
+            workspace::xl_preview_edit,
+            workspace::xl_apply_edit,
+            workspace::xl_list_backups,
+            workspace::xl_restore_backup,
+            workspace::xl_summary
         ])
         .on_window_event(|window, event| {
             if window.label() != "main" {

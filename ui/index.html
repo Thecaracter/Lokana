@@ -42,6 +42,7 @@
       <button id="inboxBtn" class="toolBtn" title="Notifikasi semua layanan" aria-label="Buka panel notifikasi semua layanan"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg><span id="inboxBadge" class="inboxBadge" hidden></span></button>
       <button id="dlBtn" class="toolBtn" title="Unduhan" aria-label="Buka panel unduhan"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m6.5 10.5 5.5 5.5 5.5-5.5"/><path d="M4.5 20h15"/></svg><svg id="dlRing" class="dlRing" viewBox="0 0 36 36" width="30" height="30" hidden aria-hidden="true"><circle class="dlRingTrack" cx="18" cy="18" r="16"/><circle id="dlRingFill" class="dlRingFill" cx="18" cy="18" r="16"/></svg><span id="dlCount" class="inboxBadge" hidden></span></button>
       <button id="agentBtn" class="toolBtn" title="Lokana AI Agent" aria-label="Buka panel AI Agent" aria-expanded="false"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg><span id="agentDot" class="updateDot" hidden></span></button>
+      <button id="excelBtn" class="toolBtn" title="Excel & Workspace berizin" aria-label="Buka panel Excel dan workspace" aria-expanded="false"><span class="excelGlyph" aria-hidden="true">X</span></button>
       <button id="updateBtn" class="toolBtn wide" title="Periksa update Lokana">Cek update<span id="updateDot" class="updateDot" hidden></span></button>
       <span id="appVersion" class="appVersion"></span>
     </div>
@@ -586,6 +587,43 @@
       <input id="agentInput" type="text" autocomplete="off" aria-label="Perintah untuk Muse" aria-describedby="agentHint" placeholder="Tanya Muse atau lampirkan Excel…"/>
       <button id="agentSendBtn" type="submit" class="btnPrimary">Kirim</button>
     </form>
+  </div>
+
+
+  <div id="excelPanel" class="drawer wide" hidden>
+    <div class="drawerHead">
+      <span class="excelGlyph big" aria-hidden="true">X</span>
+      <h2>Excel &amp; Workspace</h2>
+      <button id="excelStopBtn" type="button" class="btnDanger" title="Hentikan semua akses workspace">STOP</button>
+      <button id="excelClose" class="toolBtn" title="Tutup panel" aria-label="Tutup panel Excel"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+    </div>
+    <div class="excelBody">
+      <p class="agentHint">Muse hanya bisa melihat folder yang Papah pilih di sini. Default read-only; edit dan delete harus Papah nyalakan. Delete masuk trash, edit Excel selalu backup dulu.</p>
+      <div class="excelRow">
+        <button id="wsPickBtn" type="button" class="btnPrimary">+ Pilih folder berizin</button>
+        <span id="wsStoppedNote" class="setHelp" hidden>STOP aktif — akses workspace dihentikan.</span>
+        <button id="wsResumeBtn" type="button" class="btnGhost" hidden>Lanjutkan akses</button>
+      </div>
+      <div id="wsList" class="wsList"></div>
+      <div class="excelRow">
+        <input id="xlSearch" type="search" placeholder="Cari di sheet…" aria-label="Cari di sheet Excel"/>
+        <button id="xlSummaryBtn" type="button" class="btnGhost" disabled>Ringkasan &amp; analisis kongsi</button>
+        <button id="xlBackupsBtn" type="button" class="btnGhost" disabled>Backup</button>
+        <button id="xlTrashBtn" type="button" class="btnGhost" disabled>Trash</button>
+      </div>
+      <div id="xlFileName" class="setHelp">Belum ada file Excel dibuka. Klik file .xlsx di daftar workspace.</div>
+      <div id="xlSheetTabs" class="xlSheetTabs" role="tablist" aria-label="Sheet Excel"></div>
+      <div class="xlFormulaBar"><span id="xlCellRef">—</span><input id="xlFormulaInput" type="text" placeholder="Nilai / formula cell terpilih (awali = untuk formula)" aria-label="Nilai atau formula cell terpilih" disabled/></div>
+      <div id="xlGridWrap" class="xlGridWrap"><div class="xlEmpty">Grid Excel akan muncul di sini.</div></div>
+      <div id="xlDiffBox" class="xlDiffBox" hidden></div>
+      <div class="excelRow">
+        <button id="xlPreviewBtn" type="button" class="btnGhost" disabled>Preview diff</button>
+        <button id="xlSaveBtn" type="button" class="btnPrimary" disabled>Simpan edit (backup dulu)</button>
+        <button id="xlDiscardBtn" type="button" class="btnGhost" disabled>Buang edit</button>
+      </div>
+      <pre id="xlSummaryOut" class="xlSummaryOut" hidden></pre>
+      <div id="xlAuxList" class="wsList"></div>
+    </div>
   </div>
 
   <div id="updatePanel" class="picker" role="dialog" aria-modal="true" aria-labelledby="updateTitle" hidden>

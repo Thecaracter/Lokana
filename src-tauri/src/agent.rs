@@ -1512,7 +1512,8 @@ fn build_system_prompt(app: &AppHandle, services: &[AgentServiceInfo]) -> String
          3. Jangan pernah mengarang data pesanan/stok/chat; laporkan sesuai hasil scrape.\n\
          4. Aksi yang mengubah data (click / type_text) akan meminta konfirmasi pengguna secara otomatis.\n\
          5. Jika pengguna menyampaikan fakta yang layak diingat (nama toko, preferensi, pola kerja), panggil `remember` (maks 200 karakter). Jangan pernah simpan token, API key, atau password ke memori.\n\
-         6. Untuk data tabel (CSV/Sheets), pakai `read_csv`/`read_sheet` dengan limit dan mode summary; jangan pernah minta seluruh isi file."
+         6. Untuk data tabel (CSV/Sheets), pakai `read_csv`/`read_sheet` dengan limit dan mode summary; jangan pernah minta seluruh isi file.\n\
+         7. Untuk Excel lokal di folder berizin, pakai `workspace_list`, `workspace_list_files`, `excel_summarize`, `excel_read_range` (range relevan saja, irit token), `excel_propose_edit` untuk preview diff, dan `excel_apply_edit` hanya setelah diff ditampilkan (konfirmasi user otomatis). Jangan pernah mengakses folder di luar workspace berizin."
     )
 }
 
@@ -1778,6 +1779,130 @@ fn agent_tools_schema() -> serde_json::Value {
                         "summary": { "type": "boolean", "description": "true = ringkasan saja (opsional)" }
                     },
                     "required": ["url"]
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "workspace_list",
+                "description": "Lihat daftar workspace/folder berizin beserta izin create/read/edit/delete-nya.",
+                "parameters": { "type": "object", "properties": {} }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "workspace_list_files",
+                "description": "Daftar file di workspace berizin (butuh izin read).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "workspace_id": { "type": "string" },
+                        "subdir": { "type": "string", "description": "Subfolder relatif, opsional" }
+                    },
+                    "required": ["workspace_id"]
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "excel_read_range",
+                "description": "Baca range Excel .xlsx lokal di workspace berizin, termasuk formula. Ambil range relevan saja (irit token).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "workspace_id": { "type": "string" },
+                        "path": { "type": "string", "description": "Path relatif file .xlsx di workspace" },
+                        "sheet": { "type": "string", "description": "Nama sheet, opsional" },
+                        "range": { "type": "string", "description": "Range mis. A1:F50, opsional" }
+                    },
+                    "required": ["workspace_id", "path"]
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "excel_summarize",
+                "description": "Ringkasan lokal Excel .xlsx (sheet, header, total kolom, formula, analisis piutang/stok/SUMIF admin kongsi) tanpa mengirim seluruh file.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "workspace_id": { "type": "string" },
+                        "path": { "type": "string" }
+                    },
+                    "required": ["workspace_id", "path"]
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "excel_propose_edit",
+                "description": "Preview diff edit cell Excel tanpa menyimpan. Selalu panggil ini sebelum excel_apply_edit.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "workspace_id": { "type": "string" },
+                        "path": { "type": "string" },
+                        "sheet": { "type": "string" },
+                        "edits": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "cell": { "type": "string", "description": "Mis. B2" },
+                                    "value": { "type": "string", "description": "Nilai baru; awali = untuk formula" }
+                                },
+                                "required": ["cell", "value"]
+                            }
+                        }
+                    },
+                    "required": ["workspace_id", "path", "sheet", "edits"]
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "excel_apply_edit",
+                "description": "Terapkan edit cell Excel setelah konfirmasi user. Backup otomatis dibuat sebelum simpan. Butuh izin edit.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "workspace_id": { "type": "string" },
+                        "path": { "type": "string" },
+                        "sheet": { "type": "string" },
+                        "edits": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "cell": { "type": "string" },
+                                    "value": { "type": "string" }
+                                },
+                                "required": ["cell", "value"]
+                            }
+                        }
+                    },
+                    "required": ["workspace_id", "path", "sheet", "edits"]
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "workspace_delete_file",
+                "description": "Hapus file di workspace berizin ke trash Lokana (bisa dipulihkan). Selalu konfirmasi user. Butuh izin delete.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "workspace_id": { "type": "string" },
+                        "path": { "type": "string" }
+                    },
+                    "required": ["workspace_id", "path"]
                 }
             }
         },
@@ -2645,6 +2770,81 @@ fn execute_tool(app: &AppHandle, name: &str, args: &serde_json::Value) -> String
                 Ok(r) => r,
                 Err(e) => format!("ERROR: {e}"),
             }
+        }
+        "workspace_list" => crate::workspace::agent_list_workspaces(app),
+        "workspace_list_files" => {
+            let id = args.get("workspace_id").and_then(|v| v.as_str()).unwrap_or("");
+            let subdir = args.get("subdir").and_then(|v| v.as_str()).unwrap_or("");
+            crate::workspace::agent_list_files(app, id, subdir)
+        }
+        "excel_read_range" => {
+            let id = args.get("workspace_id").and_then(|v| v.as_str()).unwrap_or("");
+            let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            crate::workspace::agent_read_excel(
+                app, id, path,
+                args.get("sheet").and_then(|v| v.as_str()),
+                args.get("range").and_then(|v| v.as_str()),
+            )
+        }
+        "excel_summarize" => {
+            let id = args.get("workspace_id").and_then(|v| v.as_str()).unwrap_or("");
+            let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            crate::workspace::agent_summarize_excel(app, id, path)
+        }
+        "excel_propose_edit" | "excel_apply_edit" => {
+            let id = args.get("workspace_id").and_then(|v| v.as_str()).unwrap_or("");
+            let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            let sheet = args.get("sheet").and_then(|v| v.as_str()).unwrap_or("");
+            let edits: Vec<crate::workspace::CellEdit> = args
+                .get("edits")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            if edits.is_empty() {
+                return "ERROR: edits kosong atau formatnya salah.".to_string();
+            }
+            match crate::workspace::agent_preview_excel_edit(app, id, path, sheet, &edits) {
+                Ok(diff) => {
+                    let diff_text = diff
+                        .iter()
+                        .map(|d| {
+                            let old = if d.old_formula.is_empty() {
+                                d.old_value.clone()
+                            } else {
+                                format!("{} (={})", d.old_value, d.old_formula)
+                            };
+                            format!("{}: '{}' -> '{}'", d.cell, old, d.new_value)
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    if name == "excel_propose_edit" {
+                        format!("Preview diff (belum disimpan):\n{diff_text}")
+                    } else {
+                        emit_status(app, "thinking", "Menunggu konfirmasi edit Excel…");
+                        if !ask_confirmation(
+                            app,
+                            &format!("Edit Excel '{path}' sheet {sheet}? Backup otomatis dibuat."),
+                            &diff_text,
+                        ) {
+                            return "CANCELLED: Pengguna membatalkan edit Excel.".to_string();
+                        }
+                        crate::workspace::agent_apply_excel_edit(app, id, path, sheet, &edits)
+                    }
+                }
+                Err(e) => format!("ERROR: {e}"),
+            }
+        }
+        "workspace_delete_file" => {
+            let id = args.get("workspace_id").and_then(|v| v.as_str()).unwrap_or("");
+            let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            emit_status(app, "thinking", "Menunggu konfirmasi hapus file…");
+            if !ask_confirmation(
+                app,
+                &format!("Hapus file '{path}' ke trash Lokana?"),
+                "File dipindah ke trash dan bisa dipulihkan dari panel Excel/Workspace.",
+            ) {
+                return "CANCELLED: Pengguna membatalkan hapus file.".to_string();
+            }
+            crate::workspace::agent_delete_file(app, id, path)
         }
         "request_confirm" => {
             let desc = args

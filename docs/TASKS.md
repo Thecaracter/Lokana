@@ -31,7 +31,8 @@ Legenda: ✅ selesai terverifikasi · 🔄 diproses · ⏳ belum · 🧪 perlu t
 - 🔄 Build commit docs terbaru berjalan di GitHub Actions
 - ⏳ Release pertama final — jangan tag sebelum tes manual Papah
 - ✅ Draft release notes v0.1.0 di `docs/RELEASE-NOTES-v0.1.0.md`
-- 🧪 Tes manual: WA, panel notif pin, AI Agent baca/balas konfirmasi, Telegram, download, update, PIN
+- 🧪 Tes manual Papah opsional (bukan gate, keputusan 2026-12-15): WA, panel notif pin, AI Agent, Telegram, download, update, PIN
+- ✅ Release checklist lengkap di `docs/RELEASE-CHECKLIST.md` (manual bukan gate, risiko residual dicatat)
 
 ## Muse workspace (desain di docs/LOKANA-MUSE-WORKSPACE.md)
 - ✅ Desain Muse side panel + workspace picker aman
@@ -39,7 +40,7 @@ Legenda: ✅ selesai terverifikasi · 🔄 diproses · ⏳ belum · 🧪 perlu t
 - ✅ Delete selalu konfirmasi + trash/backup (desain)
 - ✅ Audit log + STOP/kill switch (desain)
 - ✅ Tidak ada akses diam-diam, tidak bypass login/izin Muse (prinsip)
-- ⏳ Implementasi workspace picker + Local Workspace API
+- ✅ Implementasi workspace picker + Local Workspace API (izin CRUD terpisah, audit, STOP, trash)
 - ⏳ Implementasi Muse side panel UI
 - ⏳ MCP server lokal dengan token sesi
 
@@ -48,8 +49,8 @@ Legenda: ✅ selesai terverifikasi · 🔄 diproses · ⏳ belum · 🧪 perlu t
 - ✅ Desain edit Excel preview diff + backup sebelum simpan
 - ✅ Desain workflow admin kongsi: piutang, stok, VLOOKUP/SUMIF/pivot, rekonsiliasi, laporan
 - ✅ Desain memory/belajar hanya dari file berizin + provenance
-- ⏳ Implementasi Excel viewer di Lokana
-- ⏳ Implementasi edit Excel + diff + backup
+- ✅ Implementasi Excel viewer di Lokana (sheet tabs, grid, formula bar, pencarian)
+- ✅ Implementasi edit Excel + preview diff + backup + restore (umya-spreadsheet)
 
 ## CRUD, health, reply chat
 - ✅ Desain CRUD file lengkap di folder berizin

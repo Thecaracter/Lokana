@@ -33,6 +33,7 @@ tauri-plugin-global-shortcut = "2"
 # dependency. R39: the lock now lists sha2 as a direct
 # dependency of sodium, so --locked builds work.
 sha2 = "=0.11.2"
+umya-spreadsheet = "3.1.1"
 
 # Media bridge (v0.10.0): the WebView2 host-message receiver is
 # attached through the raw CoreWebView2 object behind Tauri's

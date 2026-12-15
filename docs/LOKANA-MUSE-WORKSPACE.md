@@ -179,11 +179,16 @@ Excel selalu lewat preview diff + backup + konfirmasi.
 
 ## Status implementasi
 
-Malam ini fondasinya adalah desain ini + roadmap fase di atas. Implementasi
-penuh (workspace picker, Excel viewer, Local Workspace API, MCP) belum
-teruji dan tidak diklaim selesai. Urutan bangun: picker + read-only API,
-Excel viewer read-only, side panel + audit + STOP, edit/delete dengan
-konfirmasi dan backup, lalu MCP lokal.
+Update 2026-12-15 malam: workspace picker + Local Workspace API +
+Excel viewer/edit sudah terimplementasi di `src-tauri/src/workspace.rs`
+(izin create/read/edit/delete terpisah, default read-only, anti path
+traversal, audit log, STOP, trash/restore, Excel .xlsx via
+umya-spreadsheet dengan preview diff + backup + simpan atomik, agent tools
+workspace_list/workspace_list_files/excel_read_range/excel_summarize/
+excel_propose_edit/excel_apply_edit/workspace_delete_file). Yang masih
+roadmap: Muse side panel UI penuh, MCP lokal, grid 4 pane, token budget
+UI penuh. Nilai formula yang tampil adalah nilai tersimpan (cached);
+Excel menghitung ulang saat file dibuka.
 
 ## CRUD file lengkap (create/read/edit/delete)
 
