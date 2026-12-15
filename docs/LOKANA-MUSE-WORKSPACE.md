@@ -184,3 +184,50 @@ penuh (workspace picker, Excel viewer, Local Workspace API, MCP) belum
 teruji dan tidak diklaim selesai. Urutan bangun: picker + read-only API,
 Excel viewer read-only, side panel + audit + STOP, edit/delete dengan
 konfirmasi dan backup, lalu MCP lokal.
+
+## CRUD file lengkap (create/read/edit/delete)
+
+Papah menegaskan: create, edit, read, delete bisa semua — di folder yang
+Papah beri izin, dengan permission terpisah per operasi:
+
+| Operasi | Izin | Pengaman |
+|---|---|---|
+| Create | izin create per folder | nama file divalidasi, tidak menimpa tanpa konfirmasi |
+| Read | izin read per folder | tercatat audit, hanya di dalam root folder |
+| Edit | izin edit per folder | preview diff + backup sebelum simpan + simpan atomik |
+| Delete | izin delete per folder | selalu konfirmasi, masuk trash/backup, bisa pulihkan |
+
+Semua operasi menolak path di luar root folder berizin (anti path traversal),
+mencatat audit log, dan berhenti saat kill switch/STOP ditekan atau Lokana
+terkunci PIN.
+
+## Health check layanan yang terlihat
+
+Status tiap layanan harus terlihat jelas di sidebar dan panel:
+
+- **Hijau** — sehat, login, notifikasi hidup.
+- **Kuning** — perlu perhatian: logout sebagian, notifikasi mati, atau
+  halaman lama tidak merespons.
+- **Merah** — error/crash webview.
+- **Abu** — parked/offline/evicted untuk hemat RAM.
+
+Setiap ikon layanan punya status dot + badge unread; hover menampilkan
+tooltip (status, terakhir aktif, notifikasi on/off); klik status membuka
+panel detail berisi penyebab dan tombol pemulihan (muat ulang, login ulang,
+nyalakan notifikasi) tanpa kehilangan sesi.
+
+## Muse membalas chat di layanan Lokana
+
+Muse boleh membantu membalas chat di layanan yang dibuka Lokana memakai
+agent tools yang sudah ada (scrape/click/type/screenshot):
+
+1. Baca konteks chat yang sedang terbuka (scrape), bukan chat lain.
+2. Buat **draft reply** dan tampilkan ke Papah.
+3. **Wrong-chat safeguard:** tampilkan nama layanan + nama kontak/grup tujuan
+   persis seperti di layar; bila tujuan berubah sebelum kirim, batalkan.
+4. **Konfirmasi sebelum kirim** selalu; tidak ada kirim otomatis diam-diam.
+5. Kirim lewat click/type, lalu verifikasi pesan muncul di chat.
+6. **Audit log:** layanan, kontak, ringkasan draft, waktu, hasil kirim.
+
+Status: desain/fondasi. Implementasi health dot, CRUD API, dan reply flow
+penuh belum teruji malam ini dan tidak diklaim selesai.
