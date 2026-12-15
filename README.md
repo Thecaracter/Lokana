@@ -23,7 +23,7 @@
 
 Lokana adalah aplikasi desktop ringan untuk membuka banyak layanan sosial dan pesan dalam satu tempat. WhatsApp, Telegram, Instagram, dan layanan lain bisa hidup berdampingan tanpa membuka banyak jendela browser, lengkap dengan panel notifikasi terpusat yang bisa dipin dan AI Agent untuk membantu membaca serta membalas pesan dengan konfirmasi.
 
-> Nama **Lokana** berasal dari akar Sanskerta *loka*: dunia atau ruang. Idenya sederhana: semua dunia chat Papah, eh, semua dunia chat Anda, bertemu dalam satu ruang.
+> Nama **Lokana** berasal dari akar Sanskerta *loka*: dunia atau ruang. Idenya sederhana: semua dunia chat Anda, bertemu dalam satu ruang.
 
 ### Kenapa Lokana?
 
