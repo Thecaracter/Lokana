@@ -63,6 +63,8 @@ jobs:
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build installers (${{ matrix.arch }})
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: npx tauri build --target ${{ matrix.target }} --bundles nsis,msi
       - name: Verify installer artifact, PE arch, silent install test
         shell: powershell
@@ -75,6 +77,9 @@ jobs:
           if ($setup.Name -notmatch "_${{ matrix.arch }}-setup\.exe$") { throw "setup name $($setup.Name) does not carry arch ${{ matrix.arch }}" }
           $msi = Get-ChildItem -Recurse $bundle -Filter "*.msi" | Select-Object -First 1
           if (-not $msi) { throw "msi installer artifact not found" }
+          $sig = Get-ChildItem -Recurse $bundle -Filter "*setup.exe.sig" | Select-Object -First 1
+          if (-not $sig) { throw "updater signature .sig not found (createUpdaterArtifacts/signing broken)" }
+          Write-Host "Updater signature: $($sig.FullName) ($($sig.Length) bytes)"
           Write-Host "MSI: $($msi.FullName) ($($msi.Length) bytes)"
           # PE machine type of the app exe must match the target arch
           # (the NSIS stub itself is always 32-bit, so check Lokana.exe).
@@ -98,13 +103,20 @@ jobs:
             $installed = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
             if (-not $installed) { throw "Lokana.exe not found after silent install" }
             Write-Host "Installed OK: $installed"
+            # Update simulation: passive reinstall over the existing
+            # install (what the in-app updater does), data untouched.
+            $proc2 = Start-Process -FilePath $setup.FullName -ArgumentList "/P" -Wait -PassThru
+            Write-Host "Passive update-install exit code: $($proc2.ExitCode)"
+            if (-not (Test-Path $installed)) { throw "Lokana.exe missing after passive update install" }
           }
       - uses: actions/upload-artifact@v4
         with:
           name: lokana-windows-${{ matrix.arch }}
           path: |
             src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*setup.exe
+            src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*setup.exe.sig
             src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi
+            src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi.sig
           if-no-files-found: error
   # One release job after all three arch builds, so assets never race
   # to create the GitHub Release.
@@ -126,7 +138,35 @@ jobs:
           ls -R dist
           notes="docs/RELEASE-NOTES-${GITHUB_REF_NAME}.md"
           if [ ! -f "$notes" ]; then notes="docs/RELEASE-NOTES-v0.1.1.md"; fi
-          assets=$(find dist -type f \( -name '*setup.exe' -o -name '*.msi' \) | sort)
+          python3 - <<'PYEOF'
+          import glob, json, os, datetime
+          version = os.environ["GITHUB_REF_NAME"].lstrip("v")
+          notes = open(f"docs/RELEASE-NOTES-v{version}.md").read() if os.path.exists(f"docs/RELEASE-NOTES-v{version}.md") else ""
+          platforms = {}
+          for arch, keys in [("x64", ["windows-x86_64-nsis", "windows-x86_64"]),
+                             ("x86", ["windows-i686-nsis", "windows-i686"]),
+                             ("arm64", ["windows-aarch64-nsis", "windows-aarch64"])]:
+              setup = glob.glob(f"dist/**/*_{arch}-setup.exe", recursive=True)
+              sig = glob.glob(f"dist/**/*_{arch}-setup.exe.sig", recursive=True)
+              assert setup and sig, f"missing updater artifact for {arch}"
+              name = os.path.basename(setup[0])
+              entry = {
+                  "url": f"https://github.com/Thecaracter/Lokana/releases/download/v{version}/{name}",
+                  "signature": open(sig[0]).read().strip(),
+              }
+              assert entry["signature"], f"empty signature for {arch}"
+              for k in keys:
+                  platforms[k] = entry
+          manifest = {
+              "version": version,
+              "notes": notes,
+              "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "platforms": platforms,
+          }
+          json.dump(manifest, open("dist/latest.json", "w"), indent=2)
+          print(json.dumps(manifest, indent=2)[:800])
+          PYEOF
+          assets=$(find dist -type f \( -name '*setup.exe' -o -name '*.msi' -o -name '*.sig' -o -name 'latest.json' \) | sort)
           echo "$assets"
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" $assets --clobber
@@ -177,6 +217,8 @@ jobs:
           ls src-tauri/icons
           test -f src-tauri/icons/icon.icns
       - name: Build only (Fase 0, no release)
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: npx tauri build --bundles ${{ matrix.bundles }}
       - uses: actions/upload-artifact@v4
         with:

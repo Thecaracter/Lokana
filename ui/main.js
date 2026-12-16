@@ -5855,6 +5855,8 @@ let updateReleaseUrl = ""; // S26: the release page, for "Buka di browser"
 let updateAssetSha256 = ""; // S7: digest GitHub publishes for the setup asset
 let pendingLatest = "";
 let installerVerified = false; // S7: true only after the hash matched
+let updatePhase = "idle"; // idle|downloading|paused|ready|installing|error
+let updateAssetSize = 0;
 function installerReady() {
   // The installer may only run from a file this session
   // actually downloaded (T8): installerPath can also be
@@ -5867,13 +5869,44 @@ function installerReady() {
     && downloads.some(d => d.source === "lokana-update" && d.path === installerPath);
 }
 function refreshUpdateButtons() {
-  // S7: the Install button appears only when the installer
-  // was downloaded this session AND its hash verified.
-  const ready = installerReady() && installerVerified;
+  const legacyReady = installerReady() && installerVerified;
+  const ready = updatePhase === "ready" || legacyReady;
   el("updateInstall").hidden = !ready;
-  // S26: with no setup.exe asset there is nothing to download —
-  // hide the button instead of pointing it at a web page.
-  el("updateDownload").hidden = ready || !updateAssetUrl;
+  el("updateDownload").hidden = ready || updatePhase === "downloading" || !pendingLatest;
+  el("updateDownload").textContent = updatePhase === "paused" ? "Lanjutkan unduhan" : "Update sekarang";
+  el("updatePause").hidden = updatePhase !== "downloading";
+  el("updateCancel").hidden = updatePhase !== "downloading";
+  el("updateState").textContent = updatePhase === "downloading" ? "Mengunduh"
+    : updatePhase === "paused" ? "Dijeda"
+    : ready ? "Siap dipasang"
+    : updatePhase === "installing" ? "Memasang"
+    : updatePhase === "error" ? "Gagal" : "Siap";
+}
+async function refreshUpdateLog() {
+  try {
+    const st = await invoke("update_status");
+    el("updateLog").textContent = (st.log || []).join("\n") || "Belum ada log.";
+    if (st.last_error) updateNote(st.last_error);
+  } catch {}
+}
+function setUpdateProgress(p) {
+  updatePhase = p.phase || updatePhase;
+  const wrap = el("updateProgressWrap");
+  wrap.hidden = false;
+  const pct = Math.max(0, Math.min(100, Number(p.percent) || 0));
+  el("updateBarFill").style.width = pct + "%";
+  el("updateBar").setAttribute("aria-valuenow", String(Math.round(pct)));
+  el("updatePercent").textContent = Math.round(pct) + "%";
+  el("updateProgressText").textContent = p.message || "Memproses update…";
+  const bits = [];
+  if (p.total) bits.push(fmtBytes(p.downloaded) + " / " + fmtBytes(p.total));
+  if (p.speed_bps) bits.push(fmtBytes(p.speed_bps) + "/detik");
+  if (p.eta_secs) bits.push("sisa ±" + p.eta_secs + " detik");
+  el("updateProgressSub").textContent = bits.join(" · ");
+  if (p.phase === "error" || p.phase === "cancelled" || p.phase === "paused") updateNote(p.message || "");
+  if (p.phase === "ready") updateNote("Tanda tangan update terverifikasi. Pasang sekarang atau nanti — data dan login tetap.");
+  refreshUpdateButtons();
+  refreshUpdateLog();
 }
 // S7 (v0.17.2): verify the downloaded installer against the
 // digest GitHub published for it. Install stays unavailable
@@ -5925,6 +5958,11 @@ function versionNewer(latest, current) {
 }
 
 async function checkUpdate(manual) {
+  // Primary path (v0.1.6): official Tauri updater in Rust —
+  // signature-verified, in-app download/install/restart.
+  // GitHub API below only enriches size/notes/fallback.
+  let rustInfo = null;
+  try { rustInfo = await invoke("update_check"); } catch (e) { rustInfo = null; }
   try {
     const res = await fetch(updateSourceUrl(), {
       headers: { "Accept": "application/vnd.github+json" },
@@ -5935,7 +5973,7 @@ async function checkUpdate(manual) {
     // A failed check (offline at startup, say) must not burn the
     // day's slot the way the pre-v0.8.0 code did.
     localStorage.setItem("lokana.lastUpdateCheck", new Date().toDateString()); scheduleConfigSave();
-    const latest = String(rel.tag_name || "").replace(/^v/, "");
+    const latest = String((rustInfo && rustInfo.version) || rel.tag_name || "").replace(/^v/, "");
     if (!latest || !appVer) throw new Error("no version");
     if (!versionNewer(latest, appVer)) {
       pendingLatest = "";
@@ -5963,6 +6001,7 @@ async function checkUpdate(manual) {
     // that opens a web page is not a download. The release page
     // stays reachable through "Buka di browser" (updateReleaseUrl).
     updateAssetUrl = asset ? asset.browser_download_url : "";
+    updateAssetSize = asset ? Number(asset.size) || 0 : 0;
     updateReleaseUrl = rel.html_url || "";
     updateAssetSha256 = asset && typeof asset.digest === "string"
       ? String(asset.digest).replace(/^sha256:/i, "").toLowerCase() : "";
@@ -5980,7 +6019,12 @@ async function checkUpdate(manual) {
     if (!asset) updateNote("Rilis ini tidak membawa installer setup.exe — unduh dari halaman rilis lewat \"Buka di browser\".");
     refreshUpdateDot();
     el("updateTitle").textContent = "Lokana v" + latest + " tersedia";
-    el("updateBody").textContent = (rel.body || "").trim() || "Catatan rilis tidak tersedia.";
+    el("updateCurrent").textContent = "v" + appVer;
+    el("updateNew").textContent = "v" + latest;
+    el("updateSize").textContent = updateAssetSize ? fmtBytes(updateAssetSize) : "-";
+    el("updateArch").textContent = archToken;
+    el("updateBody").textContent = ((rustInfo && rustInfo.body) || rel.body || "").trim() || "Catatan rilis tidak tersedia.";
+    refreshUpdateLog();
     // Automatic checks only light the dot; the panel opens from the
     // button (or a manual check), never by popping up on its own.
     if (manual) openPanel(updatePanel);
@@ -6006,24 +6050,41 @@ el("updateBrowser").addEventListener("click", () => {
   if (updateReleaseUrl) invoke("open_external", { url: updateReleaseUrl }).catch(() => {});
   closePanels();
 });
-el("updateDownload").addEventListener("click", () => {
-  if (!updateAssetUrl) return;
-  // Anchor navigation to the asset: GitHub serves it as an
-  // attachment, so the UI webview's download handler takes over
-  // (Save As dialog, progress pill, history) instead of navigating.
-  const a = document.createElement("a");
-  a.href = updateAssetUrl;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  closePanels();
+el("updateDownload").addEventListener("click", async () => {
+  try {
+    updatePhase = "downloading";
+    setUpdateProgress({ phase: "downloading", downloaded: 0, total: updateAssetSize, percent: 0, message: "Mengunduh update di latar belakang…" });
+    await invoke("update_download");
+  } catch (e) {
+    // Fallback only if the signed updater path is unavailable:
+    // legacy GitHub setup download, still SHA-256 gated.
+    if (!updateAssetUrl) { updateNote(String(e)); updatePhase = "error"; refreshUpdateButtons(); return; }
+    const a = document.createElement("a");
+    a.href = updateAssetUrl;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
 });
+el("updatePause").addEventListener("click", async () => {
+  try { await invoke("update_cancel", { pause: true }); } catch (e) { showToast(String(e)); }
+});
+el("updateCancel").addEventListener("click", async () => {
+  try { await invoke("update_cancel", { pause: false }); updatePhase = "idle"; refreshUpdateButtons(); } catch (e) { showToast(String(e)); }
+});
+window.__TAURI__.event.listen("update-progress", (e) => setUpdateProgress(e.payload || {}));
 el("updateInstall").addEventListener("click", async () => {
+  if (updatePhase === "ready") {
+    try {
+      updatePhase = "installing"; refreshUpdateButtons();
+      await invoke("update_install");
+    } catch (e) {
+      updatePhase = "error"; updateNote(String(e)); refreshUpdateButtons(); refreshUpdateLog();
+    }
+    return;
+  }
   if (!installerReady()) { showToast("Installer belum diunduh di sesi ini — unduh lagi."); return; }
   if (!installerVerified) { showToast("Installer belum terverifikasi — tunggu verifikasi hash selesai."); return; }
-  // S30: re-hash at click time — the file may have been replaced
-  // after the earlier verification. The fresh hash, not the
-  // flag, decides whether the installer runs.
   await verifyInstaller();
   if (!installerVerified) { showToast("Verifikasi hash gagal — instalasi dibatalkan."); return; }
   try {
@@ -8324,17 +8385,22 @@ function xlErr(e) { const msg = typeof e === "string" ? e : (e && e.message) || 
 function xlDiag(extra) {
   const d = el("wsDiag"); if (!d) return;
   const ws = xlState.workspaces.find(w => w.id === xlState.wsId) || xlState.workspaces[0];
+  const r = xlState.scan;
   const files = xlState.files || [];
   const excel = files.filter(f => ["xlsx","xlsm","xlsb","xls","csv","ods"].includes(f.ext)).length;
-  d.textContent = [
-    "Diagnostik: folder " + (ws ? ws.path : "(belum dipilih)"),
-    "izin baca " + (ws ? (ws.permissions.read ? "ON" : "OFF") : "-"),
-    "STOP " + (xlState.stopped ? "AKTIF" : "mati"),
-    "entri discan " + files.length,
-    "Excel/CSV " + excel,
-    xlState.lastError ? "error terakhir: " + xlState.lastError : "tidak ada error",
-    extra || "",
-  ].filter(Boolean).join(" · ");
+  const lines = [
+    "Path backend: " + (r ? r.root : (ws ? ws.path : "(belum dipilih)")),
+    "ada: " + (r ? String(r.exists) : "-") + " · folder: " + (r ? String(r.is_dir) : "-") + " · canonical: " + (r && r.canonical ? r.canonical : "-"),
+    "izin baca: " + (ws ? (ws.permissions.read ? "ON" : "OFF") : "-") + " · STOP: " + (xlState.stopped ? "AKTIF" : "mati"),
+    "entri level pertama: " + (r ? r.first_level_entries : "-") + " · total discan: " + (r ? r.total_entries : files.length) + " · file: " + (r ? r.file_count : "-") + " · folder: " + (r ? r.dir_count : "-"),
+    "Excel/CSV: " + (r ? r.excel_count : excel) + " · siap dibuka: " + (r ? r.supported_count : "-") + " · kedalaman: " + (r ? r.max_depth_reached : "-") + (r && r.truncated ? " · TERPOTONG batas entri" : ""),
+    "ekstensi ditemukan: " + (r ? JSON.stringify(r.extensions || {}) : "-"),
+  ];
+  if (r && r.errors && r.errors.length) lines.push("Error/alasan: " + r.errors.join(" | "));
+  if (r && r.rejected && r.rejected.length) lines.push("Ditolak: " + r.rejected.slice(0, 8).join(" | "));
+  if (xlState.lastError) lines.push("Error terakhir: " + xlState.lastError);
+  if (extra) lines.push(extra);
+  d.textContent = lines.join("\n");
 }
 function xlEditsArray() { return [...xlState.edits.entries()].map(([cell, value]) => ({ cell, value })); }
 function xlPaintButtons() {
@@ -8420,7 +8486,11 @@ async function xlListFiles(ws, card) {
   const count = el("wsFileCount");
   count.textContent = "Memindai folder dan subfolder…";
   let files;
-  try { files = await invoke("ws_list_files", { id: ws.id, subdir: "" }); }
+  try {
+    const report = await invoke("ws_scan_files", { id: ws.id, subdir: "" });
+    xlState.scan = report;
+    files = report.files || [];
+  }
   catch (e) {
     count.textContent = "Gagal membaca folder: " + (typeof e === "string" ? e : (e && e.message) || e); xlDiag();
     xlErr(e); return;
@@ -8660,6 +8730,32 @@ el("wsPickBtn").addEventListener("click", async () => {
       if (card) await xlListFiles(ws, card);
     }
   } catch (e) { xlErr(e); }
+});
+async function xlAddPicked(picked) {
+  if (!picked) return;
+  xlState.stopped = false; xlPaintButtons();
+  await xlRefreshWorkspaces(false);
+  const ws = picked.workspace;
+  const card = document.querySelector('[data-ws-id="' + ws.id + '"]');
+  if (card) await xlListFiles(ws, card);
+  if (!picked.is_dir && picked.rel) xlOpenFile(ws.id, picked.rel, null);
+}
+el("wsPickFileBtn").addEventListener("click", async () => {
+  try { await xlAddPicked(await invoke("ws_pick_file")); } catch (e) { xlErr(e); }
+});
+el("wsExampleBtn").addEventListener("click", async () => {
+  try { await xlAddPicked(await invoke("ws_open_example")); } catch (e) { xlErr(e); }
+});
+el("wsManualBtn").addEventListener("click", async () => {
+  const path = el("wsManualPath").value.trim();
+  if (!path) { showToast("Tempel path folder/file dulu, misalnya D:\\HMJTI"); return; }
+  try { await xlAddPicked(await invoke("ws_add_path", { path })); } catch (e) { xlErr(e); }
+});
+el("wsManualPath").addEventListener("keydown", (e) => { if (e.key === "Enter") el("wsManualBtn").click(); });
+window.__TAURI__.event.listen("tauri://drag-drop", async (e) => {
+  const paths = (e.payload && e.payload.paths) || [];
+  if (!paths.length || excelPanel.hidden) return;
+  try { await xlAddPicked(await invoke("ws_add_path", { path: paths[0] })); } catch (err) { xlErr(err); }
 });
 el("excelStopBtn").addEventListener("click", async () => {
   try { await invoke("ws_stop"); xlState.stopped = true; xlPaintButtons(); showToast("STOP aktif: akses workspace dihentikan."); } catch (e) { xlErr(e); }

@@ -97,9 +97,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.1.5");
-assert.equal(tauriConf.version, "0.1.5");
-assert.ok(cargoToml.includes('version = "0.1.5"'));
+assert.equal(pkg.version, "0.1.6");
+assert.equal(tauriConf.version, "0.1.6");
+assert.ok(cargoToml.includes('version = "0.1.6"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -208,4 +208,41 @@ console.log("v0.1.5 hotfix feature tests OK");
   assert.ok(wsRs.includes("store_persists_across_repeated_saves") && wsRs.includes("replace_file"));
   assert.ok(html.includes('id="wsDiag"') && js.includes("function xlDiag"));
   console.log("v0.1.5 urban rep e2e fixture tests OK");
+}
+
+
+// v0.1.6 in-app updater + HMJTI scan diagnostics
+{
+  const updRs = readFileSync("src-tauri/src/updater.rs", "utf8");
+  assert.ok(cargoToml.includes("tauri-plugin-updater"));
+  assert.equal(tauriConf.bundle.createUpdaterArtifacts, true);
+  assert.ok(tauriConf.plugins.updater.pubkey.length > 40);
+  assert.ok(tauriConf.plugins.updater.endpoints[0].includes("releases/latest/download/latest.json"));
+  assert.equal(tauriConf.plugins.updater.windows.installMode, "passive");
+  for (const cmd of ["update_check","update_download","update_cancel","update_install","update_status"]) {
+    assert.ok(updRs.includes(cmd) && libRs.includes("updater::" + cmd), "updater cmd " + cmd);
+  }
+  assert.ok(updRs.includes("update.verify(&bytes)"));
+  assert.ok(updRs.includes("backup_user_data"));
+  assert.ok(updRs.includes("wrong_arch_asset_refused") && updRs.includes("bad_digest_refused"));
+  assert.ok(html.includes('id="updateProgressWrap"') && html.includes("Update sekarang"));
+  assert.ok(html.includes("Pasang &amp; restart sekarang"));
+  assert.ok(js.includes('invoke("update_download")') && js.includes('invoke("update_install")'));
+  assert.ok(js.includes("update-progress") && js.includes("speed_bps"));
+  assert.ok(build.includes("TAURI_SIGNING_PRIVATE_KEY"));
+  assert.ok(build.includes("latest.json") && build.includes("windows-x86_64-nsis"));
+  assert.ok(build.includes("windows-i686-nsis") && build.includes("windows-aarch64-nsis"));
+  assert.ok(build.includes("Passive update-install"));
+  // HMJTI scan-0 diagnostics + fallbacks
+  assert.ok(wsRs.includes("scan_workspace") && wsRs.includes("first_level_entries"));
+  assert.ok(wsRs.includes("scan_diagnostics_hmjti_like_and_empty_and_missing"));
+  assert.ok(wsRs.includes("normalize_windows_paths") && wsRs.includes("ws_pick_file"));
+  assert.ok(wsRs.includes("ws_add_path") && wsRs.includes("ws_open_example"));
+  assert.ok(html.includes('id="wsPickFileBtn"') && html.includes('id="wsManualPath"'));
+  assert.ok(html.includes('id="wsExampleBtn"'));
+  assert.ok(js.includes("ws_scan_files") && js.includes("drag-drop"));
+  assert.ok(js.includes("Path backend:") && js.includes("ekstensi ditemukan:"));
+  assert.ok(existsSync("docs/REVIEW-v0.1.6.md"));
+  assert.ok(existsSync("docs/RELEASE-NOTES-v0.1.6.md"));
+  console.log("v0.1.6 updater + scan diagnostics tests OK");
 }

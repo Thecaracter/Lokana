@@ -966,3 +966,25 @@ table.xlGrid tr.xlSpacer td{border:0;padding:0;background:transparent}
 .ocrDetails .ocrBox{border:0;padding:4px 0 0;background:transparent;box-shadow:none}
 @media (max-width:900px){.drawer.wide.excelDrawer{width:calc(100vw - 76px)}.excelBody{padding:14px}.xlCard{padding:14px}}
 .wsDiag{font-size:11.5px;color:var(--muted);border:1px dashed var(--border);border-radius:10px;padding:9px 12px;line-height:1.6;word-break:break-all}
+
+/* v0.1.6 in-app updater panel */
+.updatePanel{width:min(720px,calc(100vw - 108px));gap:14px}
+.updateState{font-size:12px;font-weight:700;color:var(--accent);background:var(--accent-dim);border:1px solid var(--border);border-radius:999px;padding:5px 10px}
+.updateMeta{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.updateMeta>div{background:var(--raised);border:1px solid var(--border);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:4px}
+.updateMeta span{font-size:11px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.updateMeta strong{font-size:15px}
+.updatePanel .updateBody{max-height:220px;background:var(--raised);border:1px solid var(--border);border-radius:14px;padding:14px 16px}
+.updateProgressWrap{display:flex;flex-direction:column;gap:8px;background:var(--raised);border:1px solid var(--border);border-radius:14px;padding:14px 16px}
+.updateProgressHead{display:flex;justify-content:space-between;gap:12px;font-size:13px}
+.updateBar{height:12px;border-radius:999px;background:var(--bg);border:1px solid var(--border);overflow:hidden}
+#updateBarFill{height:100%;width:0;background:var(--accent);border-radius:999px;transition:width .25s ease}
+.updateProgressSub{font-size:12px;color:var(--muted);min-height:16px}
+.updateDiag{font-size:12px;color:var(--muted)}
+.updateDiag pre{white-space:pre-wrap;max-height:120px;overflow:auto;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:10px}
+.updateFoot{flex-wrap:wrap;gap:8px}
+.updateFoot button{min-height:44px;padding-inline:16px}
+.updateHint{font-size:12px;margin:0}
+@media (max-width:680px){.updateMeta{grid-template-columns:repeat(2,1fr)}}
+.wsDiag{white-space:pre-wrap;word-break:break-word;font-size:12px;line-height:1.55;background:var(--bg);border:1px solid var(--border);border-radius:12px;padding:10px 12px;color:var(--text-2)}
+#wsManualPath{flex:1 1 280px;min-height:44px}
