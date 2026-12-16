@@ -57,7 +57,7 @@ pub fn new_token() -> String {
     h.update(nanos.to_le_bytes());
     h.update(std::process::id().to_le_bytes());
     h.update(b"lokana-mcp-v1");
-    format!("{:x}", h.finalize())
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 pub fn ensure_token(data_dir: &Path) -> Result<McpConfig, String> {

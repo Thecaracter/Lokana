@@ -6699,7 +6699,7 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        clamp_split_ratio, companion_rect, crash_action, layout_order, load_tick,
+        clamp_split_ratio, companion_rect, grid_rects, crash_action, layout_order, load_tick,
         load_transition, main_pane_size, modal_park_active, pane_rect_for, parse_unread,
         split_pane_widths, unresponsive_should_mark, valid_id, valid_url, CrashAction,
         LoadEvent, LoadPhase, LoadState, LogicalPosition, LogicalSize, PaneRect, PARK_POS,
