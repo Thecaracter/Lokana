@@ -1,4 +1,7 @@
-# Review v0.1.10 — Microsoft Excel asli di dalam Lokana
+# Review v0.2.0 — Microsoft Excel asli di dalam Lokana
+
+## Aturan versi
+Update besar menaikkan nomor tengah (0.2.0), patch kecil menaikkan angka terakhir.
 
 ## Permintaan
 Excel beneran dibuka DI DALAM Lokana seperti WhatsApp Web, bukan redirect,
@@ -57,7 +60,7 @@ Lokana (Tauri)                          EXCEL.EXE (proses sendiri)
    event closed + fallback, Lokana tidak ikut crash (proses terpisah).
 4. UX: header/sidebar hide (Alt+6/7), Mode Fokus, Muse tetap,
    pratinjau cadangan disembunyikan saat Excel asli tertempel.
-5. Rilis: feature test v0.1.10, Rust unit test embed, CI Windows
+5. Rilis: feature test v0.2.0, Rust unit test embed, CI Windows
    x64/x86/ARM64, updater signature/latest.json.
 
 ## Batasan jujur

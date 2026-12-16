@@ -1333,9 +1333,9 @@ if ($action -eq 'sheets') {
     Ok(if backup_name.is_empty() { out } else { format!("{out} (backup {backup_name})") })
 }
 
-// ---- v0.1.10: Microsoft Excel ASLI di dalam pane tengah Lokana ----
+// ---- v0.2.0: Microsoft Excel ASLI di dalam pane tengah Lokana ----
 //
-// Riset (docs/REVIEW-v0.1.10.md): SetParent cross-process + WS_CHILD
+// Riset (docs/REVIEW-v0.2.0.md): SetParent cross-process + WS_CHILD
 // membuat Excel modern crash/readonly (parent & child wajib satu
 // proses), OLE embedding deprecated sejak Office 2010. Jalur stabil:
 // Excel asli berjalan sebagai prosesnya sendiri dengan fitur penuh,

@@ -1,4 +1,4 @@
-# Lokana v0.1.10
+# Lokana v0.2.0
 
 ## Bahasa Indonesia
 - **Microsoft Excel asli sekarang terbuka di dalam Lokana**, di pane

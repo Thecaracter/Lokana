@@ -9138,7 +9138,7 @@ el("wsFileSearch").addEventListener("input", () => {
 });
 
 
-// v0.1.10: Excel asli di dalam Lokana (modul embed di bawah) + COM write
+// v0.2.0: Excel asli di dalam Lokana (modul embed di bawah) + COM write
 el("xlComEditBtn").addEventListener("click", () => {
   if (!xlState.sel) { showToast("Pilih kotak dulu."); return; }
   openConfirm({
@@ -9186,7 +9186,7 @@ el("xlComChartBtn").addEventListener("click", () => xlComAction("chart", "Grafik
 el("xlComPivotBtn").addEventListener("click", () => xlComAction("pivot_refresh", "Refresh pivot"));
 
 
-// ---- v0.1.10 Microsoft Excel ASLI di dalam Lokana ----
+// ---- v0.2.0 Microsoft Excel ASLI di dalam Lokana ----
 // Tengah: jendela Excel asli ditempel backend pada rect host ini.
 // Sidebar Muse tetap bisa dibuka; rect Excel menyusut menyisakan
 // ruang drawer Muse. Pratinjau cadangan hanya fallback, bukan utama.
