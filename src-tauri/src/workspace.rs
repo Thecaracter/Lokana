@@ -1393,8 +1393,24 @@ mod embed_win {
     pub fn owner_usable(raw: isize) -> bool {
         alive(raw) && unsafe { IsWindowVisible(hwnd(raw)).as_bool() && !IsIconic(hwnd(raw)).as_bool() }
     }
-    pub fn style(raw: isize) -> isize { unsafe { GetWindowLongPtrW(hwnd(raw), GWL_STYLE) } }
-    pub fn ex_style(raw: isize) -> isize { unsafe { GetWindowLongPtrW(hwnd(raw), GWL_EXSTYLE) } }
+    #[cfg(target_pointer_width = "64")]
+    fn get_long(raw: isize, idx: WINDOW_LONG_PTR_INDEX) -> isize {
+        unsafe { GetWindowLongPtrW(hwnd(raw), idx) }
+    }
+    #[cfg(target_pointer_width = "32")]
+    fn get_long(raw: isize, idx: WINDOW_LONG_PTR_INDEX) -> isize {
+        unsafe { GetWindowLongW(hwnd(raw), idx) as isize }
+    }
+    #[cfg(target_pointer_width = "64")]
+    fn set_long(raw: isize, idx: WINDOW_LONG_PTR_INDEX, val: isize) {
+        unsafe { SetWindowLongPtrW(hwnd(raw), idx, val); }
+    }
+    #[cfg(target_pointer_width = "32")]
+    fn set_long(raw: isize, idx: WINDOW_LONG_PTR_INDEX, val: isize) {
+        unsafe { SetWindowLongW(hwnd(raw), idx, val as i32); }
+    }
+    pub fn style(raw: isize) -> isize { get_long(raw, GWL_STYLE) }
+    pub fn ex_style(raw: isize) -> isize { get_long(raw, GWL_EXSTYLE) }
 
     /// Strip caption/border, own the Excel window by Lokana, and glue
     /// it to the pane rect (CSS px relative to the Lokana client area).
@@ -1403,10 +1419,10 @@ mod embed_win {
             let ex = hwnd(excel);
             let strip = (WS_CAPTION.0 | WS_THICKFRAME.0 | WS_SYSMENU.0
                 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0) as isize;
-            let cur = GetWindowLongPtrW(ex, GWL_STYLE);
-            SetWindowLongPtrW(ex, GWL_STYLE, (cur & !strip) | WS_POPUP.0 as isize);
+            let cur = get_long(excel, GWL_STYLE);
+            set_long(excel, GWL_STYLE, (cur & !strip) | WS_POPUP.0 as isize);
             // Owned window: always above Lokana, hidden/minimized with it.
-            SetWindowLongPtrW(ex, GWLP_HWNDPARENT, owner);
+            set_long(excel, GWLP_HWNDPARENT, owner);
             let mut origin = POINT { x: 0, y: 0 };
             let _ = ClientToScreen(hwnd(owner), &mut origin);
             let s = if rect.scale > 0.0 { rect.scale } else { 1.0 };
@@ -1426,9 +1442,9 @@ mod embed_win {
     pub fn restore(raw: isize, orig_style: isize, orig_ex: isize) {
         unsafe {
             let ex = hwnd(raw);
-            SetWindowLongPtrW(ex, GWLP_HWNDPARENT, 0);
-            SetWindowLongPtrW(ex, GWL_STYLE, orig_style);
-            SetWindowLongPtrW(ex, GWL_EXSTYLE, orig_ex);
+            set_long(raw, GWLP_HWNDPARENT, 0);
+            set_long(raw, GWL_STYLE, orig_style);
+            set_long(raw, GWL_EXSTYLE, orig_ex);
             let _ = SetWindowPos(ex, None, 80, 80, 1280, 820,
                 SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_NOZORDER);
             let _ = SetForegroundWindow(ex);
