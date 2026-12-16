@@ -1126,7 +1126,8 @@ const parkedPanel = el("parkedPanel");
 // notification panel under the modal (drawerHiddenByModal)
 // and closePanels brings the pin back, so the pin geometry
 // and state machine stay upstream-owned.
-const allPanels = [pickerPanel, ctxPanel, editPanel, confirmPanel, settingsPanel, excelPanel, updatePanel, quickPanel, groupPanel, notifMenu, muteMenu, permPanel, groupNamePanel, parkedPanel];
+const allPanels = [pickerPanel, ctxPanel, editPanel, confirmPanel, settingsPanel, updatePanel, quickPanel, groupPanel, notifMenu, muteMenu, permPanel, groupNamePanel, parkedPanel];
+let excelMainOpen = false;
 let ctxService = null;
 
 let lastFocus = null;
@@ -1166,7 +1167,7 @@ async function openPanel(panel) {
   el("muteBtn").setAttribute("aria-expanded", "false");
   el("notifBtn").setAttribute("aria-expanded", "false");
   el("agentBtn").setAttribute("aria-expanded", panel === agentPanel ? "true" : "false");
-  el("excelBtn").setAttribute("aria-expanded", panel === excelPanel ? "true" : "false");
+  paintExcelMainState();
   // Only the modal popups (picker / Kelola / right-click menu,
   // class "picker") get the dimmed backdrop.
   el("scrim").hidden = !panel.classList.contains("picker");
@@ -1243,7 +1244,7 @@ async function closePanels() {
   // no matter which close path ran — the lock screen owns the
   // window until unlockApp restores them, and locking clears
   // the modal park in Rust, so there is nothing to restore.
-  if (!appLocked) await invoke("set_services_parked", { parked: false });
+  if (!appLocked && !excelMainOpen) await invoke("set_services_parked", { parked: false });
   paintLoadBars();
   if (lastFocus && document.contains(lastFocus) && !lastFocus.closest("[hidden]")) lastFocus.focus();
 }
@@ -1995,6 +1996,7 @@ async function switchTo(s) {
   // asks first instead of being discarded silently.
   if (editIsDirty()) { confirmDiscardEdit(() => switchTo(s)); return; }
   if (allPanels.some(p => !p.hidden)) await closePanels();
+  if (excelMainOpen) hideExcelMain(false);
   // Drawer on a switch (v0.19.0): a temporary drawer closes
   // as it always did; downloads over the pin collapse back to
   // the pinned notifications; the pinned panel itself stays
@@ -2864,6 +2866,12 @@ async function cancelConfirm() {
   confirmAction = null;
   if (confirmReturnTo === inboxPanel) {
     // Back to the drawer: closePanels restores drawerReturn.
+    confirmReturnTo = null;
+    confirmFromManage = false;
+    await closePanels();
+    return;
+  }
+  if (confirmReturnTo === excelPanel) {
     confirmReturnTo = null;
     confirmFromManage = false;
     await closePanels();
@@ -5328,6 +5336,7 @@ function paintLockNote() {
 async function lockApp() {
   if (!lockConfigured || appLocked) return;
   appLocked = true;
+  if (excelMainOpen) hideExcelMain(false);
   // The drawer hides for the lock (v0.19.0): a temporary
   // drawer ends, downloads over the pin collapse back to it,
   // and the pinned panel itself waits behind the lock screen
@@ -7934,7 +7943,7 @@ el("mcpCopyBtn").addEventListener("click", async () => {
 el("mcpRotateBtn").addEventListener("click", async () => {
   try { await invoke("mcp_rotate_token"); await refreshMcpInfo(); showToast("Token MCP diganti. Salin config baru."); } catch {}
 });
-el("copilotExcelBtn").addEventListener("click", () => el("excelBtn").click());
+el("copilotExcelBtn").addEventListener("click", () => showExcelMain());
 
 el("agentForm").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -8416,6 +8425,8 @@ function xlPaintButtons() {
   el("wsStoppedNote").hidden = !xlState.stopped;
   const banner = el("wsStoppedBanner"); if (banner) banner.hidden = !xlState.stopped;
   el("excelStopBtn").disabled = xlState.stopped;
+  const welcome = el("xlWelcome"); if (welcome) welcome.hidden = hasFile;
+  const grid = el("xlGridWrap"); if (grid) grid.hidden = !hasFile;
 }
 async function xlRefreshWorkspaces(autoScan) {
   try {
@@ -8428,7 +8439,7 @@ async function xlRefreshWorkspaces(autoScan) {
   if (!xlState.workspaces.length) {
     const d = document.createElement("div");
     d.className = "wsEmptyState";
-    d.textContent = "Belum ada folder berizin. Klik “Pilih folder berizin”, lalu pilih folder yang berisi file Excel. File di subfolder ikut dipindai otomatis.";
+    d.textContent = "Belum ada folder dipilih. Klik Pilih folder, lalu pilih folder berisi file Anda.";
     list.appendChild(d);
   }
   for (const ws of xlState.workspaces) {
@@ -8448,7 +8459,7 @@ async function xlRefreshWorkspaces(autoScan) {
         body: "Lokana langsung berhenti mengakses folder '" + ws.name + "'.",
         okLabel: "Cabut izin",
         returnTo: excelPanel,
-        onOk: async () => { await invoke("ws_remove", { id: ws.id }); await openPanel(excelPanel); xlRefreshWorkspaces(); },
+        onOk: async () => { await invoke("ws_remove", { id: ws.id }); xlRefreshWorkspaces(); },
       });
     });
     head.append(titleWrap, openBtn, removeBtn);
@@ -8500,7 +8511,7 @@ async function xlListFiles(ws, card) {
   xlState.files = files || []; xlState.lastError = ""; xlDiag();
   const excel = xlState.files.filter(f => ["xlsx", "xlsm", "xlsb", "xls", "csv", "ods"].includes(f.ext));
   const supported = excel.filter(f => f.supported);
-  count.textContent = xlState.files.length + " entri dipindai di " + ws.name + " + subfolder · " + excel.length + " Excel/CSV (" + supported.length + " siap dibuka). Semua file ditampilkan; gunakan filter untuk fokus.";
+  count.textContent = xlState.files.length + " file ditemukan · " + supported.length + " Excel siap dibuka.";
   card.querySelectorAll(".wsFiles").forEach(n => n.remove());
   const box = document.createElement("div"); box.className = "wsFiles";
   const filter = el("wsFileFilter").value;
@@ -8522,13 +8533,13 @@ async function xlListFiles(ws, card) {
   for (const f of shown) {
     const b = document.createElement("button"); b.type = "button"; b.className = "wsFile";
     const isSheet = ["xlsx", "xlsm", "xlsb", "xls", "csv", "ods"].includes(f.ext);
-    const icon = document.createElement("span"); icon.className = isSheet ? "excelGlyph" : ""; icon.textContent = f.is_dir ? "📁" : isSheet ? "X" : "▦";
+    const icon = document.createElement("span"); icon.className = isSheet ? "excelGlyph" : ""; icon.textContent = f.is_dir ? "▣" : isSheet ? "X" : "▦";
     const nameWrap = document.createElement("span"); nameWrap.className = "wsFileMain";
     const name = document.createElement("span"); name.className = "wsFileName"; name.textContent = f.name;
     name.title = f.rel + (f.status ? " — " + f.status : "");
     const meta = document.createElement("span"); meta.className = "wsFileMeta";
     const dir = f.rel.includes("/") ? f.rel.slice(0, f.rel.lastIndexOf("/")) : ws.name;
-    meta.textContent = f.is_dir ? "Folder · " + f.rel : [f.rel, xlFmtDate(f.modified_ms), xlFmtSize(f.size), f.status || ""].filter(Boolean).join(" · ");
+    meta.textContent = f.is_dir ? "Folder" : [xlFmtDate(f.modified_ms), xlFmtSize(f.size), dir].filter(Boolean).join(" · ");
     nameWrap.append(name, meta);
     const open = document.createElement("span"); open.className = "wsFileOpen"; open.textContent = f.is_dir ? "" : isSheet && f.supported ? "Buka" : "";
     b.append(icon, nameWrap, open);
@@ -8566,7 +8577,7 @@ async function xlOpenFile(wsId, rel, sheet) {
     localStorage.setItem("lokana.xlRecent", JSON.stringify(items.slice(0, 12)));
     xlRecentRender();
   } catch (_) {}
-  xlState.wsId = wsId; xlState.rel = rel; xlState.edits.clear(); xlState.sel = null;
+  xlState.wsId = wsId; xlState.rel = rel; xlState.edits.clear(); xlState.sel = null; xlPaintButtons();
   el("xlDiffBox").hidden = true;
   // Honest skeleton while the workbook parses (v0.1.3).
   el("xlGridWrap").innerHTML = '<div class="xlSkeleton" role="status">Memuat Excel…</div>';
@@ -8671,14 +8682,13 @@ el("xlPreviewBtn").addEventListener("click", async () => {
 });
 el("xlSaveBtn").addEventListener("click", () => {
   openConfirm({
-    title: "Simpan edit Excel?",
-    body: xlState.edits.size + " edit cell ke " + xlState.rel + ". Backup otomatis dibuat dulu.",
+    title: "Simpan perubahan?",
+    body: xlState.edits.size + " kotak berubah. Backup dibuat dulu sebelum disimpan.",
     okLabel: "Simpan",
     returnTo: excelPanel,
     onOk: async () => {
       const res = await invoke("xl_apply_edit", { id: xlState.wsId, rel: xlState.rel, sheet: xlState.sheet, edits: xlEditsArray() });
       showToast("Excel tersimpan. Backup: " + res.backup_name);
-      await openPanel(excelPanel);
       xlOpenFile(xlState.wsId, xlState.rel, xlState.sheet);
     },
   });
@@ -8718,7 +8728,6 @@ el("xlBackupsBtn").addEventListener("click", async () => {
           onOk: async () => {
             await invoke("xl_restore_backup", { id: xlState.wsId, rel: xlState.rel, backupName: b.backup_name });
             showToast("Backup dipulihkan.");
-            await openPanel(excelPanel);
             xlOpenFile(xlState.wsId, xlState.rel, xlState.sheet);
           },
         });
@@ -8749,7 +8758,7 @@ el("wsPickBtn").addEventListener("click", async () => {
     if (ws) {
       xlState.wsId = ws.id; xlState.scan = null; xlState.files = [];
       xlState.stopped = false; xlPaintButtons();
-      showToast("Folder '" + ws.name + "' terdaftar, izin baca aktif. Memindai Excel di subfolder…");
+      showToast("Folder " + ws.name + " dibuka. Sedang mencari file…");
       await xlRefreshWorkspaces(false);
       const cards = [...document.querySelectorAll(".wsCard")];
       const card = cards[xlState.workspaces.findIndex(w => w.id === ws.id)] || cards[cards.length - 1];
@@ -8794,13 +8803,47 @@ el("excelStopBtn").addEventListener("click", async () => {
 el("wsResumeBtn").addEventListener("click", async () => {
   try { await invoke("ws_resume"); xlState.stopped = false; xlPaintButtons(); showToast("Akses workspace dibuka lagi. Memindai ulang…"); await xlRecentRender(); xlRefreshWorkspaces(true); } catch (e) { xlErr(e); }
 });
-el("excelBtn").addEventListener("click", async () => {
-  if (!excelPanel.hidden) { closePanels(); return; }
-  await openPanel(excelPanel);
+function paintExcelMainState() {
+  el("excelBtn").setAttribute("aria-expanded", excelMainOpen ? "true" : "false");
+  const side = el("excelSideBtn");
+  if (side) { side.setAttribute("aria-pressed", excelMainOpen ? "true" : "false"); side.classList.toggle("active", excelMainOpen); }
+  document.body.classList.toggle("excelOpen", excelMainOpen);
+}
+async function showExcelMain() {
+  if (appLocked) return;
+  if (allPanels.some(p => !p.hidden)) await closePanels();
+  excelMainOpen = true;
+  excelPanel.hidden = false;
+  el("welcome").style.display = "none";
+  el("activeName").textContent = "Excel";
+  paintExcelMainState();
+  await invoke("set_services_parked", { parked: true }).catch(() => {});
   xlRecentRender();
   xlRefreshWorkspaces(true);
-});
-el("excelClose").addEventListener("click", closePanels);
+  const first = el("wsPickFileBtn"); if (first) first.focus();
+}
+async function hideExcelMain(restoreService = true) {
+  if (!excelMainOpen) return;
+  excelMainOpen = false;
+  excelPanel.hidden = true;
+  paintExcelMainState();
+  const svc = services.find(x => x.id === activeId);
+  el("activeName").textContent = svc ? svc.name : "Lokana";
+  if (!svc) el("welcome").style.display = "";
+  if (restoreService && !appLocked && !allPanels.some(p => !p.hidden)) {
+    await invoke("set_services_parked", { parked: false }).catch(() => {});
+  }
+  paintLoadBars();
+}
+async function toggleExcelMain() {
+  if (excelMainOpen) await hideExcelMain(true);
+  else await showExcelMain();
+}
+el("excelBtn").addEventListener("click", toggleExcelMain);
+el("excelSideBtn").addEventListener("click", toggleExcelMain);
+el("excelClose").addEventListener("click", () => hideExcelMain(true));
+el("xlEmptyOpen").addEventListener("click", () => el("wsPickFileBtn").click());
+el("xlEmptyFolder").addEventListener("click", () => el("wsPickBtn").click());
 
 
 // ---- v0.1.4 chart panel (native SVG, accessible, theme-aware) ----
