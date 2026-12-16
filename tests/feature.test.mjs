@@ -55,7 +55,7 @@ assert.ok(css.includes('@media (pointer:coarse)'));
 // Excel & workspace berizin
 assert.ok(html.includes('id="excelPanel"'));
 assert.ok(html.includes('id="excelBtn"'));
-assert.ok(html.includes('Pilih folder berizin'));
+assert.ok(html.includes('Pilih folder'));
 assert.ok(html.includes('id="excelStopBtn"'));
 assert.ok(js.includes('invoke("ws_pick_folder")'));
 assert.ok(js.includes('invoke("xl_open"'));
@@ -97,9 +97,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.1.6");
-assert.equal(tauriConf.version, "0.1.6");
-assert.ok(cargoToml.includes('version = "0.1.6"'));
+assert.equal(pkg.version, "0.1.7");
+assert.equal(tauriConf.version, "0.1.7");
+assert.ok(cargoToml.includes('version = "0.1.7"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -162,8 +162,8 @@ console.log("v0.1.4 feature tests OK");
 assert.ok(wsRs.includes("recursive_listing_finds_urban_rep_excel_in_subfolders"));
 assert.ok(wsRs.includes("MAX_LIST_DEPTH") && wsRs.includes("spreadsheet_support"));
 assert.ok(html.includes('id="wsRescanBtn"') && html.includes('id="wsFileFilter"') && html.includes('id="wsFileCount"'));
-assert.ok(js.includes("Semua file ditampilkan"));
-assert.ok(js.includes("Memindai Excel di subfolder"));
+assert.ok(js.includes("file ditemukan"));
+assert.ok(js.includes("Sedang mencari file"));
 assert.ok(existsSync("tests/fixtures/urban-rep/Weekly Stock/URBAN REP/Sales Urban Rep Januari 2026.xlsx"));
 assert.ok(existsSync("tests/fixtures/urban-rep/Weekly Stock/URBAN REP/Sales & Stock/Rekap Mingguan Urban Rep.xlsx"));
 console.log("urban rep recursive picker tests OK");
@@ -172,9 +172,9 @@ console.log("urban rep recursive picker tests OK");
 assert.ok(wsRs.includes("register_workspace") && wsRs.includes("pick_folder_clears_stop_and_forces_read"));
 assert.ok(wsRs.includes("modified_ms") && wsRs.includes("listing_sorts_spreadsheets_first_with_modified"));
 assert.ok(html.includes('id="wsStoppedBanner"') && html.includes('id="wsFileSearch"'));
-assert.ok(html.includes("Lanjutkan akses") && html.includes("ocrDetails"));
+assert.ok(html.includes("Lanjutkan") && html.includes("Baca tulisan dari gambar"));
 assert.ok(!html.includes("Papah") && !js.includes("Papah"), "UI text must be neutral");
-assert.ok(js.includes("xlRefreshWorkspaces(true)") && js.includes("Memindai Excel di subfolder"));
+assert.ok(js.includes("xlRefreshWorkspaces(true)") && js.includes("Sedang mencari file"));
 assert.ok(css.includes("excelDrawer") && css.includes("wsStoppedBanner") && css.includes("wsFileMain"));
 assert.ok(existsSync("docs/REVIEW-v0.1.5.md"));
 assert.ok(existsSync("docs/RELEASE-NOTES-v0.1.5.md"));
@@ -249,3 +249,30 @@ console.log("v0.1.5 hotfix feature tests OK");
 
 assert.ok(js.includes("lokana.xlRecent") && html.includes('id="xlRecent"'));
 console.log("multi pick + recent files OK");
+
+
+// v0.1.7 Excel main pane for everyday users
+assert.ok(html.includes('id="excelSideBtn"') && html.includes('aria-label="Buka Excel"'));
+assert.ok(html.includes('id="excelPanel" class="excelMain"'));
+assert.ok(!html.includes('id="excelPanel" class="drawer'));
+assert.ok(html.includes('Buka, edit, dan simpan file Excel di sini.'));
+for (const label of ["Buka file","Pilih folder","Cari file","Simpan","Backup","Analisis","Kembali ke chat","Mau membuka file apa?","Tarik file ke sini juga bisa.","Detail teknis","Alat lain"]) {
+  assert.ok(html.includes(label), "simple Excel label missing " + label);
+}
+assert.ok(html.includes('id="xlWelcome"') && html.includes('id="xlEmptyOpen"') && html.includes('id="xlEmptyFolder"'));
+assert.ok(html.includes('>Semua</option>') && html.includes('>Dokumen</option>') && html.includes('>Gambar</option>') && html.includes('>Lainnya</option>'));
+assert.ok(js.includes("async function showExcelMain") && js.includes("async function hideExcelMain"));
+assert.ok(js.includes('el("excelSideBtn").addEventListener("click", toggleExcelMain)'));
+assert.ok(js.includes("if (excelMainOpen) hideExcelMain(false)"));
+assert.ok(js.includes("!excelMainOpen) await invoke(\"set_services_parked\""));
+assert.ok(!js.includes("openPanel(excelPanel)"));
+assert.ok(css.includes(".excelMain{position:fixed;left:76px;right:0;top:44px;bottom:0"));
+assert.ok(css.includes("grid-template-columns:minmax(300px,380px) minmax(0,1fr)"));
+assert.ok(css.includes("@media (max-width:980px){.excelBody{grid-template-columns:1fr}"));
+assert.ok(css.includes(".excelMain button:focus-visible"));
+assert.ok(css.includes("@media (prefers-reduced-motion:reduce){.excelMain *"));
+assert.ok(css.includes('[data-theme="light"]'));
+assert.ok(existsSync("docs/REVIEW-v0.1.7.md"));
+assert.ok(existsSync("docs/RELEASE-NOTES-v0.1.7.md"));
+assert.ok(existsSync("docs/preview-excel-main-v0.1.7.html"));
+console.log("v0.1.7 Excel main pane tests OK");
