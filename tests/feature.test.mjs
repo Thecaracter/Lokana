@@ -162,7 +162,7 @@ console.log("v0.1.4 feature tests OK");
 assert.ok(wsRs.includes("recursive_listing_finds_urban_rep_excel_in_subfolders"));
 assert.ok(wsRs.includes("MAX_LIST_DEPTH") && wsRs.includes("spreadsheet_support"));
 assert.ok(html.includes('id="wsRescanBtn"') && html.includes('id="wsFileFilter"') && html.includes('id="wsFileCount"'));
-assert.ok(js.includes("file Excel/CSV ditemukan"));
+assert.ok(js.includes("Semua file ditampilkan"));
 assert.ok(js.includes("Memindai Excel di subfolder"));
 assert.ok(existsSync("tests/fixtures/urban-rep/Weekly Stock/URBAN REP/Sales Urban Rep Januari 2026.xlsx"));
 assert.ok(existsSync("tests/fixtures/urban-rep/Weekly Stock/URBAN REP/Sales & Stock/Rekap Mingguan Urban Rep.xlsx"));

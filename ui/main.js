@@ -8500,17 +8500,18 @@ async function xlListFiles(ws, card) {
   xlState.files = files || []; xlState.lastError = ""; xlDiag();
   const excel = xlState.files.filter(f => ["xlsx", "xlsm", "xlsb", "xls", "csv", "ods"].includes(f.ext));
   const supported = excel.filter(f => f.supported);
-  count.textContent = excel.length
-    ? excel.length + " file Excel/CSV ditemukan (" + supported.length + " siap dibuka) di " + ws.name + " + subfolder."
-    : "Tidak ada file Excel/CSV di " + ws.name + " + subfolder. Coba Refresh/rescan atau pilih folder induknya.";
+  count.textContent = xlState.files.length + " entri dipindai di " + ws.name + " + subfolder · " + excel.length + " Excel/CSV (" + supported.length + " siap dibuka). Semua file ditampilkan; gunakan filter untuk fokus.";
   card.querySelectorAll(".wsFiles").forEach(n => n.remove());
   const box = document.createElement("div"); box.className = "wsFiles";
   const filter = el("wsFileFilter").value;
   const query = (el("wsFileSearch") ? el("wsFileSearch").value : "").trim().toLowerCase();
   const shown = xlState.files.filter(f => {
     if (query && !f.rel.toLowerCase().includes(query)) return false;
-    if (filter === "excel") return !f.is_dir && ["xlsx", "xlsm", "xlsb", "xls", "csv", "ods"].includes(f.ext);
-    if (filter === "unsupported") return ["xlsb", "xls", "ods"].includes(f.ext);
+    if (f.is_dir) return filter === "all";
+    if (filter === "excel") return ["xlsx", "xlsm", "xlsb", "xls", "csv", "ods"].includes(f.ext);
+    if (filter === "docs") return ["pdf", "doc", "docx", "txt", "md", "json", "rtf", "odt", "ppt", "pptx"].includes(f.ext);
+    if (filter === "images") return ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"].includes(f.ext);
+    if (filter === "other") return !["xlsx","xlsm","csv","pdf","doc","docx","txt","md","json","png","jpg","jpeg","gif","webp"].includes(f.ext);
     return true;
   }).sort((a, b) => (b.modified_ms || 0) - (a.modified_ms || 0));
   if (!shown.length) {
@@ -8527,7 +8528,7 @@ async function xlListFiles(ws, card) {
     name.title = f.rel + (f.status ? " — " + f.status : "");
     const meta = document.createElement("span"); meta.className = "wsFileMeta";
     const dir = f.rel.includes("/") ? f.rel.slice(0, f.rel.lastIndexOf("/")) : ws.name;
-    meta.textContent = f.is_dir ? "Folder · " + f.rel : [dir, xlFmtDate(f.modified_ms), xlFmtSize(f.size), isSheet && !f.supported ? "belum didukung" : ""].filter(Boolean).join(" · ");
+    meta.textContent = f.is_dir ? "Folder · " + f.rel : [f.rel, xlFmtDate(f.modified_ms), xlFmtSize(f.size), f.status || ""].filter(Boolean).join(" · ");
     nameWrap.append(name, meta);
     const open = document.createElement("span"); open.className = "wsFileOpen"; open.textContent = f.is_dir ? "" : isSheet && f.supported ? "Buka" : "";
     b.append(icon, nameWrap, open);
@@ -8535,7 +8536,10 @@ async function xlListFiles(ws, card) {
       if (f.is_dir) { showToast("Folder " + f.rel + " — file Excel di dalamnya sudah ikut terdaftar di daftar ini."); return; }
       if (isSheet && !f.supported) { showToast(f.status || "Format ini belum didukung preview."); return; }
       if (isSheet) xlOpenFile(ws.id, f.rel, null);
-      else showToast("File ini bukan Excel/CSV. Ubah filter ke Excel saja untuk fokus.");
+      else if (["png","jpg","jpeg","webp","bmp"].includes(f.ext)) showToast("Gambar: gunakan OCR lokal di bawah untuk membaca teksnya. " + f.rel);
+      else if (["txt","md","json"].includes(f.ext)) showToast("File teks terdaftar: " + f.rel + " (" + xlFmtSize(f.size) + "). Preview teks penuh menyusul; file tetap tampil dan tercatat.");
+      else if (f.ext === "pdf") showToast("PDF terdaftar: " + f.rel + " (" + xlFmtSize(f.size) + "). Preview PDF belum tersedia di panel ini.");
+      else showToast((f.status || "File terdaftar, preview belum didukung") + ": " + f.rel);
     });
     box.appendChild(b);
   }

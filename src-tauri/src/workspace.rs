@@ -480,6 +480,7 @@ pub fn ws_pick_file(app: AppHandle) -> Result<Option<PickedPath>, String> {
 pub fn ws_pick_files(app: AppHandle) -> Result<Vec<PickedPath>, String> {
     let Some(paths) = rfd::FileDialog::new()
         .set_title("Pilih file Excel (bisa banyak)")
+        .add_filter("Semua file", &["*"])
         .add_filter("Excel / CSV", &["xlsx", "xlsm", "xlsb", "xls", "csv", "ods"])
         .pick_files()
     else {
@@ -2095,5 +2096,29 @@ mod tests {
             assert!(report.files.iter().any(|f| f.name == name && f.supported), "{name} missing");
         }
         assert!(report.root.ends_with("Downloads"));
+    }
+    #[test]
+    fn scan_all_common_folders_and_long_paths() {
+        let dir = temp_dir("allfolders");
+        for name in ["Downloads", "Documents", "Desktop", "HMJTI", "OneDrive", "Folder & Spasi"] {
+            let root = dir.join(name);
+            std::fs::create_dir_all(root.join("a").join("b").join("c")).unwrap();
+            std::fs::write(root.join("laporan.xlsx"), b"x").unwrap();
+            std::fs::write(root.join("foto.jpg"), b"x").unwrap();
+            std::fs::write(root.join("a").join("b").join("c").join("dalam.csv"), b"a,b\n").unwrap();
+            let report = scan_workspace(&root, "");
+            assert_eq!(report.excel_count, 2, "{name}: {report:?}");
+            assert!(report.files.iter().any(|f| f.name == "foto.jpg"));
+            assert!(report.first_level_entries >= 3);
+        }
+        // Long nested path (Windows MAX_PATH-like depth of names).
+        let mut deep = dir.join("Panjang");
+        for i in 0..6 {
+            deep = deep.join(format!("folder-dengan-nama-cukup-panjang-{i:02}"));
+        }
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("file di path panjang & spasi.xlsx"), b"x").unwrap();
+        let report = scan_workspace(&dir.join("Panjang"), "");
+        assert_eq!(report.excel_count, 1, "{report:?}");
     }
 }
