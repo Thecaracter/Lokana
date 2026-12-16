@@ -8542,7 +8542,26 @@ async function xlListFiles(ws, card) {
   card.appendChild(box);
   xlPaintButtons();
 }
+function xlRecentRender() {
+  const box = el("xlRecent"); if (!box) return;
+  let items = [];
+  try { items = JSON.parse(localStorage.getItem("lokana.xlRecent") || "[]"); } catch (_) {}
+  box.innerHTML = items.length ? '<span class="setHelp">Terakhir dibuka:</span>' : "";
+  items.slice(0, 6).forEach(it => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "btnGhost xlRecentBtn"; b.textContent = it.name; b.title = it.rel;
+    b.addEventListener("click", () => xlOpenFile(it.wsId, it.rel, null));
+    box.appendChild(b);
+  });
+}
 async function xlOpenFile(wsId, rel, sheet) {
+  try {
+    let items = JSON.parse(localStorage.getItem("lokana.xlRecent") || "[]");
+    items = items.filter(it => !(it.wsId === wsId && it.rel === rel));
+    items.unshift({ wsId, rel, name: rel.split("/").pop() });
+    localStorage.setItem("lokana.xlRecent", JSON.stringify(items.slice(0, 12)));
+    xlRecentRender();
+  } catch (_) {}
   xlState.wsId = wsId; xlState.rel = rel; xlState.edits.clear(); xlState.sel = null;
   el("xlDiffBox").hidden = true;
   // Honest skeleton while the workbook parses (v0.1.3).
@@ -8744,7 +8763,12 @@ async function xlAddPicked(picked) {
   if (!picked.is_dir && picked.rel) xlOpenFile(ws.id, picked.rel, null);
 }
 el("wsPickFileBtn").addEventListener("click", async () => {
-  try { await xlAddPicked(await invoke("ws_pick_file")); } catch (e) { xlErr(e); }
+  try {
+    const picked = await invoke("ws_pick_files");
+    if (!picked.length) return;
+    await xlAddPicked(picked[0]);
+    if (picked.length > 1) showToast(picked.length + " file dipilih; file pertama dibuka, sisanya terdaftar di foldernya.");
+  } catch (e) { xlErr(e); }
 });
 el("wsExampleBtn").addEventListener("click", async () => {
   try { await xlAddPicked(await invoke("ws_open_example")); } catch (e) { xlErr(e); }
@@ -8764,11 +8788,12 @@ el("excelStopBtn").addEventListener("click", async () => {
   try { await invoke("ws_stop"); xlState.stopped = true; xlPaintButtons(); showToast("STOP aktif: akses workspace dihentikan."); } catch (e) { xlErr(e); }
 });
 el("wsResumeBtn").addEventListener("click", async () => {
-  try { await invoke("ws_resume"); xlState.stopped = false; xlPaintButtons(); showToast("Akses workspace dibuka lagi. Memindai ulang…"); await xlRefreshWorkspaces(true); } catch (e) { xlErr(e); }
+  try { await invoke("ws_resume"); xlState.stopped = false; xlPaintButtons(); showToast("Akses workspace dibuka lagi. Memindai ulang…"); await xlRecentRender(); xlRefreshWorkspaces(true); } catch (e) { xlErr(e); }
 });
 el("excelBtn").addEventListener("click", async () => {
   if (!excelPanel.hidden) { closePanels(); return; }
   await openPanel(excelPanel);
+  xlRecentRender();
   xlRefreshWorkspaces(true);
 });
 el("excelClose").addEventListener("click", closePanels);

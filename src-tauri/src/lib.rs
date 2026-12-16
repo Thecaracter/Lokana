@@ -6792,6 +6792,7 @@ pub fn run() {
             workspace::ws_scan_files,
             workspace::ws_add_path,
             workspace::ws_pick_file,
+            workspace::ws_pick_files,
             workspace::ws_open_example,
             workspace::ws_create_file,
             workspace::ws_read_text,

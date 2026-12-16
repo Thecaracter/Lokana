@@ -237,7 +237,7 @@ console.log("v0.1.5 hotfix feature tests OK");
   assert.ok(wsRs.includes("scan_workspace") && wsRs.includes("first_level_entries"));
   assert.ok(wsRs.includes("scan_diagnostics_hmjti_like_and_empty_and_missing"));
   assert.ok(wsRs.includes("normalize_windows_paths") && wsRs.includes("ws_pick_file"));
-  assert.ok(wsRs.includes("ws_add_path") && wsRs.includes("ws_open_example"));
+  assert.ok(wsRs.includes("ws_add_path") && wsRs.includes("ws_open_example") && wsRs.includes("ws_pick_files") && wsRs.includes("pick_files()"));
   assert.ok(html.includes('id="wsPickFileBtn"') && html.includes('id="wsManualPath"'));
   assert.ok(html.includes('id="wsExampleBtn"'));
   assert.ok(js.includes("ws_scan_files") && js.includes("drag-drop"));
@@ -246,3 +246,6 @@ console.log("v0.1.5 hotfix feature tests OK");
   assert.ok(existsSync("docs/RELEASE-NOTES-v0.1.6.md"));
   console.log("v0.1.6 updater + scan diagnostics tests OK");
 }
+
+assert.ok(js.includes("lokana.xlRecent") && html.includes('id="xlRecent"'));
+console.log("multi pick + recent files OK");

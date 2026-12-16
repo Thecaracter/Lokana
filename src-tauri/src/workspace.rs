@@ -477,6 +477,22 @@ pub fn ws_pick_file(app: AppHandle) -> Result<Option<PickedPath>, String> {
 }
 
 #[tauri::command]
+pub fn ws_pick_files(app: AppHandle) -> Result<Vec<PickedPath>, String> {
+    let Some(paths) = rfd::FileDialog::new()
+        .set_title("Pilih file Excel (bisa banyak)")
+        .add_filter("Excel / CSV", &["xlsx", "xlsm", "xlsb", "xls", "csv", "ods"])
+        .pick_files()
+    else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for path in paths {
+        out.push(register_picked_path(&app, &path.to_string_lossy())?);
+    }
+    Ok(out)
+}
+
+#[tauri::command]
 pub fn ws_open_example(app: AppHandle) -> Result<PickedPath, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("contoh-lokana");
     std::fs::create_dir_all(dir.join("Weekly Stock").join("URBAN REP"))
