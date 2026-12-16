@@ -75,6 +75,11 @@ pub struct AgentState {
     pub pending_evals: HashMap<String, (String, mpsc::Sender<Result<String, String>>)>,
     pub pending_confirm: Option<PendingConfirm>,
     pub last_order_snapshot: HashMap<String, HashSet<String>>,
+    /// v0.1.3 scrape diff cache: last lines read per
+    /// service+tool, so repeat reads return only what changed
+    /// since the last read (token saving). `full=true` on the
+    /// tool forces a complete re-read and refreshes this.
+    pub scrape_snapshots: HashMap<String, Vec<String>>,
     pub last_poll_status: Option<String>,
     pub history_loaded: bool,
     pub secrets_loaded: bool,
@@ -1565,12 +1570,13 @@ fn agent_tools_schema() -> serde_json::Value {
             "type": "function",
             "function": {
                 "name": "scrape_text",
-                "description": "Ambil teks yang terlihat di halaman webview layanan (DOM scraper).",
+                "description": "Ambil teks yang terlihat di halaman webview layanan (DOM scraper). Bacaan pertama penuh; bacaan berikutnya diff-only sejak terakhir dibaca (hemat token). Pakai full=true untuk baca ulang penuh. Screenshot hanya cadangan bila scrape gagal.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "service_id": { "type": "string", "description": "ID layanan Sodium" },
-                        "selector": { "type": "string", "description": "CSS selector opsional; kosong = seluruh body" }
+                        "selector": { "type": "string", "description": "CSS selector opsional; kosong = seluruh body" },
+                        "full": { "type": "boolean", "description": "true = baca penuh, abaikan cache diff" }
                     },
                     "required": ["service_id"]
                 }
@@ -1580,7 +1586,7 @@ fn agent_tools_schema() -> serde_json::Value {
             "type": "function",
             "function": {
                 "name": "scrape_structured",
-                "description": "Jalankan scraper terstruktur khusus Shopee Seller atau Tokopedia Seller.",
+                "description": "Jalankan scraper terstruktur khusus Shopee Seller atau Tokopedia Seller. Bacaan berikutnya diff-only sejak terakhir dibaca; full=true untuk baca ulang penuh.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -1589,7 +1595,8 @@ fn agent_tools_schema() -> serde_json::Value {
                             "type": "string",
                             "enum": ["shopee_orders", "shopee_chat", "shopee_products", "tokopedia_orders", "tokopedia_chat", "tokopedia_products", "generic"],
                             "description": "Nama scraper terstruktur"
-                        }
+                        },
+                        "full": { "type": "boolean", "description": "true = baca penuh, abaikan cache diff" }
                     },
                     "required": ["service_id", "scraper"]
                 }
@@ -1700,7 +1707,7 @@ fn agent_tools_schema() -> serde_json::Value {
             "type": "function",
             "function": {
                 "name": "capture_screenshot",
-                "description": "Ambil screenshot halaman webview layanan sebagai PNG dan simpan ke Downloads. Pengiriman ke Telegram opsional (default false, butuh konfirmasi user).",
+                "description": "CADANGAN SAJA: ambil screenshot PNG bila scrape_text/scrape_structured gagal membaca halaman. Simpan ke Downloads; kirim ke Telegram opsional (default false, butuh konfirmasi user).",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -2378,6 +2385,59 @@ fn sheet_export_url(input: &str, gid: i64) -> Result<String, String> {
         "https://docs.google.com/spreadsheets/d/{id}/export?format=csv&gid={gid}"
     ))
 }
+
+/// Diff-only scrape result (v0.1.3). First read (or full=true)
+/// returns the raw payload and caches its lines; later reads
+/// return only added lines + counts, unless the diff is so
+/// large (>60% of full) that the full text is clearer.
+fn scrape_diff_result(app: &AppHandle, key: &str, raw: String, full: bool) -> String {
+    let text = serde_json::from_str::<serde_json::Value>(&raw)
+        .ok()
+        .and_then(|v| v.get("text").and_then(|t| t.as_str()).map(|t| t.to_string()))
+        .unwrap_or_else(|| raw.clone());
+    let lines = crate::efficiency::scrape_lines(&text);
+    let state = app.state::<AppState>();
+    let mut ag = state.agent.lock().unwrap();
+    let previous = ag.scrape_snapshots.get(key).cloned();
+    ag.scrape_snapshots.insert(key.to_string(), lines.clone());
+    // Bound the cache: at most 64 service+tool snapshots.
+    if ag.scrape_snapshots.len() > 64 {
+        let excess: Vec<String> = ag
+            .scrape_snapshots
+            .keys()
+            .filter(|k| k.as_str() != key)
+            .take(ag.scrape_snapshots.len() - 64)
+            .cloned()
+            .collect();
+        for k in excess {
+            ag.scrape_snapshots.remove(&k);
+        }
+    }
+    drop(ag);
+    if full {
+        return raw;
+    }
+    let Some(previous) = previous else {
+        return raw;
+    };
+    let diff = crate::efficiency::scrape_diff(&previous, &lines);
+    let added_text = diff.added.join("\n");
+    if !diff.unchanged && added_text.len() * 5 > text.len() * 3 && text.len() > 500 {
+        return raw;
+    }
+    serde_json::json!({
+        "diff": true,
+        "unchanged": diff.unchanged,
+        "added": diff.added.iter().take(200).collect::<Vec<_>>(),
+        "removed_count": diff.removed_count,
+        "previous_count": diff.previous_count,
+        "current_count": diff.current_count,
+        "token_saving_estimate": crate::efficiency::diff_token_saving(text.len(), added_text.len()),
+        "note": "Diff sejak terakhir dibaca. Pakai full=true untuk baca ulang penuh."
+    })
+    .to_string()
+}
+
 fn execute_tool(app: &AppHandle, name: &str, args: &serde_json::Value) -> String {
     let svc_id = args
         .get("service_id")
@@ -2426,7 +2486,12 @@ fn execute_tool(app: &AppHandle, name: &str, args: &serde_json::Value) -> String
                  return JSON.stringify({{url:location.href,title:document.title,text:joined}});"
             );
             match eval_service_js(app, svc_id, &js, 15_000) {
-                Ok(r) => r,
+                Ok(r) => scrape_diff_result(
+                    app,
+                    &format!("{svc_id}:text:{}", args.get("selector").and_then(|v| v.as_str()).unwrap_or("")),
+                    r,
+                    args.get("full").and_then(|v| v.as_bool()).unwrap_or(false),
+                ),
                 Err(e) => format!("ERROR: {e}"),
             }
         }
@@ -2437,7 +2502,12 @@ fn execute_tool(app: &AppHandle, name: &str, args: &serde_json::Value) -> String
                 .unwrap_or("generic");
             emit_status(app, "thinking", &format!("Menjalankan {scraper} di {svc_id}…"));
             match eval_service_js(app, svc_id, structured_scraper_js(scraper), 15_000) {
-                Ok(r) => r,
+                Ok(r) => scrape_diff_result(
+                    app,
+                    &format!("{svc_id}:structured:{scraper}"),
+                    r,
+                    args.get("full").and_then(|v| v.as_bool()).unwrap_or(false),
+                ),
                 Err(e) => format!("ERROR: {e}"),
             }
         }
@@ -3129,17 +3199,27 @@ fn spawn_telegram_poller(app: AppHandle) {
             };
 
             if !enabled || token.is_none() || allowed_chat_id.is_none() {
-                std::thread::sleep(Duration::from_secs(2));
+                let hints = *app.state::<AppState>().power_hints.lock().unwrap();
+                let idle = if hints.visible { 2 } else { 10 };
+                std::thread::sleep(Duration::from_secs(idle));
                 continue;
             }
 
             let tok = token.unwrap();
             let cid = allowed_chat_id.unwrap();
+            // Adaptive long-poll (v0.1.3): 20s active,
+            // 25s unfocused, 30s hidden/battery-saver.
+            let hints = *app.state::<AppState>().power_hints.lock().unwrap();
+            let timeout = crate::efficiency::adaptive_poll_secs(
+                crate::efficiency::PollKind::Telegram,
+                hints,
+                0,
+            );
             let url = format!(
-                "https://api.telegram.org/bot{tok}/getUpdates?offset={offset}&timeout=20"
+                "https://api.telegram.org/bot{tok}/getUpdates?offset={offset}&timeout={timeout}"
             );
 
-            match http_get_json(&url, 30_000) {
+            match http_get_json(&url, (timeout + 10) * 1000) {
                 Ok(val) => {
                     if let Some(arr) = val.get("result").and_then(|r| r.as_array()) {
                         for upd in arr {
@@ -3245,8 +3325,28 @@ fn extract_order_keys(json_str: &str) -> Vec<(String, String)> {
 
 fn spawn_order_poller(app: AppHandle) {
     std::thread::spawn(move || {
+        let mut failures: u32 = 0;
         loop {
-            std::thread::sleep(Duration::from_secs(600));
+            // Adaptive interval (v0.1.3): 10m active, 15m
+            // unfocused, 30m battery-saver, 60m hidden, with
+            // capped backoff after failures. Slept in 30s
+            // chunks so returning to the app is noticed.
+            let hints = *app.state::<AppState>().power_hints.lock().unwrap();
+            let wait = crate::efficiency::adaptive_poll_secs(
+                crate::efficiency::PollKind::Orders,
+                hints,
+                failures,
+            );
+            let mut slept = 0u64;
+            while slept < wait {
+                let step = (wait - slept).min(30);
+                std::thread::sleep(Duration::from_secs(step));
+                slept += step;
+                let now_hints = *app.state::<AppState>().power_hints.lock().unwrap();
+                if now_hints.visible && now_hints.focused && !hints.focused {
+                    break;
+                }
+            }
             let (enabled, poll_on, locked, services, tg_token, tg_chat_id) = {
                 let state = app.state::<AppState>();
                 let locked = *state.app_locked.lock().unwrap();
@@ -3346,6 +3446,7 @@ fn spawn_order_poller(app: AppHandle) {
                 let state = app.state::<AppState>();
                 state.agent.lock().unwrap().last_poll_status = Some(status_text.clone());
             }
+            failures = 0;
             let _ = app.emit_to(crate::UI_LABEL, "agent-poll-status", status_text);
         }
     });

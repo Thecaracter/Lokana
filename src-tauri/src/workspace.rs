@@ -14,7 +14,8 @@
 // nilai tersimpan (cached) dari file; Excel menghitung ulang saat dibuka.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Mutex, OnceLock};
 use std::path::{Component, Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
@@ -22,6 +23,115 @@ pub const MAX_PREVIEW_ROWS: u32 = 200;
 pub const MAX_PREVIEW_COLS: u32 = 30;
 pub const MAX_LIST_ENTRIES: usize = 500;
 pub const MAX_TEXT_BYTES: u64 = 256 * 1024;
+
+// ---- Excel parse cache (v0.1.3) ----
+// Preview/summary results are cached by canonical path +
+// file length + mtime + request shape. Any edit/restore/
+// delete through Lokana invalidates the path; an external
+// edit changes length/mtime and therefore the key. Bounded
+// to 24 entries so a large workbook cannot grow RAM without
+// limit. The cache holds derived views only — the file on
+// disk stays the source of truth for edit round-trips.
+enum CachedExcel {
+    Preview(SheetPreview),
+    Summary(WorkbookSummary),
+}
+
+struct ExcelCache {
+    entries: HashMap<String, CachedExcel>,
+    order: Vec<String>,
+    hits: usize,
+    misses: usize,
+}
+
+fn excel_cache() -> &'static Mutex<ExcelCache> {
+    static CACHE: OnceLock<Mutex<ExcelCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(ExcelCache {
+        entries: HashMap::new(),
+        order: Vec::new(),
+        hits: 0,
+        misses: 0,
+    }))
+}
+
+fn excel_cache_key(path: &Path, kind: &str, detail: &str) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    Some(format!(
+        "{}|{}|{}|{kind}|{detail}",
+        canonical.display(),
+        meta.len(),
+        modified
+    ))
+}
+
+fn excel_cache_put(key: String, value: CachedExcel) {
+    let mut cache = excel_cache().lock().unwrap();
+    if !cache.entries.contains_key(&key) {
+        cache.order.push(key.clone());
+    }
+    cache.entries.insert(key, value);
+    while cache.order.len() > 24 {
+        let oldest = cache.order.remove(0);
+        cache.entries.remove(&oldest);
+    }
+}
+
+pub fn invalidate_excel_cache(path: &Path) {
+    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let prefix = format!("{}|", canonical.display());
+    let mut cache = excel_cache().lock().unwrap();
+    cache.entries.retain(|k, _| !k.starts_with(&prefix));
+    cache.order.retain(|k| !k.starts_with(&prefix));
+}
+
+pub fn excel_cache_stats() -> (usize, usize, usize) {
+    let cache = excel_cache().lock().unwrap();
+    (cache.hits, cache.misses, cache.entries.len())
+}
+
+pub fn preview_workbook_cached(
+    path: &Path,
+    sheet_name: Option<&str>,
+    search: Option<&str>,
+) -> Result<SheetPreview, String> {
+    let detail = format!("{}|{}", sheet_name.unwrap_or(""), search.unwrap_or(""));
+    if let Some(key) = excel_cache_key(path, "preview", &detail) {
+        let mut cache = excel_cache().lock().unwrap();
+        if let Some(CachedExcel::Preview(preview)) = cache.entries.get(&key) {
+            cache.hits += 1;
+            return Ok(preview.clone());
+        }
+        cache.misses += 1;
+        drop(cache);
+        let out = preview_workbook(path, sheet_name, search)?;
+        excel_cache_put(key, CachedExcel::Preview(out.clone()));
+        return Ok(out);
+    }
+    preview_workbook(path, sheet_name, search)
+}
+
+pub fn summarize_workbook_cached(path: &Path) -> Result<WorkbookSummary, String> {
+    if let Some(key) = excel_cache_key(path, "summary", "") {
+        let mut cache = excel_cache().lock().unwrap();
+        if let Some(CachedExcel::Summary(summary)) = cache.entries.get(&key) {
+            cache.hits += 1;
+            return Ok(summary.clone());
+        }
+        cache.misses += 1;
+        drop(cache);
+        let out = summarize_workbook(path)?;
+        excel_cache_put(key, CachedExcel::Summary(out.clone()));
+        return Ok(out);
+    }
+    summarize_workbook(path)
+}
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Permissions {
@@ -391,6 +501,7 @@ pub fn delete_to_trash(app: &AppHandle, ws: &Workspace, rel: &str) -> Result<Str
     let base = target.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "file".into());
     let trash_name = format!("{}__{}", now_ms(), base);
     std::fs::rename(&target, dir.join(&trash_name)).map_err(|e| format!("Gagal memindah ke trash: {e}"))?;
+    invalidate_excel_cache(&target);
     // Catat asal file supaya restore tahu tujuannya.
     let _ = std::fs::write(dir.join(format!("{trash_name}.origin")), rel);
     audit(app, &ws.name, "delete_to_trash", rel, &trash_name);
@@ -443,6 +554,7 @@ pub fn ws_restore_trash(app: AppHandle, id: String, trash_name: String) -> Resul
         let _ = std::fs::create_dir_all(parent);
     }
     std::fs::rename(dir.join(&trash_name), &target).map_err(|e| e.to_string())?;
+    invalidate_excel_cache(&target);
     let _ = std::fs::remove_file(dir.join(format!("{trash_name}.origin")));
     audit(&app, &ws.name, "restore_trash", &original_rel, "dipulihkan");
     Ok(original_rel)
@@ -464,7 +576,7 @@ pub struct CellDiff {
     pub new_value: String,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct SheetPreview {
     pub sheets: Vec<String>,
     pub sheet: String,
@@ -475,7 +587,7 @@ pub struct SheetPreview {
     pub truncated: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct PreviewCell {
     pub v: String,
     pub f: String,
@@ -575,7 +687,7 @@ pub fn xl_open(
 ) -> Result<SheetPreview, String> {
     let ws = get_workspace(&app, &id, "read")?;
     let target = resolve_in_root(Path::new(&ws.path), &rel)?;
-    let out = preview_workbook(&target, sheet.as_deref(), search.as_deref())?;
+    let out = preview_workbook_cached(&target, sheet.as_deref(), search.as_deref())?;
     audit(&app, &ws.name, "excel_open", &rel, &format!("sheet {}", out.sheet));
     Ok(out)
 }
@@ -678,6 +790,7 @@ pub fn apply_edits_to_file(
         let _ = std::fs::remove_file(&tmp);
         format!("Gagal mengganti file Excel (file asli utuh, backup ada): {e}")
     })?;
+    invalidate_excel_cache(path);
     Ok((diff, backup_name))
 }
 
@@ -743,13 +856,14 @@ pub fn xl_restore_backup(app: AppHandle, id: String, rel: String, backup_name: S
     let base = target.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "workbook.xlsx".into());
     let _ = std::fs::copy(&target, backups.join(format!("{}__pre-restore__{}", now_ms(), base)));
     std::fs::copy(&backup, &target).map_err(|e| e.to_string())?;
+    invalidate_excel_cache(&target);
     audit(&app, &ws.name, "excel_restore_backup", &rel, &backup_name);
     Ok(())
 }
 
 // ---- Ringkasan lokal (irit token) + analisis admin kongsi ----
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct SheetSummary {
     pub sheet: String,
     pub rows: u32,
@@ -761,7 +875,7 @@ pub struct SheetSummary {
     pub numeric_totals: BTreeMap<String, f64>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct WorkbookSummary {
     pub sheets: Vec<SheetSummary>,
     pub kongsi: Vec<String>,
@@ -953,7 +1067,7 @@ pub fn summarize_workbook(path: &Path) -> Result<WorkbookSummary, String> {
 pub fn xl_summary(app: AppHandle, id: String, rel: String) -> Result<WorkbookSummary, String> {
     let ws = get_workspace(&app, &id, "read")?;
     let target = resolve_in_root(Path::new(&ws.path), &rel)?;
-    let out = summarize_workbook(&target)?;
+    let out = summarize_workbook_cached(&target)?;
     audit(&app, &ws.name, "excel_summary", &rel, &format!("{} sheet", out.sheets.len()));
     Ok(out)
 }
@@ -1058,7 +1172,7 @@ pub fn agent_summarize_excel(app: &AppHandle, id: &str, rel: &str) -> String {
         Ok(t) => t,
         Err(e) => return format!("ERROR: {e}"),
     };
-    match summarize_workbook(&target) {
+    match summarize_workbook_cached(&target) {
         Ok(summary) => {
             audit(app, &ws.name, "agent_summarize_excel", rel, "ringkasan lokal");
             serde_json::to_string(&summary).unwrap_or_else(|_| "{}".into()).chars().take(12_000).collect()
@@ -1203,7 +1317,7 @@ pub fn mcp_summarize_excel(data_dir: &Path, id: &str, rel: &str) -> String {
         Ok(t) => t,
         Err(e) => return format!("ERROR: {e}"),
     };
-    match summarize_workbook(&target) {
+    match summarize_workbook_cached(&target) {
         Ok(summary) => {
             audit_at(data_dir, &ws.name, "mcp_summarize_excel", rel, "ringkasan lokal");
             serde_json::to_string(&summary).unwrap_or_else(|_| "{}".into()).chars().take(12_000).collect()
@@ -1333,5 +1447,29 @@ mod tests {
         assert_eq!(summary.sheets[0].formula_cells, 1);
         assert_eq!(summary.sheets[0].numeric_totals.get("Piutang"), Some(&2000000.0));
         assert!(summary.kongsi.join("\n").contains("Toko Jaya"));
+    }
+
+    #[test]
+    fn excel_cache_hits_and_invalidates_on_edit() {
+        let dir = temp_dir("cache");
+        let backups = dir.join("backups");
+        let path = dir.join("kongsi-cache.xlsx");
+        make_sample(&path);
+        let first = preview_workbook_cached(&path, None, None).unwrap();
+        assert_eq!(first.rows[1][1].v, "1500000");
+        let (hits_before, _, _) = excel_cache_stats();
+        let second = preview_workbook_cached(&path, None, None).unwrap();
+        assert_eq!(second.rows[1][1].v, "1500000");
+        let (hits_after, _, _) = excel_cache_stats();
+        assert!(hits_after > hits_before, "preview kedua harus dari cache");
+        // Edit invalidates: next preview must show the new value,
+        // never the stale cached one. Backup stays intact.
+        let edits = vec![CellEdit { cell: "B2".into(), value: "1750000".into() }];
+        let (_, backup_name) = apply_edits_to_file(&path, "Piutang", &edits, &backups).unwrap();
+        assert!(backups.join(&backup_name).is_file());
+        let third = preview_workbook_cached(&path, None, None).unwrap();
+        assert_eq!(third.rows[1][1].v, "1750000");
+        let summary = summarize_workbook_cached(&path).unwrap();
+        assert_eq!(summary.sheets[0].numeric_totals.get("Piutang"), Some(&2250000.0));
     }
 }
