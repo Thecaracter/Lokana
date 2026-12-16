@@ -26,6 +26,9 @@
       <button id="reloadBtn" class="toolBtn" title="Muat ulang layanan aktif" aria-label="Muat ulang layanan aktif"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 3v4h-4"/></svg></button>
       <button id="printBtn" class="toolBtn" title="Cetak halaman aktif (Ctrl+P)" aria-label="Cetak halaman aktif"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg></button>
       <button id="notifBtn" class="toolBtn" title="Notifikasi" aria-label="Pengaturan notifikasi layanan aktif" aria-haspopup="menu" hidden></button>
+      <div id="layoutModeCtl" class="layoutModeCtl" role="group" aria-label="Layout pane" hidden>
+        <button data-layout-mode="1" aria-pressed="true" title="Satu pane">1</button><button data-layout-mode="2" aria-pressed="false" title="Split dua pane">2</button><button data-layout-mode="4" aria-pressed="false" title="Grid empat pane">4</button>
+      </div>
       <button id="splitBtn" class="toolBtn" title="Tampilan split" aria-label="Aktifkan atau matikan tampilan split" aria-pressed="false" hidden><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M12 5v14"/></svg></button>
       <div id="activeName">Lokana</div>
       <button id="copyUrlBtn" class="toolBtn" title="Salin alamat halaman" aria-label="Salin alamat halaman yang sedang terbuka" disabled><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
@@ -61,6 +64,9 @@
 
   <div id="splitDivider" role="separator" aria-orientation="vertical" aria-label="Pembatas panel split — seret, atau fokus lalu pakai tombol panah kiri/kanan untuk mengubah ukuran panel" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" tabindex="0" hidden></div>
 
+  <div id="gridDividerH" role="separator" aria-orientation="horizontal" aria-label="Pembatas grid horizontal" tabindex="0" hidden></div>
+  <div id="paneBar2" class="paneBar" hidden><span class="healthDot" aria-hidden="true"></span><label>Pane 3 <select id="paneSelect2" aria-label="Pilih layanan pane 3"></select></label><button id="paneClear2" class="compBtn">Kosongkan</button></div>
+  <div id="paneBar3" class="paneBar" hidden><span class="healthDot" aria-hidden="true"></span><label>Pane 4 <select id="paneSelect3" aria-label="Pilih layanan pane 4"></select></label><button id="paneClear3" class="compBtn">Kosongkan</button></div>
   <div id="companionBar" hidden>
     <span id="companionIcon"></span>
     <span id="companionName"></span>
@@ -576,6 +582,14 @@
       <span id="agentStatusText">Menunggu perintah</span>
       <button id="agentAbortBtn" type="button" class="btnGhost agentAbortBtn" hidden>Hentikan</button>
     </div>
+    <section id="copilotCard" class="copilotCard" aria-label="Status Muse, token, dan MCP">
+      <div class="copilotRow"><strong>Muse</strong><span id="copilotPerm">Izin folder: cek di Excel</span><button id="copilotExcelBtn" class="compBtn">Kelola izin</button></div>
+      <div class="tokenRow"><label>Batas token/hari <input id="tokenBudgetInput" type="number" min="1000" step="1000" inputmode="numeric"></label><span id="tokenUsageText">0 terpakai</span></div>
+      <div class="tokenBar" role="progressbar" aria-label="Pemakaian token hari ini" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="tokenBarFill"></div></div>
+      <p id="tokenEstimateText" class="copilotHint">Estimasi tugas: 0 token. Model kecil untuk ringkas/draft, model besar untuk analisis sulit.</p>
+      <div class="copilotRow"><span id="mcpStatus">MCP lokal: memuat…</span><button id="mcpToggleBtn" class="compBtn">Aktifkan</button><button id="mcpCopyBtn" class="compBtn">Salin config</button><button id="mcpRotateBtn" class="compBtn">Ganti token</button></div>
+      <p class="copilotHint">MCP hanya baca notifikasi/workspace/Excel berizin + draft. Tidak bisa kirim/edit/hapus.</p>
+    </section>
     <div id="agentList" class="drawerList agentChatList"></div>
     <div id="agentAttachPill" class="agentAttachPill" hidden>
       <span id="agentAttachName"></span>

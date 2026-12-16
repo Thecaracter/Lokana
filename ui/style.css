@@ -883,3 +883,28 @@ table.xlGrid td.hasFormula{color:var(--accent)}
 .xlDiffBox{border:1px solid var(--border-strong);border-radius:12px;padding:10px 12px;background:var(--raised);font-size:13px;white-space:pre-wrap}
 .xlSummaryOut{border:1px solid var(--border);border-radius:12px;padding:10px 12px;background:var(--raised);font-size:12.5px;white-space:pre-wrap;max-height:260px;overflow-y:auto;margin:0}
 @media (max-width:900px){.drawer.wide{width:min(640px,calc(100vw - 92px))}}
+
+/* v0.1.2 layout + Muse side panel */
+.layoutModeCtl{display:flex;border:1px solid var(--border-strong);border-radius:9px;overflow:hidden}
+.layoutModeCtl[hidden]{display:none}
+.layoutModeCtl button{min-width:30px;height:32px;border:0;background:var(--raised);color:var(--muted);font:inherit;font-weight:700;cursor:pointer}
+.layoutModeCtl button[aria-pressed="true"]{background:var(--accent);color:#fff}
+#gridDividerH{position:fixed;height:6px;cursor:ns-resize;z-index:8;touch-action:none}
+#gridDividerH::after{content:"";position:absolute;top:2px;left:0;right:0;height:2px;border-radius:1px;background:var(--border-strong)}
+#gridDividerH:hover::after,#gridDividerH:focus-visible::after{background:var(--accent)}
+#gridDividerH[hidden]{display:none}
+.paneBar{position:fixed;height:32px;background:var(--chrome);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px;padding:0 8px 0 10px;z-index:7;font-size:12px;color:var(--muted)}
+.paneBar[hidden]{display:none}
+.paneBar select{max-width:190px;background:var(--bg);color:var(--text);border:1px solid var(--border-strong);border-radius:7px;padding:3px 6px;font:inherit}
+.healthDot{width:8px;height:8px;border-radius:50%;background:#30a46c;flex:none}
+.copilotCard{flex:none;display:flex;flex-direction:column;gap:8px;padding:10px 14px;border-bottom:1px solid var(--border);background:var(--chrome);font-size:12px}
+.copilotRow,.tokenRow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.copilotRow span,.tokenRow span{color:var(--muted)}
+.copilotRow .compBtn{margin-left:auto}
+.copilotRow .compBtn+.compBtn{margin-left:0}
+.tokenRow input{width:92px;margin-left:5px;background:var(--bg);color:var(--text);border:1px solid var(--border-strong);border-radius:7px;padding:4px 6px;font:inherit}
+.tokenBar{height:8px;border-radius:99px;background:var(--raised);overflow:hidden}
+#tokenBarFill{height:100%;width:0;background:var(--accent);transition:width .2s var(--ease-out)}
+#tokenBarFill.warn{background:#f59e0b}#tokenBarFill.danger{background:#e5484d}
+.copilotHint{margin:0;color:var(--muted);line-height:1.45}
+@media (max-width:1100px){.layoutModeCtl{display:none}}

@@ -69,13 +69,13 @@ pub struct AuditEntry {
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
-struct Store {
+pub(crate) struct Store {
     #[serde(default)]
-    workspaces: Vec<Workspace>,
+    pub(crate) workspaces: Vec<Workspace>,
     #[serde(default)]
-    audit: Vec<AuditEntry>,
+    pub(crate) audit: Vec<AuditEntry>,
     #[serde(default)]
-    stopped: bool,
+    pub(crate) stopped: bool,
 }
 
 fn now_ms() -> u64 {
@@ -91,22 +91,33 @@ fn store_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join("workspaces.json"))
 }
 
-fn load_store(app: &AppHandle) -> Store {
-    let Ok(path) = store_path(app) else { return Store::default() };
-    std::fs::read_to_string(path)
+pub(crate) fn load_store_at(data_dir: &Path) -> Store {
+    std::fs::read_to_string(data_dir.join("workspaces.json"))
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()
 }
 
-fn save_store(app: &AppHandle, store: &Store) -> Result<(), String> {
-    let path = store_path(app)?;
-    let json = serde_json::to_string_pretty(store).map_err(|e| e.to_string())?;
-    std::fs::write(path, json).map_err(|e| e.to_string())
+fn load_store(app: &AppHandle) -> Store {
+    let Ok(path) = store_path(app) else { return Store::default() };
+    path.parent().map(load_store_at).unwrap_or_default()
 }
 
-fn audit(app: &AppHandle, workspace: &str, action: &str, target: &str, result: &str) {
-    let mut store = load_store(app);
+pub(crate) fn save_store_at(data_dir: &Path, store: &Store) -> Result<(), String> {
+    std::fs::create_dir_all(data_dir).map_err(|e| e.to_string())?;
+    let json = serde_json::to_string_pretty(store).map_err(|e| e.to_string())?;
+    let tmp = data_dir.join("workspaces.json.tmp");
+    std::fs::write(&tmp, json).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, data_dir.join("workspaces.json")).map_err(|e| e.to_string())
+}
+
+fn save_store(app: &AppHandle, store: &Store) -> Result<(), String> {
+    let path = store_path(app)?;
+    save_store_at(path.parent().unwrap_or(Path::new(".")), store)
+}
+
+pub(crate) fn audit_at(data_dir: &Path, workspace: &str, action: &str, target: &str, result: &str) {
+    let mut store = load_store_at(data_dir);
     store.audit.push(AuditEntry {
         time: now_ms(),
         workspace: workspace.to_string(),
@@ -118,7 +129,15 @@ fn audit(app: &AppHandle, workspace: &str, action: &str, target: &str, result: &
         let drop = store.audit.len() - 300;
         store.audit.drain(..drop);
     }
-    let _ = save_store(app, &store);
+    let _ = save_store_at(data_dir, &store);
+}
+
+fn audit(app: &AppHandle, workspace: &str, action: &str, target: &str, result: &str) {
+    if let Ok(path) = store_path(app) {
+        if let Some(dir) = path.parent() {
+            audit_at(dir, workspace, action, target, result);
+        }
+    }
 }
 
 /// Resolve `rel` di dalam `root`. Menolak path absolut, `..` keluar root,
@@ -155,8 +174,8 @@ pub fn resolve_in_root(root: &Path, rel: &str) -> Result<PathBuf, String> {
     Ok(out)
 }
 
-fn get_workspace(app: &AppHandle, id: &str, op: &str) -> Result<Workspace, String> {
-    let store = load_store(app);
+pub(crate) fn get_workspace_at(data_dir: &Path, id: &str, op: &str) -> Result<Workspace, String> {
+    let store = load_store_at(data_dir);
     if store.stopped {
         return Err("STOP aktif: semua akses workspace dihentikan. Tekan Lanjutkan untuk membuka lagi.".into());
     }
@@ -173,6 +192,11 @@ fn get_workspace(app: &AppHandle, id: &str, op: &str) -> Result<Workspace, Strin
         ));
     }
     Ok(ws)
+}
+
+fn get_workspace(app: &AppHandle, id: &str, op: &str) -> Result<Workspace, String> {
+    let path = store_path(app)?;
+    get_workspace_at(path.parent().unwrap_or(Path::new(".")), id, op)
 }
 
 #[derive(Serialize)]
@@ -882,6 +906,46 @@ pub fn summarize_workbook(path: &Path) -> Result<WorkbookSummary, String> {
             numeric_totals,
         });
     }
+    // Excel power audit lokal (v0.1.2): evaluator formula, dobel,
+    // kosong, anomali, cleaning preview, chart data. Lokal, irit token.
+    let grids: Vec<crate::excel::SheetGrid> = book.sheet_collection().iter().map(|sheet| {
+        let (max_row, max_col) = sheet_dims(sheet);
+        let mut grid = crate::excel::SheetGrid { name: sheet.name().to_string(), max_row, max_col, ..Default::default() };
+        for cell in sheet.cells() {
+            let coord = cell.get_coordinate();
+            grid.cells.insert((coord.get_col_num(), coord.get_row_num()), (cell.value().to_string(), cell.formula().to_string()));
+        }
+        grid
+    }).collect();
+    let audit = crate::excel::audit_workbook(&grids);
+    kongsi.push(format!("Audit Excel lokal: {} formula dihitung ulang, {} basi/beda, {} error", audit.formula_checked, audit.formula_mismatch, audit.errors));
+    kongsi.extend(audit.lines.into_iter().take(30));
+    for grid in &grids {
+        let proposals = crate::excel::cleaning_proposals(grid);
+        if !proposals.is_empty() {
+            kongsi.push(format!("[{}] Usulan cleaning (preview, belum diubah): {}", grid.name, proposals.into_iter().take(8).collect::<Vec<_>>().join("; ")));
+        }
+        let rows = grid.rows(2000);
+        if rows.len() > 1 {
+            let chart = crate::excel::chart_data(&rows[0], &rows[1..]);
+            if !chart.is_empty() {
+                kongsi.push(format!("[{}] Chart batang (top grup): {}", grid.name, chart.iter().map(|(k, v)| format!("{k}={}", crate::excel::fmt_num(*v))).collect::<Vec<_>>().join(", ")));
+            }
+        }
+    }
+    if grids.len() >= 2 {
+        let a = grids[0].rows(2000);
+        let b = grids[1].rows(2000);
+        if a.len() > 1 && b.len() > 1 && a[0].len() >= 2 && b[0].len() >= 2 {
+            let diff = crate::excel::reconcile(&a, &b, 0, 1);
+            if !diff.is_empty() {
+                kongsi.push(format!("Rekonsiliasi {} vs {} (kunci kolom 1): {} beda", grids[0].name, grids[1].name, diff.len()));
+                kongsi.extend(diff.into_iter().take(15));
+            } else {
+                kongsi.push(format!("Rekonsiliasi {} vs {}: cocok", grids[0].name, grids[1].name));
+            }
+        }
+    }
     Ok(WorkbookSummary { sheets, kongsi })
 }
 
@@ -1041,6 +1105,109 @@ pub fn agent_delete_file(app: &AppHandle, id: &str, rel: &str) -> String {
     };
     match delete_to_trash(app, &ws, rel) {
         Ok(name) => format!("File dipindah ke trash Lokana: {name} (bisa dipulihkan dari panel Excel/Workspace)."),
+        Err(e) => format!("ERROR: {e}"),
+    }
+}
+
+// ---- API path-based untuk MCP stdio (tanpa AppHandle) ----
+
+pub(crate) fn data_dir_of(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_data_dir().ok()
+}
+
+pub fn mcp_list_workspaces(data_dir: &Path) -> String {
+    let store = load_store_at(data_dir);
+    if store.stopped {
+        return "STOP aktif: akses workspace dihentikan user.".into();
+    }
+    let items: Vec<serde_json::Value> = store.workspaces.iter().map(|w| serde_json::json!({
+        "id": w.id, "name": w.name,
+        "permissions": {"create": w.permissions.create, "read": w.permissions.read,
+                        "edit": w.permissions.edit, "delete": w.permissions.delete}
+    })).collect();
+    serde_json::to_string(&items).unwrap_or_else(|_| "[]".into())
+}
+
+pub fn mcp_list_files(data_dir: &Path, id: &str, subdir: &str) -> String {
+    match get_workspace_at(data_dir, id, "read").and_then(|ws| {
+        let files = list_files_in(Path::new(&ws.path), subdir)?;
+        audit_at(data_dir, &ws.name, "mcp_list_files", subdir, &format!("{} entri", files.len()));
+        Ok(files)
+    }) {
+        Ok(files) => serde_json::to_string(&files).unwrap_or_else(|_| "[]".into()),
+        Err(e) => format!("ERROR: {e}"),
+    }
+}
+
+pub fn mcp_read_excel(data_dir: &Path, id: &str, rel: &str, sheet: Option<&str>, range: Option<&str>) -> String {
+    // Reuse the exact bounded reader by temporarily materialising the
+    // same logic through preview_workbook + range filtering.
+    let ws = match get_workspace_at(data_dir, id, "read") {
+        Ok(w) => w,
+        Err(e) => return format!("ERROR: {e}"),
+    };
+    let target = match resolve_in_root(Path::new(&ws.path), rel) {
+        Ok(t) => t,
+        Err(e) => return format!("ERROR: {e}"),
+    };
+    let (r1, c1, r2, c2) = match range {
+        Some(r) if r.contains(':') => {
+            let mut parts = r.split(':');
+            let a = parts.next().unwrap_or("A1");
+            let b = parts.next().unwrap_or("A1");
+            match (parse_cell_ref(a), parse_cell_ref(b)) {
+                (Ok((ca, ra)), Ok((cb, rb))) => {
+                    let (rlo, clo) = (ra.min(rb), ca.min(cb));
+                    (rlo, clo, ra.max(rb).min(rlo + 99), cb.max(ca).min(clo + 29))
+                }
+                _ => return "ERROR: Range tidak valid, contoh A1:F50.".into(),
+            }
+        }
+        _ => (1, 1, 50, 15),
+    };
+    let book = match umya_spreadsheet::reader::xlsx::read(&target) {
+        Ok(b) => b,
+        Err(e) => return format!("ERROR: Gagal membuka Excel: {e:?}"),
+    };
+    let names: Vec<String> = book.sheet_collection().iter().map(|s| s.name().to_string()).collect();
+    let chosen = sheet.filter(|n| names.iter().any(|s| s == n)).map(|s| s.to_string())
+        .unwrap_or_else(|| names.first().cloned().unwrap_or_default());
+    let Ok(sh) = book.sheet_by_name(&chosen) else { return "ERROR: Sheet tidak ditemukan.".into() };
+    let mut lines = vec![format!("File: {rel} | Sheet: {chosen} | Range: {}{}:{}{}", col_name(c1), r1, col_name(c2), r2)];
+    for r in r1..=r2 {
+        let mut cells = Vec::new();
+        for c in c1..=c2 {
+            match sh.cell((c, r)) {
+                Some(cell) => {
+                    let f = cell.formula();
+                    if f.is_empty() { cells.push(cell.value().to_string()); }
+                    else { cells.push(format!("{} (={})", cell.value(), f)); }
+                }
+                None => cells.push(String::new()),
+            }
+        }
+        if cells.iter().any(|v| !v.trim().is_empty()) {
+            lines.push(format!("{r}: {}", cells.join(" | ")));
+        }
+    }
+    audit_at(data_dir, &ws.name, "mcp_read_excel", rel, &format!("sheet {chosen}"));
+    lines.join("\n").chars().take(12_000).collect()
+}
+
+pub fn mcp_summarize_excel(data_dir: &Path, id: &str, rel: &str) -> String {
+    let ws = match get_workspace_at(data_dir, id, "read") {
+        Ok(w) => w,
+        Err(e) => return format!("ERROR: {e}"),
+    };
+    let target = match resolve_in_root(Path::new(&ws.path), rel) {
+        Ok(t) => t,
+        Err(e) => return format!("ERROR: {e}"),
+    };
+    match summarize_workbook(&target) {
+        Ok(summary) => {
+            audit_at(data_dir, &ws.name, "mcp_summarize_excel", rel, "ringkasan lokal");
+            serde_json::to_string(&summary).unwrap_or_else(|_| "{}".into()).chars().take(12_000).collect()
+        }
         Err(e) => format!("ERROR: {e}"),
     }
 }

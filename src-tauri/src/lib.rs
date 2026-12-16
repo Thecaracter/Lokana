@@ -7,6 +7,8 @@ use tauri::webview::{
 use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, State, WebviewUrl, WindowEvent};
 
 mod agent;
+mod excel;
+mod mcp;
 mod workspace;
 
 /// Width of the sidebar rendered by Sodium's own UI (ui/index.html).
@@ -180,6 +182,14 @@ struct AppState {
     /// persists it) and by the divider drag session; the layout
     /// clamps it against the current content width.
     split_ratio: Mutex<f64>,
+    /// Layout mode v0.1.2: 1 single, 2 split, 4 grid 2x2.
+    /// 0 (Default) means single. split_mode mirrors mode >= 2 for
+    /// all pre-existing split machinery.
+    layout_mode: Mutex<u8>,
+    /// Grid slots 3 and 4 (bottom-left, bottom-right) labels.
+    extra_panes: Mutex<[Option<String>; 2]>,
+    /// Grid horizontal ratio (top share); 0.0 = unset -> 0.5.
+    grid_ratio_y: Mutex<f64>,
     /// Whether the split double gate currently passes: the
     /// monitor the window sits on offers >= 1920 logical px of
     /// width AND the window's inner width is >= 1600 logical px.
@@ -1195,6 +1205,29 @@ fn companion_rect(
     }
 }
 
+fn grid_ratio_y(state: &AppState) -> f64 {
+    let r = *state.grid_ratio_y.lock().unwrap();
+    if r > 0.05 && r < 0.95 { r } else { 0.5 }
+}
+
+/// Four quadrant rects for grid mode. Slot 0 main (no strip),
+/// slots 1..3 sit below their 32px header strips. Pure + tested.
+fn grid_rects(cpos: LogicalPosition<f64>, content: LogicalSize<f64>, drawer_w: f64, ratio_x: f64, ratio_y: f64) -> [PaneRect; 4] {
+    let (left_w, right_w) = split_pane_widths(content.width, drawer_w, ratio_x);
+    let avail_h = (content.height - DIVIDER_W).max(0.0);
+    let min_top = 240.0f64.min(avail_h / 2.0);
+    let top_h = (avail_h * ratio_y.clamp(0.05, 0.95)).clamp(min_top, (avail_h - min_top).max(min_top));
+    let bottom_h = (avail_h - top_h).max(0.0);
+    let right_x = cpos.x + left_w + DIVIDER_W;
+    let bottom_y = cpos.y + top_h + DIVIDER_W;
+    [
+        PaneRect { x: cpos.x, y: cpos.y, w: left_w, h: top_h },
+        PaneRect { x: right_x, y: cpos.y + COMPANION_STRIP_H, w: right_w, h: (top_h - COMPANION_STRIP_H).max(100.0) },
+        PaneRect { x: cpos.x, y: bottom_y + COMPANION_STRIP_H, w: left_w, h: (bottom_h - COMPANION_STRIP_H).max(100.0) },
+        PaneRect { x: right_x, y: bottom_y + COMPANION_STRIP_H, w: right_w, h: (bottom_h - COMPANION_STRIP_H).max(100.0) },
+    ]
+}
+
 /// Which role a not-yet-created webview will take, so it
 /// can be created parked at that role's final size and
 /// zoom before it ever enters the screen (v0.19.1).
@@ -1435,20 +1468,46 @@ fn layout_services(app: &tauri::AppHandle, state: &AppState, window: &tauri::Win
     // panes share what the drawer leaves (v0.19.0). The
     // companion sits below its header strip (v0.9.1) and
     // parks while the picker owns its pane.
-    let main_size = main_pane_size(csize, split, drawer_w, ratio);
+    let layout_mode = *state.layout_mode.lock().unwrap();
+    let grid = split && layout_mode == 4;
+    let main_size = if grid {
+        let r = grid_rects(cpos, csize, drawer_w, ratio, grid_ratio_y(state))[0];
+        LogicalSize::new(r.w, r.h)
+    } else {
+        main_pane_size(csize, split, drawer_w, ratio)
+    };
     let mut desired: Vec<(String, PaneRect)> = Vec::new();
-    if let Some(label) = &active {
-        if !crashed.contains(label) {
-            desired.push((
-                label.clone(),
-                PaneRect { x: cpos.x, y: cpos.y, w: main_size.width, h: main_size.height },
-            ));
+    if grid {
+        let rects = grid_rects(cpos, csize, drawer_w, ratio, grid_ratio_y(state));
+        let extras = state.extra_panes.lock().unwrap().clone();
+        let slots: [Option<String>; 4] = [
+            active.clone(),
+            if picking { None } else { companion.clone() },
+            extras[0].clone(),
+            extras[1].clone(),
+        ];
+        let mut seen: HashSet<String> = HashSet::new();
+        for (i, slot) in slots.into_iter().enumerate() {
+            if let Some(label) = slot {
+                if !crashed.contains(&label) && seen.insert(label.clone()) {
+                    desired.push((label, rects[i]));
+                }
+            }
         }
-    }
-    if split && !picking {
-        if let Some(label) = &companion {
-            if !crashed.contains(label) && Some(label) != active.as_ref() {
-                desired.push((label.clone(), companion_rect(cpos, csize, drawer_w, ratio)));
+    } else {
+        if let Some(label) = &active {
+            if !crashed.contains(label) {
+                desired.push((
+                    label.clone(),
+                    PaneRect { x: cpos.x, y: cpos.y, w: main_size.width, h: main_size.height },
+                ));
+            }
+        }
+        if split && !picking {
+            if let Some(label) = &companion {
+                if !crashed.contains(label) && Some(label) != active.as_ref() {
+                    desired.push((label.clone(), companion_rect(cpos, csize, drawer_w, ratio)));
+                }
             }
         }
     }
@@ -1573,6 +1632,7 @@ fn refresh_split_gate(app: &tauri::AppHandle) {
     }
     if !ok && *state.split_mode.lock().unwrap() {
         *state.split_mode.lock().unwrap() = false;
+        *state.layout_mode.lock().unwrap() = 1;
         *state.companion_picking.lock().unwrap() = false;
         layout_services(app, &state, &window);
     }
@@ -1632,6 +1692,11 @@ fn split_protected_labels(state: &AppState) -> HashSet<String> {
         }
         if let Some(c) = state.companion.lock().unwrap().clone() {
             set.insert(c);
+        }
+        if *state.layout_mode.lock().unwrap() == 4 {
+            for extra in state.extra_panes.lock().unwrap().iter().flatten() {
+                set.insert(extra.clone());
+            }
         }
     }
     set
@@ -4134,7 +4199,17 @@ fn evict_down_to(app: &tauri::AppHandle, state: &AppState, target: usize) {
                     }
                     hit
                 };
-                if was_active || was_companion {
+                let mut was_extra = false;
+                {
+                    let mut extras = state.extra_panes.lock().unwrap();
+                    for slot in extras.iter_mut() {
+                        if slot.as_deref() == Some(v.as_str()) {
+                            *slot = None;
+                            was_extra = true;
+                        }
+                    }
+                }
+                if was_active || was_companion || was_extra {
                     let _ = app.emit_to(UI_LABEL, "service-evicted", victim_id);
                 }
             }
@@ -4788,6 +4863,9 @@ fn split_enter(app: tauri::AppHandle, state: State<'_, AppState>, ratio: f64) {
     // stay in range even for direct invokes.
     *state.split_ratio.lock().unwrap() = ratio.clamp(0.05, 0.95);
     *state.split_mode.lock().unwrap() = true;
+    if *state.layout_mode.lock().unwrap() != 4 {
+        *state.layout_mode.lock().unwrap() = 2;
+    }
     *state.companion_picking.lock().unwrap() = false;
     if let Some(window) = state.main_window.lock().unwrap().clone() {
         layout_services(&app, &state, &window);
@@ -4804,6 +4882,7 @@ async fn split_exit(app: tauri::AppHandle, state: State<'_, AppState>) -> Result
     // there while a switch holds the lock would deadlock.
     let _lifecycle = state.lifecycle.lock().unwrap();
     *state.split_mode.lock().unwrap() = false;
+    *state.layout_mode.lock().unwrap() = 1;
     *state.companion_picking.lock().unwrap() = false;
     if let Some(window) = state.main_window.lock().unwrap().clone() {
         layout_services(&app, &state, &window);
@@ -4925,6 +5004,115 @@ fn split_gate(state: State<'_, AppState>) -> bool {
         Some(w) => compute_split_gate(&w),
         None => false,
     }
+}
+
+/// Layout mode v0.1.2: 1 single, 2 split, 4 grid 2x2.
+#[tauri::command]
+fn layout_set_mode(app: tauri::AppHandle, state: State<'_, AppState>, mode: u8, ratio_x: f64, ratio_y: f64) {
+    let mode = match mode { 2 => 2, 4 => 4, _ => 1 };
+    *state.layout_mode.lock().unwrap() = mode;
+    *state.split_mode.lock().unwrap() = mode >= 2;
+    *state.split_ratio.lock().unwrap() = ratio_x.clamp(0.05, 0.95);
+    *state.grid_ratio_y.lock().unwrap() = ratio_y.clamp(0.05, 0.95);
+    *state.companion_picking.lock().unwrap() = false;
+    if let Some(window) = state.main_window.lock().unwrap().clone() {
+        layout_services(&app, &state, &window);
+    }
+}
+
+/// Choose/clear grid slot 2 or 3 (bottom panes). Slot 1 is the
+/// existing companion command; slot 0 is the active service.
+#[tauri::command]
+async fn layout_set_pane(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    slot: usize,
+    id: Option<String>,
+    url: Option<String>,
+) -> Result<(), String> {
+    if !(2..=3).contains(&slot) {
+        return Err("slot pane harus 2 atau 3".into());
+    }
+    let _lifecycle = state.lifecycle.lock().unwrap();
+    let window = state.main_window.lock().unwrap().clone().ok_or("main window missing")?;
+    if let (Some(id), Some(url)) = (id, url) {
+        if !valid_id(&id) { return Err("invalid service id".into()); }
+        if !valid_url(&url) { return Err("invalid service url".into()); }
+        let label = label_for(&id);
+        if app.get_webview(&label).is_none() {
+            create_service_webview(&app, &state, &window, &id, &url, InitialRole::Companion)?;
+        }
+        ensure_bridge_attached(&app, &state, &id);
+        state.extra_panes.lock().unwrap()[slot - 2] = Some(label.clone());
+        let mut mru = state.alive_mru.lock().unwrap();
+        mru.retain(|l| l != &label);
+        mru.insert(0, label);
+    } else {
+        state.extra_panes.lock().unwrap()[slot - 2] = None;
+    }
+    layout_services(&app, &state, &window);
+    Ok(())
+}
+
+#[tauri::command]
+fn layout_set_ratios(app: tauri::AppHandle, state: State<'_, AppState>, ratio_x: f64, ratio_y: f64) {
+    *state.split_ratio.lock().unwrap() = ratio_x.clamp(0.05, 0.95);
+    *state.grid_ratio_y.lock().unwrap() = ratio_y.clamp(0.05, 0.95);
+    if let Some(window) = state.main_window.lock().unwrap().clone() {
+        layout_services(&app, &state, &window);
+    }
+}
+
+#[derive(serde::Serialize)]
+struct McpInfo {
+    enabled: bool,
+    token: String,
+    command: String,
+    config_json: String,
+}
+
+fn mcp_info_value(app: &tauri::AppHandle) -> Result<McpInfo, String> {
+    let dir = workspace::data_dir_of(app).ok_or("app data dir tidak tersedia")?;
+    let cfg = mcp::ensure_token(&dir)?;
+    let exe = std::env::current_exe()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|_| "lokana".into());
+    let config = serde_json::json!({
+        "mcpServers": {"lokana": {
+            "command": exe,
+            "args": ["--mcp-stdio"],
+            "env": {"LOKANA_MCP_TOKEN": cfg.token}
+        }}
+    });
+    Ok(McpInfo {
+        enabled: cfg.enabled,
+        token: cfg.token,
+        command: format!("\"{exe}\" --mcp-stdio"),
+        config_json: serde_json::to_string_pretty(&config).unwrap_or_default(),
+    })
+}
+
+#[tauri::command]
+fn mcp_info(app: tauri::AppHandle) -> Result<McpInfo, String> { mcp_info_value(&app) }
+
+#[tauri::command]
+fn mcp_set_enabled(app: tauri::AppHandle, enabled: bool) -> Result<McpInfo, String> {
+    let dir = workspace::data_dir_of(&app).ok_or("app data dir tidak tersedia")?;
+    let mut cfg = mcp::ensure_token(&dir)?;
+    cfg.enabled = enabled;
+    mcp::save_config(&dir, &cfg)?;
+    workspace::audit_at(&dir, "MCP", if enabled { "enable" } else { "disable" }, "", "ok");
+    mcp_info_value(&app)
+}
+
+#[tauri::command]
+fn mcp_rotate_token(app: tauri::AppHandle) -> Result<McpInfo, String> {
+    let dir = workspace::data_dir_of(&app).ok_or("app data dir tidak tersedia")?;
+    let mut cfg = mcp::ensure_token(&dir)?;
+    cfg.token = mcp::new_token();
+    mcp::save_config(&dir, &cfg)?;
+    workspace::audit_at(&dir, "MCP", "rotate_token", "", "ok");
+    mcp_info_value(&app)
 }
 
 /// Whether the left mouse button is currently down, asked of
@@ -6163,6 +6351,10 @@ fn copy_file_to_clipboard(_path: String) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // MCP stdio: proses headless terpisah, sebelum Tauri/GUI/single-instance.
+    if std::env::args().any(|a| a == "--mcp-stdio") {
+        std::process::exit(mcp::run_stdio());
+    }
     tauri::Builder::default()
         // Single instance: a second launch must not fight the first one
         // over the same WebView2 profile folders (they are locked per
@@ -6337,6 +6529,12 @@ pub fn run() {
             split_set_ratio,
             split_drag_start,
             split_gate,
+            layout_set_mode,
+            layout_set_pane,
+            layout_set_ratios,
+            mcp_info,
+            mcp_set_enabled,
+            mcp_rotate_token,
             open_link_popup,
             close_link_popup,
             open_external,
@@ -6555,6 +6753,23 @@ mod tests {
         assert!(!unresponsive_should_mark(1));
         assert!(unresponsive_should_mark(2));
         assert!(unresponsive_should_mark(5));
+    }
+
+    #[test]
+    fn grid_rects_tile_without_overlap() {
+        let rects = grid_rects(
+            LogicalPosition::new(76.0, 44.0),
+            LogicalSize::new(1600.0, 900.0),
+            380.0,
+            0.5,
+            0.5,
+        );
+        assert!(rects[0].x + rects[0].w < rects[1].x);
+        assert!(rects[0].y + rects[0].h < rects[2].y);
+        assert_eq!(rects[1].x, rects[3].x);
+        assert_eq!(rects[2].w, rects[0].w);
+        assert!(rects[3].x + rects[3].w <= 76.0 + 1600.0 - 380.0 + 0.01);
+        assert!(rects.iter().all(|r| r.w > 300.0 && r.h > 300.0));
     }
 
     #[test]
