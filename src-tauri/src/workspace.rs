@@ -250,6 +250,10 @@ fn save_store(app: &AppHandle, store: &Store) -> Result<(), String> {
 }
 
 pub(crate) fn audit_at(data_dir: &Path, workspace: &str, action: &str, target: &str, result: &str) {
+    // Serialize load-modify-save: concurrent consent/GUI audits
+    // must not overwrite each other's store (workspaces/STOP).
+    static AUDIT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = AUDIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut store = load_store_at(data_dir);
     store.audit.push(AuditEntry {
         time: now_ms(),
@@ -352,16 +356,41 @@ pub fn ws_list(app: AppHandle) -> WsState {
 /// before this, a STOP left over from an earlier click made
 /// every ws_list_files fail, so Excel files never appeared
 /// even though the folder was picked correctly (URBAN REP).
+pub fn normalize_workspace_path(input: &str) -> Result<PathBuf, String> {
+    let mut text = input.trim().trim_matches('"').trim().to_string();
+    if text.is_empty() {
+        return Err("Path kosong. Pilih folder/file atau tempel path lengkap, misalnya D:\\HMJTI.".into());
+    }
+    // Windows verbatim paths from canonicalize/dialogs: strip
+    // \\?\ only for plain drive/UNC forms so stored paths stay
+    // readable and strip_prefix comparisons keep working.
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        text = format!(r"\\{rest}");
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        text = rest.to_string();
+    }
+    let path = PathBuf::from(&text);
+    if !path.is_absolute() {
+        return Err(format!("Path harus lengkap/absolut, diterima: {text}"));
+    }
+    Ok(path)
+}
+
 pub(crate) fn register_workspace(store: &mut Store, path_str: &str, name: &str) -> Workspace {
     store.stopped = false;
-    if let Some(existing) = store.workspaces.iter_mut().find(|w| w.path == path_str) {
+    let normalized = normalize_workspace_path(path_str)
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|_| path_str.to_string());
+    if let Some(existing) = store.workspaces.iter_mut().find(|w| {
+        w.path.eq_ignore_ascii_case(&normalized)
+    }) {
         existing.permissions.read = true;
         return existing.clone();
     }
     let ws = Workspace {
-        id: format!("ws-{}", now_ms()),
+        id: format!("ws-{}-{}", now_ms(), store.workspaces.len() + 1),
         name: name.to_string(),
-        path: path_str.to_string(),
+        path: normalized,
         permissions: Permissions::read_only(),
     };
     store.workspaces.push(ws.clone());
@@ -382,10 +411,103 @@ pub fn ws_pick_folder(app: AppHandle) -> Result<Option<Workspace>, String> {
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| path_str.clone());
-    let ws = register_workspace(&mut store, &path_str, &name);
+    // Validate exactly what the dialog returned before saving:
+    // scan-0-without-error must never happen again.
+    let normalized = normalize_workspace_path(&path_str)?;
+    if !normalized.exists() {
+        return Err(format!("Dialog mengembalikan path yang tidak ada: {}", normalized.display()));
+    }
+    if !normalized.is_dir() {
+        return Err(format!("Dialog mengembalikan bukan folder: {}", normalized.display()));
+    }
+    std::fs::read_dir(&normalized).map_err(|e| {
+        format!("Folder {} tidak bisa dibaca backend: {e}. Periksa izin Windows.", normalized.display())
+    })?;
+    let ws = register_workspace(&mut store, &normalized.to_string_lossy(), &name);
     save_store(&app, &store)?;
     audit(&app, &ws.name, "pick_folder", &ws.path, "terdaftar, izin baca aktif, STOP dibersihkan");
     Ok(Some(ws))
+}
+
+#[derive(Clone, Serialize)]
+pub struct PickedPath {
+    pub workspace: Workspace,
+    pub rel: String,
+    pub path: String,
+    pub is_dir: bool,
+}
+
+fn register_picked_path(app: &AppHandle, raw: &str) -> Result<PickedPath, String> {
+    let path = normalize_workspace_path(raw)?;
+    if !path.exists() {
+        return Err(format!("Path tidak ditemukan backend: {}", path.display()));
+    }
+    let (folder, rel, is_dir) = if path.is_dir() {
+        (path.clone(), String::new(), true)
+    } else if path.is_file() {
+        let parent = path.parent().ok_or("File tidak punya folder induk.")?.to_path_buf();
+        let rel = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        (parent, rel, false)
+    } else {
+        return Err(format!("Path bukan file/folder biasa: {}", path.display()));
+    };
+    std::fs::read_dir(&folder).map_err(|e| {
+        format!("Folder {} tidak bisa dibaca backend: {e}", folder.display())
+    })?;
+    let name = folder.file_name().map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| folder.to_string_lossy().to_string());
+    let mut store = load_store(app);
+    let ws = register_workspace(&mut store, &folder.to_string_lossy(), &name);
+    save_store(app, &store)?;
+    audit(app, &ws.name, "add_path", &path.to_string_lossy(), "terdaftar dari file/folder/manual/drag-drop");
+    Ok(PickedPath { workspace: ws, rel, path: path.to_string_lossy().to_string(), is_dir })
+}
+
+#[tauri::command]
+pub fn ws_add_path(app: AppHandle, path: String) -> Result<PickedPath, String> {
+    register_picked_path(&app, &path)
+}
+
+#[tauri::command]
+pub fn ws_pick_file(app: AppHandle) -> Result<Option<PickedPath>, String> {
+    let Some(path) = rfd::FileDialog::new()
+        .set_title("Pilih file Excel")
+        .add_filter("Excel / CSV", &["xlsx", "xlsm", "xlsb", "xls", "csv", "ods"])
+        .pick_file()
+    else {
+        return Ok(None);
+    };
+    Ok(Some(register_picked_path(&app, &path.to_string_lossy())?))
+}
+
+#[tauri::command]
+pub fn ws_pick_files(app: AppHandle) -> Result<Vec<PickedPath>, String> {
+    let Some(paths) = rfd::FileDialog::new()
+        .set_title("Pilih file Excel (bisa banyak)")
+        .add_filter("Semua file", &["*"])
+        .add_filter("Excel / CSV", &["xlsx", "xlsm", "xlsb", "xls", "csv", "ods"])
+        .pick_files()
+    else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for path in paths {
+        out.push(register_picked_path(&app, &path.to_string_lossy())?);
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub fn ws_open_example(app: AppHandle) -> Result<PickedPath, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("contoh-lokana");
+    std::fs::create_dir_all(dir.join("Weekly Stock").join("URBAN REP"))
+        .map_err(|e| e.to_string())?;
+    let csv = dir.join("Weekly Stock").join("URBAN REP").join("Contoh Sales & Stock.csv");
+    if !csv.exists() {
+        std::fs::write(&csv, "Pelanggan,Piutang,Status\nToko Jaya,1500000,Belum lunas\nToko Makmur,500000,Lunas\n")
+            .map_err(|e| e.to_string())?;
+    }
+    register_picked_path(&app, &dir.to_string_lossy())
 }
 
 #[tauri::command]
@@ -472,79 +594,219 @@ pub fn is_spreadsheet_ext(ext: &str) -> bool {
     matches!(ext, "xlsx" | "xlsm" | "xlsb" | "xls" | "csv" | "ods")
 }
 
-/// Recursive workspace listing (v0.1.4 URBAN REP fix): picking a
-/// parent folder must surface Excel files in subfolders
-/// immediately. Bounded depth/entries, symlink dirs are not
-/// followed, unreadable subfolders are skipped but the root
-/// error is reported clearly. Long names/spaces/& are preserved
-/// verbatim in `rel` (forward slashes for Windows + UI).
-pub fn list_files_in(root: &Path, subdir: &str) -> Result<Vec<FileEntry>, String> {
-    let start = resolve_in_root(root, subdir)?;
-    if !start.exists() {
-        return Err(format!("Folder tidak ditemukan: {}", start.display()));
+#[derive(Clone, Debug, Serialize)]
+pub struct ScanReport {
+    pub root: String,
+    pub start: String,
+    pub exists: bool,
+    pub is_dir: bool,
+    pub canonical: String,
+    pub read_permission: bool,
+    pub stopped: bool,
+    pub first_level_entries: usize,
+    pub total_entries: usize,
+    pub file_count: usize,
+    pub dir_count: usize,
+    pub excel_count: usize,
+    pub supported_count: usize,
+    pub max_depth_reached: usize,
+    pub truncated: bool,
+    pub extensions: BTreeMap<String, usize>,
+    pub errors: Vec<String>,
+    pub rejected: Vec<String>,
+    pub files: Vec<FileEntry>,
+}
+
+/// Recursive workspace scan with full diagnostics (v0.1.6).
+/// "Scan 0, no error" is a bug: every empty result now says
+/// exactly which path the backend received, whether it
+/// exists, what read_dir returned, which extensions were
+/// seen, and why entries were rejected.
+pub fn scan_workspace(root: &Path, subdir: &str) -> ScanReport {
+    let mut report = ScanReport {
+        root: root.to_string_lossy().to_string(),
+        start: String::new(),
+        exists: root.exists(),
+        is_dir: root.is_dir(),
+        canonical: root.canonicalize().map(|p| p.to_string_lossy().to_string()).unwrap_or_default(),
+        read_permission: true,
+        stopped: false,
+        first_level_entries: 0,
+        total_entries: 0,
+        file_count: 0,
+        dir_count: 0,
+        excel_count: 0,
+        supported_count: 0,
+        max_depth_reached: 0,
+        truncated: false,
+        extensions: BTreeMap::new(),
+        errors: Vec::new(),
+        rejected: Vec::new(),
+        files: Vec::new(),
+    };
+    let start = match resolve_in_root(root, subdir) {
+        Ok(p) => p,
+        Err(e) => {
+            report.errors.push(e);
+            return report;
+        }
+    };
+    report.start = start.to_string_lossy().to_string();
+    report.exists = start.exists();
+    report.is_dir = start.is_dir();
+    if !report.exists {
+        report.errors.push(format!("Folder tidak ditemukan backend: {}", start.display()));
+        return report;
     }
-    if !start.is_dir() {
-        return Err(format!("Bukan folder: {}", start.display()));
+    if !report.is_dir {
+        report.errors.push(format!("Path bukan folder: {}", start.display()));
+        return report;
     }
-    let mut out: Vec<FileEntry> = Vec::new();
     let mut stack: Vec<(PathBuf, usize)> = vec![(start.clone(), 0)];
-    let mut first_error: Option<String> = None;
     while let Some((dir, depth)) = stack.pop() {
+        report.max_depth_reached = report.max_depth_reached.max(depth);
         let entries = match std::fs::read_dir(&dir) {
             Ok(e) => e,
             Err(e) => {
-                let msg = format!("Tidak bisa membaca folder {}: {e}. Periksa izin Windows/OneDrive.", dir.display());
-                if dir == start { return Err(msg); }
-                if first_error.is_none() { first_error = Some(msg); }
+                report.errors.push(format!(
+                    "read_dir gagal untuk {}: {e}. Periksa izin Windows/OneDrive/antivirus.",
+                    dir.display()
+                ));
                 continue;
             }
         };
-        let mut children: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        let mut children: Vec<PathBuf> = Vec::new();
+        for entry in entries {
+            match entry {
+                Ok(e) => children.push(e.path()),
+                Err(e) => report.rejected.push(format!("entri di {} ditolak OS: {e}", dir.display())),
+            }
+        }
+        if depth == 0 {
+            report.first_level_entries = children.len();
+            if children.is_empty() {
+                report.errors.push(format!(
+                    "read_dir {} berhasil tetapi mengembalikan 0 entri level pertama. Folder benar-benar kosong dari sisi backend, atau isinya shortcut/placeholder yang tidak terbaca sebagai file.",
+                    dir.display()
+                ));
+            }
+        }
         children.sort_by_key(|p| p.to_string_lossy().to_lowercase());
         for path in children {
-            if out.len() >= MAX_LIST_ENTRIES { break; }
-            let meta = std::fs::symlink_metadata(&path).ok();
+            if report.files.len() >= MAX_LIST_ENTRIES {
+                report.truncated = true;
+                report.rejected.push(format!(
+                    "batas {MAX_LIST_ENTRIES} entri tercapai; file berikutnya tidak dipindai"
+                ));
+                break;
+            }
+            let meta = match std::fs::symlink_metadata(&path) {
+                Ok(m) => Some(m),
+                Err(e) => {
+                    report.rejected.push(format!("{}: metadata gagal: {e}", path.display()));
+                    None
+                }
+            };
             let is_symlink = meta.as_ref().map(|m| m.file_type().is_symlink()).unwrap_or(false);
             let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false) && !is_symlink;
+            if is_symlink {
+                report.rejected.push(format!(
+                    "{}: symlink/junction tidak diikuti demi keamanan workspace",
+                    path.display()
+                ));
+            }
             let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            let rel = path.strip_prefix(root).map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| name.clone());
+            let rel = path.strip_prefix(root)
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_else(|_| {
+                    report.rejected.push(format!(
+                        "{}: strip_prefix root {} gagal, nama file dipakai sebagai rel",
+                        path.display(), root.display()
+                    ));
+                    name.clone()
+                });
             let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+            if !is_dir {
+                *report.extensions.entry(if ext.is_empty() { "(tanpa ekstensi)".into() } else { ext.clone() })
+                    .or_insert(0) += 1;
+                if ext == "lnk" {
+                    report.rejected.push(format!(
+                        "{}: shortcut .lnk, bukan file Excel asli; pilih file/folder targetnya",
+                        path.display()
+                    ));
+                }
+            }
             let (supported, status) = spreadsheet_support(&ext);
             let modified_ms = meta.as_ref()
                 .and_then(|m| m.modified().ok())
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_millis() as u64)
                 .unwrap_or(0);
-            out.push(FileEntry {
+            if is_dir { report.dir_count += 1; } else { report.file_count += 1; }
+            if is_spreadsheet_ext(&ext) && !is_dir {
+                report.excel_count += 1;
+                if supported { report.supported_count += 1; }
+            }
+            report.files.push(FileEntry {
                 rel, name, is_dir,
                 size: meta.as_ref().map(|m| m.len()).unwrap_or(0),
                 ext, supported, status: status.to_string(), modified_ms,
             });
-            if is_dir && depth < MAX_LIST_DEPTH {
-                stack.push((path, depth + 1));
+            if is_dir {
+                if depth < MAX_LIST_DEPTH {
+                    stack.push((path, depth + 1));
+                } else {
+                    report.rejected.push(format!(
+                        "{}: kedalaman maksimum {MAX_LIST_DEPTH} tercapai, subfolder tidak dipindai",
+                        path.display()
+                    ));
+                }
             }
         }
-        if out.len() >= MAX_LIST_ENTRIES { break; }
+        if report.truncated { break; }
     }
-    // Spreadsheets first (the picker is Excel-first), then dirs,
-    // then everything else; stable alphabetical by relative path.
-    out.sort_by(|a, b| {
+    report.files.sort_by(|a, b| {
         let rank = |e: &FileEntry| if is_spreadsheet_ext(&e.ext) && !e.is_dir { 0 } else if e.is_dir { 1 } else { 2 };
         rank(a).cmp(&rank(b))
             .then(b.modified_ms.cmp(&a.modified_ms))
             .then(a.rel.to_lowercase().cmp(&b.rel.to_lowercase()))
     });
-    let _ = first_error;
-    Ok(out)
+    report.total_entries = report.files.len();
+    if report.excel_count == 0 && report.errors.is_empty() {
+        report.errors.push(format!(
+            "Scan selesai: {} entri, {} file, ekstensi ditemukan {:?}, tetapi 0 Excel/CSV. File mungkin di folder lain, berupa shortcut, atau ekstensinya bukan spreadsheet.",
+            report.total_entries, report.file_count, report.extensions
+        ));
+    }
+    report
+}
+
+pub fn list_files_in(root: &Path, subdir: &str) -> Result<Vec<FileEntry>, String> {
+    let report = scan_workspace(root, subdir);
+    if (!report.exists || !report.is_dir) && !report.errors.is_empty() {
+        return Err(report.errors.join(" "));
+    }
+    Ok(report.files)
+}
+
+#[tauri::command]
+pub fn ws_scan_files(app: AppHandle, id: String, subdir: Option<String>) -> Result<ScanReport, String> {
+    let store = load_store(&app);
+    let ws = get_workspace(&app, &id, "read")?;
+    let mut report = scan_workspace(Path::new(&ws.path), subdir.as_deref().unwrap_or(""));
+    report.read_permission = ws.permissions.read;
+    report.stopped = store.stopped;
+    audit(&app, &ws.name, "scan_files", &ws.path, &format!(
+        "level1={} total={} excel={} errors={} rejected={}",
+        report.first_level_entries, report.total_entries, report.excel_count,
+        report.errors.len(), report.rejected.len()
+    ));
+    Ok(report)
 }
 
 #[tauri::command]
 pub fn ws_list_files(app: AppHandle, id: String, subdir: Option<String>) -> Result<Vec<FileEntry>, String> {
-    let ws = get_workspace(&app, &id, "read")?;
-    let out = list_files_in(Path::new(&ws.path), subdir.as_deref().unwrap_or(""))?;
-    let excel_count = out.iter().filter(|f| is_spreadsheet_ext(&f.ext)).count();
-    audit(&app, &ws.name, "list_files", subdir.as_deref().unwrap_or(""), &format!("{} entri rekursif, {} spreadsheet", out.len(), excel_count));
-    Ok(out)
+    Ok(ws_scan_files(app, id, subdir)?.files)
 }
 
 #[tauri::command]
@@ -1758,5 +2020,109 @@ mod tests {
         store.stopped = false;
         save_store_at(&dir, &store).unwrap();
         assert!(!load_store_at(&dir).stopped);
+    }
+    #[test]
+    fn scan_diagnostics_hmjti_like_and_empty_and_missing() {
+        // D:\HMJTI-like structure: drive folder, subfolders,
+        // uppercase extension, shortcut, non-Excel files.
+        let dir = temp_dir("hmjti");
+        let root = dir.join("HMJTI");
+        std::fs::create_dir_all(root.join("Keuangan & Admin")).unwrap();
+        std::fs::write(root.join("Keuangan & Admin").join("Anggaran 2026.XLSX"), b"x").unwrap();
+        std::fs::write(root.join("data.csv"), b"a,b\n1,2\n").unwrap();
+        std::fs::write(root.join("shortcut.xlsx.lnk"), b"x").unwrap();
+        std::fs::write(root.join("foto.jpg"), b"x").unwrap();
+        let report = scan_workspace(&root, "");
+        assert!(report.exists && report.is_dir);
+        assert_eq!(report.first_level_entries, 4);
+        assert_eq!(report.excel_count, 2, "{report:?}");
+        assert_eq!(report.supported_count, 2);
+        assert!(report.extensions.contains_key("xlsx"));
+        assert!(report.rejected.iter().any(|r| r.contains(".lnk")));
+        assert!(report.files.iter().any(|f| f.rel.contains("Anggaran 2026.XLSX")));
+        // Empty folder: scan 0 must carry an explicit reason.
+        let empty = dir.join("Kosong");
+        std::fs::create_dir_all(&empty).unwrap();
+        let report = scan_workspace(&empty, "");
+        assert_eq!(report.total_entries, 0);
+        assert!(!report.errors.is_empty());
+        assert!(report.errors.join(" ").contains("0 entri"));
+        // Missing folder: explicit backend path + error.
+        let report = scan_workspace(&dir.join("TidakAda"), "");
+        assert!(!report.exists);
+        assert!(report.errors.join(" ").contains("tidak ditemukan"));
+        // No Excel but other files: extensions are reported.
+        let no_excel = dir.join("BukanExcel");
+        std::fs::create_dir_all(&no_excel).unwrap();
+        std::fs::write(no_excel.join("dokumen.pdf"), b"x").unwrap();
+        let report = scan_workspace(&no_excel, "");
+        assert_eq!(report.excel_count, 0);
+        assert!(report.errors.join(" ").contains("pdf"));
+    }
+
+    #[test]
+    fn normalize_windows_paths() {
+        assert_eq!(
+            normalize_workspace_path(r#" "D:\HMJTI" "#).unwrap(),
+            PathBuf::from(r"D:\HMJTI")
+        );
+        assert_eq!(
+            normalize_workspace_path(r"\\?\D:\HMJTI").unwrap(),
+            PathBuf::from(r"D:\HMJTI")
+        );
+        assert!(normalize_workspace_path("HMJTI").is_err());
+        assert!(normalize_workspace_path("").is_err());
+    }
+    #[test]
+    fn scan_downloads_like_589_items_finds_root_xlsx() {
+        // Pak proof: Downloads with 589 items incl. root xlsx
+        // must never scan 0. Mix dirs/files/extensions.
+        let dir = temp_dir("downloads589");
+        let root = dir.join("Downloads");
+        std::fs::create_dir_all(&root).unwrap();
+        for name in ["TEST DASAR.xlsx", "Data_1000_SFI_Lengkap.xlsx", "Data_Mentah_1000_SFI.xlsx"] {
+            std::fs::write(root.join(name), b"x").unwrap();
+        }
+        for i in 0..580 {
+            let ext = ["pdf", "jpg", "zip", "docx", "mp4", "txt"][i % 6];
+            std::fs::write(root.join(format!("file-{i:03}.{ext}")), b"x").unwrap();
+        }
+        for i in 0..6 {
+            let sub = root.join(format!("subfolder-{i}"));
+            std::fs::create_dir_all(&sub).unwrap();
+            std::fs::write(sub.join("nested.xlsx"), b"x").unwrap();
+        }
+        let report = scan_workspace(&root, "");
+        assert_eq!(report.first_level_entries, 589, "{report:?}");
+        assert!(report.total_entries >= 595);
+        assert_eq!(report.excel_count, 9);
+        for name in ["TEST DASAR.xlsx", "Data_1000_SFI_Lengkap.xlsx", "Data_Mentah_1000_SFI.xlsx"] {
+            assert!(report.files.iter().any(|f| f.name == name && f.supported), "{name} missing");
+        }
+        assert!(report.root.ends_with("Downloads"));
+    }
+    #[test]
+    fn scan_all_common_folders_and_long_paths() {
+        let dir = temp_dir("allfolders");
+        for name in ["Downloads", "Documents", "Desktop", "HMJTI", "OneDrive", "Folder & Spasi"] {
+            let root = dir.join(name);
+            std::fs::create_dir_all(root.join("a").join("b").join("c")).unwrap();
+            std::fs::write(root.join("laporan.xlsx"), b"x").unwrap();
+            std::fs::write(root.join("foto.jpg"), b"x").unwrap();
+            std::fs::write(root.join("a").join("b").join("c").join("dalam.csv"), b"a,b\n").unwrap();
+            let report = scan_workspace(&root, "");
+            assert_eq!(report.excel_count, 2, "{name}: {report:?}");
+            assert!(report.files.iter().any(|f| f.name == "foto.jpg"));
+            assert!(report.first_level_entries >= 3);
+        }
+        // Long nested path (Windows MAX_PATH-like depth of names).
+        let mut deep = dir.join("Panjang");
+        for i in 0..6 {
+            deep = deep.join(format!("folder-dengan-nama-cukup-panjang-{i:02}"));
+        }
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("file di path panjang & spasi.xlsx"), b"x").unwrap();
+        let report = scan_workspace(&dir.join("Panjang"), "");
+        assert_eq!(report.excel_count, 1, "{report:?}");
     }
 }

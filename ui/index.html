@@ -412,7 +412,7 @@
             <div class="setGroup" data-group="pembaruan" data-open="false">
               <button type="button" class="setLabel setGroupHead" aria-expanded="false" aria-controls="sgBody-pembaruan"><span class="setGroupChev" aria-hidden="true"></span>Pembaruan</button>
               <div class="setGroupBody" id="sgBody-pembaruan"><div class="setGroupInner">
-              <p class="setHelp">Periksa apakah ada versi Lokana yang lebih baru. Tombol "Cek update" di bar atas melakukan hal yang sama.</p>
+              <p class="setHelp">Update di dalam aplikasi: unduh di latar belakang, verifikasi tanda tangan, pasang tanpa wizard, lalu Lokana terbuka lagi otomatis. Data dan login tetap.</p>
               <label class="mgSetItem"><span>Sumber pembaruan</span>
                 <select id="updateSourceSel" aria-label="Sumber pembaruan">
                   <option value="lokana">Lokana — Thecaracter/Lokana</option>
@@ -621,10 +621,18 @@
         </div>
         <div class="excelRow xlToolbar">
           <button id="wsPickBtn" type="button" class="btnPrimary btnLarge">+ Pilih folder berizin</button>
+          <button id="wsPickFileBtn" type="button" class="btnGhost btnLarge">Pilih file Excel langsung</button>
+          <button id="wsExampleBtn" type="button" class="btnGhost btnLarge">Buka folder contoh</button>
           <button id="wsRescanBtn" type="button" class="btnGhost btnLarge">Refresh / pindai ulang</button>
           <input id="wsFileSearch" type="search" placeholder="Cari nama file Excel…" aria-label="Cari nama file di workspace"/>
-          <label class="xlChartCtl">Tampilkan <select id="wsFileFilter" aria-label="Filter file workspace"><option value="excel" selected>Excel saja</option><option value="all">Semua file</option><option value="unsupported">Format belum didukung</option></select></label>
+          <label class="xlChartCtl">Tampilkan <select id="wsFileFilter" aria-label="Filter file workspace"><option value="all" selected>Semua file</option><option value="excel">Excel/CSV</option><option value="docs">Dokumen</option><option value="images">Gambar</option><option value="other">Lainnya / belum didukung</option></select></label>
         </div>
+        <div class="excelRow xlToolbar">
+          <input id="wsManualPath" type="text" placeholder="Tempel path folder/file, misalnya D:\HMJTI" aria-label="Path folder atau file manual"/>
+          <button id="wsManualBtn" type="button" class="btnGhost">Tambah path ini</button>
+          <span class="setHelp">atau seret &amp; letakkan file/folder Excel ke jendela Lokana</span>
+        </div>
+        <div id="xlRecent" class="xlRecent" aria-label="File Excel terakhir dibuka"></div>
         <div id="wsFileCount" class="wsFileCount" role="status" aria-live="polite"></div>
         <div id="wsDiag" class="wsDiag" role="status" aria-label="Diagnostik workspace"></div>
         <span id="wsStoppedNote" hidden></span>
@@ -675,18 +683,34 @@
     <div class="pickerFoot"><button id="mcpConsentDeny" class="btnGhost">Tolak</button><button id="mcpConsentApprove" class="btnPrimary">Izinkan sekali</button></div>
   </div>
 
-  <div id="updatePanel" class="picker" role="dialog" aria-modal="true" aria-labelledby="updateTitle" hidden>
+  <div id="updatePanel" class="picker updatePanel" role="dialog" aria-modal="true" aria-labelledby="updateTitle" hidden>
     <div class="pickerHead">
       <h2 id="updateTitle">Update tersedia</h2>
+      <span id="updateState" class="updateState">Siap</span>
+    </div>
+    <div class="updateMeta">
+      <div><span>Versi sekarang</span><strong id="updateCurrent">-</strong></div>
+      <div><span>Versi baru</span><strong id="updateNew">-</strong></div>
+      <div><span>Ukuran</span><strong id="updateSize">-</strong></div>
+      <div><span>Arsitektur</span><strong id="updateArch">-</strong></div>
     </div>
     <div id="updateBody" class="updateBody"></div>
+    <div class="updateProgressWrap" id="updateProgressWrap" hidden>
+      <div class="updateProgressHead"><span id="updateProgressText">Mengunduh…</span><strong id="updatePercent">0%</strong></div>
+      <div class="updateBar" role="progressbar" aria-label="Kemajuan unduhan update" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="updateBar"><div id="updateBarFill"></div></div>
+      <div class="updateProgressSub" id="updateProgressSub"></div>
+    </div>
     <div id="updateNote" class="setHelp" hidden></div>
-    <div class="pickerFoot">
+    <details class="updateDiag"><summary>Diagnostik update</summary><pre id="updateLog">Belum ada log.</pre></details>
+    <div class="pickerFoot updateFoot">
       <button id="updateBrowser" class="btnGhost">Buka di browser</button>
       <button id="updateLater" class="btnGhost">Nanti saja</button>
-      <button id="updateDownload" class="btnPrimary">Unduh installer</button>
-      <button id="updateInstall" class="btnPrimary" hidden>Jalankan installer</button>
+      <button id="updatePause" class="btnGhost" hidden>Jeda</button>
+      <button id="updateCancel" class="btnGhost" hidden>Batalkan</button>
+      <button id="updateDownload" class="btnPrimary">Update sekarang</button>
+      <button id="updateInstall" class="btnPrimary" hidden>Pasang &amp; restart sekarang</button>
     </div>
+    <p class="muted updateHint">Unduhan berjalan di latar belakang dan tanda tangannya diverifikasi sebelum dipasang. Data, login, workspace, dan pengaturan tetap — tanpa uninstall manual.</p>
   </div>
 
   <div id="quickPanel" class="picker" role="dialog" aria-modal="true" aria-labelledby="quickTitle" hidden>

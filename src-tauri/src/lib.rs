@@ -11,6 +11,7 @@ mod efficiency;
 mod excel;
 mod mcp;
 mod ocr;
+mod updater;
 mod workspace;
 
 /// Width of the sidebar rendered by Sodium's own UI (ui/index.html).
@@ -1990,7 +1991,7 @@ fn load_window_state(app: &tauri::AppHandle) -> Option<WindowStateFile> {
     Some(saved)
 }
 
-fn save_window_state(app: &tauri::AppHandle, window: &tauri::Window) {
+pub(crate) fn save_window_state(app: &tauri::AppHandle, window: &tauri::Window) {
     let (Ok(size), Ok(pos)) = (window.inner_size(), window.outer_position()) else {
         return;
     };
@@ -4669,7 +4670,9 @@ fn run_installer(app: tauri::AppHandle, path: String) -> Result<(), String> {
     if let Some(window) = app.get_window("main") {
         save_window_state(&app, &window);
     }
+    // Passive + restart: no wizard clicks, app reopens after.
     std::process::Command::new(&p)
+        .args(["/P", "/R"])
         .spawn()
         .map_err(|e| e.to_string())?;
     app.exit(0);
@@ -6597,6 +6600,8 @@ pub fn run() {
             ..Default::default()
         })
         .setup(|app| {
+            // v0.1.6 in-app updater (official plugin, Rust-driven).
+            app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
             // The main window is built here as a plain `tauri::Window`
             // (tauri.conf.json declares no windows) because only `Window`
             // supports `add_child`; a config-created window is a
@@ -6717,6 +6722,11 @@ pub fn run() {
             close_link_popup,
             open_external,
             run_installer,
+            updater::update_check,
+            updater::update_download,
+            updater::update_cancel,
+            updater::update_install,
+            updater::update_status,
             alive_services,
             reload_service,
             service_go_back,
@@ -6779,6 +6789,11 @@ pub fn run() {
             workspace::ws_stop,
             workspace::ws_resume,
             workspace::ws_list_files,
+            workspace::ws_scan_files,
+            workspace::ws_add_path,
+            workspace::ws_pick_file,
+            workspace::ws_pick_files,
+            workspace::ws_open_example,
             workspace::ws_create_file,
             workspace::ws_read_text,
             workspace::ws_delete_file,

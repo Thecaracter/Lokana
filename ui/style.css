@@ -966,3 +966,59 @@ table.xlGrid tr.xlSpacer td{border:0;padding:0;background:transparent}
 .ocrDetails .ocrBox{border:0;padding:4px 0 0;background:transparent;box-shadow:none}
 @media (max-width:900px){.drawer.wide.excelDrawer{width:calc(100vw - 76px)}.excelBody{padding:14px}.xlCard{padding:14px}}
 .wsDiag{font-size:11.5px;color:var(--muted);border:1px dashed var(--border);border-radius:10px;padding:9px 12px;line-height:1.6;word-break:break-all}
+
+/* v0.1.6 in-app updater panel */
+.updatePanel{width:min(720px,calc(100vw - 108px));gap:14px}
+.updateState{font-size:12px;font-weight:700;color:var(--accent);background:var(--accent-dim);border:1px solid var(--border);border-radius:999px;padding:5px 10px}
+.updateMeta{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.updateMeta>div{background:var(--raised);border:1px solid var(--border);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:4px}
+.updateMeta span{font-size:11px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.updateMeta strong{font-size:15px}
+.updatePanel .updateBody{max-height:220px;background:var(--raised);border:1px solid var(--border);border-radius:14px;padding:14px 16px}
+.updateProgressWrap{display:flex;flex-direction:column;gap:8px;background:var(--raised);border:1px solid var(--border);border-radius:14px;padding:14px 16px}
+.updateProgressHead{display:flex;justify-content:space-between;gap:12px;font-size:13px}
+.updateBar{height:12px;border-radius:999px;background:var(--bg);border:1px solid var(--border);overflow:hidden}
+#updateBarFill{height:100%;width:0;background:var(--accent);border-radius:999px;transition:width .25s ease}
+.updateProgressSub{font-size:12px;color:var(--muted);min-height:16px}
+.updateDiag{font-size:12px;color:var(--muted)}
+.updateDiag pre{white-space:pre-wrap;max-height:120px;overflow:auto;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:10px}
+.updateFoot{flex-wrap:wrap;gap:8px}
+.updateFoot button{min-height:44px;padding-inline:16px}
+.updateHint{font-size:12px;margin:0}
+@media (max-width:680px){.updateMeta{grid-template-columns:repeat(2,1fr)}}
+.wsDiag{white-space:pre-wrap;word-break:break-word;font-size:12px;line-height:1.55;background:var(--bg);border:1px solid var(--border);border-radius:12px;padding:10px 12px;color:var(--text-2)}
+#wsManualPath{flex:1 1 280px;min-height:44px}
+
+/* v0.1.6 Excel panel redesign: soft hierarchy, no stacked boxes.
+   Design read: calm local-data workspace, navy/sky Lokana brand,
+   one primary action, file list + preview split, quiet diagnostics. */
+.drawer.wide.excelDrawer{width:min(1180px,calc(100vw - 76px));border-left:none;border-radius:24px 0 0 24px;overflow:hidden}
+.excelHead{padding:20px 24px;border-bottom:none;background:transparent}
+.excelHead h2{font-size:20px;letter-spacing:-.02em}
+.excelTitle p{color:var(--muted);font-size:13px;margin-top:2px}
+.excelGlyph.big{width:44px;height:44px;border-radius:14px;display:grid;place-items:center;background:var(--accent-dim);color:var(--accent);font-weight:800}
+.excelBody{display:grid;grid-template-columns:minmax(360px,440px) 1fr;gap:8px 28px;padding:8px 24px 24px;overflow-y:auto;align-items:start}
+.excelKawung{grid-column:1/-1;opacity:.35}
+.xlCard{border:none;background:transparent;border-radius:0;padding:8px 0;box-shadow:none}
+.xlCardHead h3{font-size:15px;letter-spacing:-.01em;margin:0}
+.xlCardHead p{color:var(--muted);font-size:12.5px;line-height:1.55;margin:4px 0 14px}
+.xlToolbar{gap:8px;margin-bottom:10px}
+.excelDrawer .btnPrimary,.excelDrawer .btnGhost,.excelDrawer .btnDanger{border-radius:999px;min-height:44px;padding:10px 16px;font-weight:650}
+.excelDrawer input,.excelDrawer select{border-radius:999px;min-height:44px;padding:10px 16px;border:1px solid transparent;background:var(--raised);color:var(--text)}
+.excelDrawer input:focus-visible,.excelDrawer select:focus-visible,.excelDrawer button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.wsFileCount{font-size:13px;font-weight:650;color:var(--text-2);margin:14px 2px 6px}
+.wsDiag{background:transparent;border:none;padding:4px 2px;font-size:11.5px;color:var(--muted);max-height:92px;overflow:auto}
+.wsList{display:flex;flex-direction:column;gap:2px}
+.wsCard{border:none;background:transparent;border-radius:16px;padding:10px 8px}
+.wsCard:hover{background:var(--accent-dim)}
+.wsFileRow{border:none;background:transparent;border-radius:14px;padding:11px 12px;min-height:48px}
+.wsFileRow:hover,.wsFileRow:focus-visible{background:var(--accent-dim)}
+.xlGridWrap{border:none;border-radius:18px;background:var(--raised);min-height:320px}
+.xlEmpty{padding:56px 28px;color:var(--muted);line-height:1.6}
+.xlFormulaBar{border:none;background:transparent;padding:6px 0}
+.ocrDetails{grid-column:1/-1;border-top:1px solid var(--border);padding-top:14px}
+.ocrDetails summary{cursor:pointer;min-height:44px;display:flex;gap:10px;align-items:center;color:var(--muted)}
+@media (max-width:980px){.excelBody{grid-template-columns:1fr}.drawer.wide.excelDrawer{width:calc(100vw - 64px);border-radius:20px 0 0 20px}}
+@media (prefers-reduced-motion:reduce){.drawer:not([hidden]){animation:none}}
+.xlRecent{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 2px}
+.xlRecentBtn{min-height:36px;padding:6px 12px;font-size:12.5px}

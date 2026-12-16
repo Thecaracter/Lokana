@@ -1118,7 +1118,7 @@ mod tests {
 
     fn decide_when_pending(data: PathBuf, approve: bool) -> std::thread::JoinHandle<String> {
         std::thread::spawn(move || {
-            for _ in 0..200 {
+            for _ in 0..2000 {
                 let pending = list_pending_consents(&data);
                 if let Some(req) = pending.first() {
                     assert!(req.summary.contains("workspace_create_file"), "{}", req.summary);
@@ -1232,7 +1232,7 @@ mod tests {
         std::fs::write(root.join("hapus.txt"), "isi").unwrap();
         let data2 = data.clone();
         let handle = std::thread::spawn(move || {
-            for _ in 0..200 {
+            for _ in 0..2000 {
                 if let Some(req) = list_pending_consents(&data2).first() {
                     assert!(req.summary.contains("trash"), "{}", req.summary);
                     assert!(req.summary.contains("BUKAN hapus permanen"), "{}", req.summary);
