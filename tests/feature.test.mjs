@@ -49,7 +49,7 @@ assert.ok(html.includes('Muse · Agent'));
 // Friendly UX: shortcut hints, agent safety copy, generous targets
 assert.ok(html.includes('shortcutChips'));
 assert.ok(html.includes('agentHint'));
-assert.ok(html.includes('selalu menunggu konfirmasi Papah'));
+assert.ok(html.includes('selalu menunggu konfirmasi Anda'));
 assert.ok(css.includes('.toolBtn{min-width:36px;height:36px}'));
 assert.ok(css.includes('@media (pointer:coarse)'));
 // Excel & workspace berizin
@@ -97,9 +97,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.1.4");
-assert.equal(tauriConf.version, "0.1.4");
-assert.ok(cargoToml.includes('version = "0.1.4"'));
+assert.equal(pkg.version, "0.1.5");
+assert.equal(tauriConf.version, "0.1.5");
+assert.ok(cargoToml.includes('version = "0.1.5"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -167,3 +167,15 @@ assert.ok(js.includes("Memindai Excel di subfolder"));
 assert.ok(existsSync("tests/fixtures/urban-rep/Weekly Stock/URBAN REP/Sales Urban Rep Januari 2026.xlsx"));
 assert.ok(existsSync("tests/fixtures/urban-rep/Weekly Stock/URBAN REP/Sales & Stock/Rekap Mingguan Urban Rep.xlsx"));
 console.log("urban rep recursive picker tests OK");
+
+// v0.1.5 hotfix: STOP must not hide Excel files; panel redesign
+assert.ok(wsRs.includes("register_workspace") && wsRs.includes("pick_folder_clears_stop_and_forces_read"));
+assert.ok(wsRs.includes("modified_ms") && wsRs.includes("listing_sorts_spreadsheets_first_with_modified"));
+assert.ok(html.includes('id="wsStoppedBanner"') && html.includes('id="wsFileSearch"'));
+assert.ok(html.includes("Lanjutkan akses") && html.includes("ocrDetails"));
+assert.ok(!html.includes("Papah") && !js.includes("Papah"), "UI text must be neutral");
+assert.ok(js.includes("xlRefreshWorkspaces(true)") && js.includes("Memindai Excel di subfolder"));
+assert.ok(css.includes("excelDrawer") && css.includes("wsStoppedBanner") && css.includes("wsFileMain"));
+assert.ok(existsSync("docs/REVIEW-v0.1.5.md"));
+assert.ok(existsSync("docs/RELEASE-NOTES-v0.1.5.md"));
+console.log("v0.1.5 hotfix feature tests OK");

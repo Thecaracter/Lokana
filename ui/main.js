@@ -8333,10 +8333,10 @@ function xlPaintButtons() {
   el("xlSaveBtn").disabled = !hasEdits;
   el("xlDiscardBtn").disabled = !hasEdits;
   el("wsStoppedNote").hidden = !xlState.stopped;
-  el("wsResumeBtn").hidden = !xlState.stopped;
+  const banner = el("wsStoppedBanner"); if (banner) banner.hidden = !xlState.stopped;
   el("excelStopBtn").disabled = xlState.stopped;
 }
-async function xlRefreshWorkspaces() {
+async function xlRefreshWorkspaces(autoScan) {
   try {
     const st = await invoke("ws_list");
     xlState.workspaces = st.workspaces || [];
@@ -8346,27 +8346,31 @@ async function xlRefreshWorkspaces() {
   list.textContent = "";
   if (!xlState.workspaces.length) {
     const d = document.createElement("div");
-    d.className = "setHelp";
-    d.textContent = "Belum ada folder berizin. Klik “Pilih folder berizin” — Muse tidak bisa melihat folder lain.";
+    d.className = "wsEmptyState";
+    d.textContent = "Belum ada folder berizin. Klik “Pilih folder berizin”, lalu pilih folder yang berisi file Excel. File di subfolder ikut dipindai otomatis.";
     list.appendChild(d);
   }
   for (const ws of xlState.workspaces) {
     const card = document.createElement("div"); card.className = "wsCard";
     const head = document.createElement("div"); head.className = "wsCardHead";
-    const title = document.createElement("b"); title.textContent = "📁 " + ws.name; title.title = ws.path;
+    card.dataset.wsId = ws.id;
+    const titleWrap = document.createElement("div"); titleWrap.className = "wsTitleWrap";
+    const title = document.createElement("b"); title.textContent = ws.name; title.title = ws.path;
+    const pathEl = document.createElement("span"); pathEl.className = "wsPath"; pathEl.textContent = ws.path; pathEl.title = ws.path;
+    titleWrap.append(title, pathEl);
     const openBtn = document.createElement("button"); openBtn.type = "button"; openBtn.className = "btnGhost"; openBtn.textContent = "Lihat file";
     openBtn.addEventListener("click", () => xlListFiles(ws, card));
     const removeBtn = document.createElement("button"); removeBtn.type = "button"; removeBtn.className = "btnGhost"; removeBtn.textContent = "Cabut izin";
     removeBtn.addEventListener("click", () => {
       openConfirm({
         title: "Cabut izin workspace?",
-        body: "Muse langsung berhenti mengakses folder '" + ws.name + "'.",
+        body: "Lokana langsung berhenti mengakses folder '" + ws.name + "'.",
         okLabel: "Cabut izin",
         returnTo: excelPanel,
         onOk: async () => { await invoke("ws_remove", { id: ws.id }); await openPanel(excelPanel); xlRefreshWorkspaces(); },
       });
     });
-    head.append(title, openBtn, removeBtn);
+    head.append(titleWrap, openBtn, removeBtn);
     const perms = document.createElement("div"); perms.className = "wsPerms";
     for (const op of ["create", "read", "edit", "delete"]) {
       const label = document.createElement("label");
@@ -8379,14 +8383,23 @@ async function xlRefreshWorkspaces() {
           showToast("Izin " + op + " " + (box.checked ? "dinyalakan" : "dimatikan") + " untuk " + ws.name);
         } catch (e) { box.checked = !box.checked; xlErr(e); }
       });
-      label.append(box, document.createTextNode(op));
+      label.append(box, document.createTextNode({ create: "Buat", read: "Baca", edit: "Edit", delete: "Hapus" }[op] || op));
       perms.appendChild(label);
     }
     card.append(head, perms);
     list.appendChild(card);
   }
   xlPaintButtons();
+  // Folder tersimpan langsung dipindai saat panel dibuka /
+  // setelah resume, tanpa klik tambahan (v0.1.5 hotfix).
+  if (autoScan && !xlState.stopped && xlState.workspaces.length) {
+    const ws = xlState.workspaces.find(w => w.id === xlState.wsId) || xlState.workspaces[0];
+    const card = list.querySelector('[data-ws-id="' + ws.id + '"]');
+    if (card) await xlListFiles(ws, card);
+  }
 }
+function xlFmtSize(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB"; }
+function xlFmtDate(ms) { return ms ? new Date(ms).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" }) : ""; }
 async function xlListFiles(ws, card) {
   xlState.wsId = ws.id;
   const count = el("wsFileCount");
@@ -8406,11 +8419,13 @@ async function xlListFiles(ws, card) {
   card.querySelectorAll(".wsFiles").forEach(n => n.remove());
   const box = document.createElement("div"); box.className = "wsFiles";
   const filter = el("wsFileFilter").value;
+  const query = (el("wsFileSearch") ? el("wsFileSearch").value : "").trim().toLowerCase();
   const shown = xlState.files.filter(f => {
-    if (filter === "excel") return ["xlsx", "xlsm", "xlsb", "xls", "csv", "ods"].includes(f.ext);
+    if (query && !f.rel.toLowerCase().includes(query)) return false;
+    if (filter === "excel") return !f.is_dir && ["xlsx", "xlsm", "xlsb", "xls", "csv", "ods"].includes(f.ext);
     if (filter === "unsupported") return ["xlsb", "xls", "ods"].includes(f.ext);
     return true;
-  });
+  }).sort((a, b) => (b.modified_ms || 0) - (a.modified_ms || 0));
   if (!shown.length) {
     box.textContent = filter === "excel"
       ? "Folder terdaftar dan izin baca aktif, tetapi tidak ada .xlsx/.xlsm/.xlsb/.xls/.csv sampai subfolder. Periksa folder yang dipilih atau tekan Refresh/rescan."
@@ -8420,11 +8435,15 @@ async function xlListFiles(ws, card) {
     const b = document.createElement("button"); b.type = "button"; b.className = "wsFile";
     const isSheet = ["xlsx", "xlsm", "xlsb", "xls", "csv", "ods"].includes(f.ext);
     const icon = document.createElement("span"); icon.className = isSheet ? "excelGlyph" : ""; icon.textContent = f.is_dir ? "📁" : isSheet ? "X" : "▦";
-    const name = document.createElement("span"); name.textContent = f.rel;
+    const nameWrap = document.createElement("span"); nameWrap.className = "wsFileMain";
+    const name = document.createElement("span"); name.className = "wsFileName"; name.textContent = f.name;
     name.title = f.rel + (f.status ? " — " + f.status : "");
-    const sz = document.createElement("span"); sz.className = "sz";
-    sz.textContent = f.is_dir ? "folder" : (f.size >= 1048576 ? (f.size / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(f.size / 1024)) + " KB") + (isSheet && !f.supported ? " · belum didukung" : "");
-    b.append(icon, name, sz);
+    const meta = document.createElement("span"); meta.className = "wsFileMeta";
+    const dir = f.rel.includes("/") ? f.rel.slice(0, f.rel.lastIndexOf("/")) : ws.name;
+    meta.textContent = f.is_dir ? "Folder · " + f.rel : [dir, xlFmtDate(f.modified_ms), xlFmtSize(f.size), isSheet && !f.supported ? "belum didukung" : ""].filter(Boolean).join(" · ");
+    nameWrap.append(name, meta);
+    const open = document.createElement("span"); open.className = "wsFileOpen"; open.textContent = f.is_dir ? "" : isSheet && f.supported ? "Buka" : "";
+    b.append(icon, nameWrap, open);
     b.addEventListener("click", () => {
       if (f.is_dir) { showToast("Folder " + f.rel + " — file Excel di dalamnya sudah ikut terdaftar di daftar ini."); return; }
       if (isSheet && !f.supported) { showToast(f.status || "Format ini belum didukung preview."); return; }
@@ -8618,8 +8637,9 @@ el("wsPickBtn").addEventListener("click", async () => {
   try {
     const ws = await invoke("ws_pick_folder");
     if (ws) {
-      showToast("Workspace '" + ws.name + "' terdaftar read-only. Memindai Excel di subfolder…");
-      await xlRefreshWorkspaces();
+      xlState.stopped = false; xlPaintButtons();
+      showToast("Folder '" + ws.name + "' terdaftar, izin baca aktif. Memindai Excel di subfolder…");
+      await xlRefreshWorkspaces(false);
       const cards = [...document.querySelectorAll(".wsCard")];
       const card = cards[xlState.workspaces.findIndex(w => w.id === ws.id)] || cards[cards.length - 1];
       if (card) await xlListFiles(ws, card);
@@ -8630,12 +8650,12 @@ el("excelStopBtn").addEventListener("click", async () => {
   try { await invoke("ws_stop"); xlState.stopped = true; xlPaintButtons(); showToast("STOP aktif: akses workspace dihentikan."); } catch (e) { xlErr(e); }
 });
 el("wsResumeBtn").addEventListener("click", async () => {
-  try { await invoke("ws_resume"); xlState.stopped = false; xlPaintButtons(); showToast("Akses workspace dibuka lagi."); } catch (e) { xlErr(e); }
+  try { await invoke("ws_resume"); xlState.stopped = false; xlPaintButtons(); showToast("Akses workspace dibuka lagi. Memindai ulang…"); await xlRefreshWorkspaces(true); } catch (e) { xlErr(e); }
 });
 el("excelBtn").addEventListener("click", async () => {
   if (!excelPanel.hidden) { closePanels(); return; }
   await openPanel(excelPanel);
-  xlRefreshWorkspaces();
+  xlRefreshWorkspaces(true);
 });
 el("excelClose").addEventListener("click", closePanels);
 
@@ -8761,7 +8781,7 @@ async function mcpConsentPoll() {
     const box = el("mcpConsentBox");
     if (pending && pending.length) {
       box.hidden = false;
-      box.textContent = pending.length + " permintaan izin tool tulis MCP menunggu keputusan Papah.";
+      box.textContent = pending.length + " permintaan izin tool tulis MCP menunggu keputusan Anda.";
       if (!mcpConsentCurrent) {
         mcpConsentCurrent = pending[0];
         el("mcpConsentBody").textContent = mcpConsentCurrent.summary || mcpConsentCurrent.tool;
@@ -8791,7 +8811,7 @@ setInterval(mcpConsentPoll, 2000);
 mcpConsentPoll();
 
 el("wsRescanBtn").addEventListener("click", async () => {
-  await xlRefreshWorkspaces();
+  await xlRefreshWorkspaces(false);
   const ws = xlState.workspaces.find(w => w.id === xlState.wsId) || xlState.workspaces[0];
   if (!ws) { showToast("Belum ada folder berizin. Pilih folder dulu."); return; }
   const cards = [...document.querySelectorAll(".wsCard")];
@@ -8799,3 +8819,8 @@ el("wsRescanBtn").addEventListener("click", async () => {
   if (card) await xlListFiles(ws, card);
 });
 el("wsFileFilter").addEventListener("change", () => el("wsRescanBtn").click());
+el("wsFileSearch").addEventListener("input", () => {
+  const ws = xlState.workspaces.find(w => w.id === xlState.wsId) || xlState.workspaces[0];
+  const card = ws && document.querySelector('[data-ws-id="' + ws.id + '"]');
+  if (ws && card && xlState.files) xlListFiles(ws, card);
+});
