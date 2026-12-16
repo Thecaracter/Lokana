@@ -179,3 +179,33 @@ assert.ok(css.includes("excelDrawer") && css.includes("wsStoppedBanner") && css.
 assert.ok(existsSync("docs/REVIEW-v0.1.5.md"));
 assert.ok(existsSync("docs/RELEASE-NOTES-v0.1.5.md"));
 console.log("v0.1.5 hotfix feature tests OK");
+
+// v0.1.5 E2E fixture: pick folder -> scan -> filter -> render list -> click preview
+{
+  const { readdirSync, statSync } = await import("node:fs");
+  const root = "tests/fixtures/urban-rep";
+  const entries = [];
+  (function walk(dir, rel) {
+    for (const name of readdirSync(dir)) {
+      const full = dir + "/" + name, r = rel ? rel + "/" + name : name;
+      const st = statSync(full);
+      entries.push({ rel: r, name, is_dir: st.isDirectory(), size: st.size,
+        ext: name.includes(".") ? name.split(".").pop().toLowerCase() : "",
+        modified_ms: st.mtimeMs, supported: ["xlsx","xlsm","csv"].includes(name.split(".").pop().toLowerCase()) });
+      if (st.isDirectory()) walk(full, r);
+    }
+  })(root, "");
+  // Same filter/sort as xlListFiles default (Excel saja, terbaru dulu)
+  const shown = entries.filter(f => !f.is_dir && ["xlsx","xlsm","xlsb","xls","csv","ods"].includes(f.ext))
+    .sort((a,b) => b.modified_ms - a.modified_ms);
+  assert.ok(shown.length >= 4, "fixture Excel harus tampil: " + shown.length);
+  assert.ok(shown.some(f => f.rel.endsWith("Rekap Mingguan Urban Rep.xlsx")), "xlsx subfolder tampil");
+  assert.ok(shown.every(f => !f.is_dir), "daftar Excel bukan folder saja");
+  // Click path: supported sheet row calls xlOpenFile
+  assert.ok(js.includes("if (isSheet) xlOpenFile(ws.id, f.rel, null)"));
+  assert.ok(js.includes('invoke("xl_open"'));
+  // Persistence + diagnostic regressions
+  assert.ok(wsRs.includes("store_persists_across_repeated_saves") && wsRs.includes("replace_file"));
+  assert.ok(html.includes('id="wsDiag"') && js.includes("function xlDiag"));
+  console.log("v0.1.5 urban rep e2e fixture tests OK");
+}

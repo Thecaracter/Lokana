@@ -222,12 +222,26 @@ fn load_store(app: &AppHandle) -> Store {
     path.parent().map(load_store_at).unwrap_or_default()
 }
 
+/// Replace `dest` with `tmp`. std::fs::rename FAILS on Windows
+/// when dest already exists, which silently froze
+/// workspaces.json at its first write: picked folders and STOP
+/// changes never persisted (v0.1.5 root cause). Remove dest
+/// first, then rename; fall back to copy.
+pub(crate) fn replace_file(tmp: &Path, dest: &Path) -> Result<(), String> {
+    if dest.exists() {
+        let _ = std::fs::remove_file(dest);
+    }
+    std::fs::rename(tmp, dest).or_else(|_| {
+        std::fs::copy(tmp, dest).map(|_| ()).map_err(|e| e.to_string())
+    })
+}
+
 pub(crate) fn save_store_at(data_dir: &Path, store: &Store) -> Result<(), String> {
     std::fs::create_dir_all(data_dir).map_err(|e| e.to_string())?;
     let json = serde_json::to_string_pretty(store).map_err(|e| e.to_string())?;
     let tmp = data_dir.join("workspaces.json.tmp");
     std::fs::write(&tmp, json).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, data_dir.join("workspaces.json")).map_err(|e| e.to_string())
+    replace_file(&tmp, &data_dir.join("workspaces.json"))
 }
 
 fn save_store(app: &AppHandle, store: &Store) -> Result<(), String> {
@@ -916,7 +930,7 @@ pub fn apply_edits_to_file(
     let tmp = parent.join(format!(".lokana-tmp-{}-{base}", now_ms()));
     umya_spreadsheet::writer::xlsx::write(&book, &tmp)
         .map_err(|e| format!("Gagal menulis Excel sementara: {e:?}"))?;
-    std::fs::rename(&tmp, path).map_err(|e| {
+    replace_file(&tmp, path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         format!("Gagal mengganti file Excel (file asli utuh, backup ada): {e}")
     })?;
@@ -1724,5 +1738,25 @@ mod tests {
         assert_eq!(files[0].ext, "xlsx");
         assert!(files[0].modified_ms > 0);
         assert_eq!(files[0].size, 2048);
+    }
+    #[test]
+    fn store_persists_across_repeated_saves() {
+        // Windows rename-over-existing regression: second and
+        // third saves must actually update workspaces.json.
+        let dir = temp_dir("store-persist");
+        let mut store = Store::default();
+        save_store_at(&dir, &store).unwrap();
+        let ws = register_workspace(&mut store, "C:\\URBAN REP", "URBAN REP");
+        save_store_at(&dir, &store).unwrap();
+        let loaded = load_store_at(&dir);
+        assert_eq!(loaded.workspaces.len(), 1);
+        assert_eq!(loaded.workspaces[0].id, ws.id);
+        assert!(loaded.workspaces[0].permissions.read);
+        store.stopped = true;
+        save_store_at(&dir, &store).unwrap();
+        assert!(load_store_at(&dir).stopped);
+        store.stopped = false;
+        save_store_at(&dir, &store).unwrap();
+        assert!(!load_store_at(&dir).stopped);
     }
 }

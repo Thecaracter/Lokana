@@ -19,6 +19,17 @@ Semua file, grid kosong. Audit kode menemukan rantai kegagalan:
    tercampur, tanpa tanggal, panel sempit (780px), OCR
    mendominasi, teks UI memakai sapaan personal.
 
+1b. **Bug nyata utama**: `save_store_at` menulis tmp lalu
+   `fs::rename` menimpa workspaces.json. Di Windows rename
+   GAGAL bila file tujuan sudah ada, jadi setelah tulis
+   pertama, folder terpilih/STOP/izin tidak pernah tersimpan
+   lagi. Itu sebabnya STOP aktif/mati terasa sama dan panel
+   tetap "Belum ada folder berizin". Fix `replace_file`
+   (hapus tujuan, rename, fallback copy) juga untuk simpan
+   Excel dan config.json. Test `store_persists_across_repeated_saves`.
+1c. Diagnostik UI: folder, izin baca, STOP, entri discan,
+   jumlah Excel, error terakhir selalu terlihat di panel.
+
 ## Perbaikan
 - `register_workspace`: memilih folder = aksi eksplisit pengguna,
   membersihkan STOP dan memaksa izin baca ON (folder baru maupun

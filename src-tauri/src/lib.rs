@@ -5739,7 +5739,7 @@ fn save_config(app: tauri::AppHandle, data: String) -> Result<(), String> {
     let data = preserve_lock_key(&dir.join("config.json"), data);
     let tmp = dir.join("config.json.tmp");
     std::fs::write(&tmp, data).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, dir.join("config.json")).map_err(|e| e.to_string())?;
+    { let dest = dir.join("config.json"); if dest.exists() { let _ = std::fs::remove_file(&dest); } std::fs::rename(&tmp, &dest).map_err(|e| e.to_string())?; }
     Ok(())
 }
 
@@ -5837,7 +5837,7 @@ pub(crate) fn write_config_value(app: &tauri::AppHandle, value: &serde_json::Val
     let tmp = dir.join("config.json.tmp");
     let text = serde_json::to_string(value).map_err(|e| e.to_string())?;
     std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, dir.join("config.json")).map_err(|e| e.to_string())?;
+    { let dest = dir.join("config.json"); if dest.exists() { let _ = std::fs::remove_file(&dest); } std::fs::rename(&tmp, &dest).map_err(|e| e.to_string())?; }
     Ok(())
 }
 

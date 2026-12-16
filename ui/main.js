@@ -8320,7 +8320,22 @@ async function applyConfigFromRust() {
 // ---- Excel & Workspace berizin ----
 const xlState = { workspaces: [], stopped: false, wsId: null, rel: null, sheet: null, preview: null, edits: new Map(), sel: null };
 function xlColName(c) { let s = ""; while (c > 0) { s = String.fromCharCode(65 + ((c - 1) % 26)) + s; c = Math.floor((c - 1) / 26); } return s || "A"; }
-function xlErr(e) { showToast(typeof e === "string" ? e : "Gagal: " + (e && e.message ? e.message : e)); }
+function xlErr(e) { const msg = typeof e === "string" ? e : (e && e.message) || String(e); xlState.lastError = msg; xlDiag(); showToast("Gagal: " + msg); }
+function xlDiag(extra) {
+  const d = el("wsDiag"); if (!d) return;
+  const ws = xlState.workspaces.find(w => w.id === xlState.wsId) || xlState.workspaces[0];
+  const files = xlState.files || [];
+  const excel = files.filter(f => ["xlsx","xlsm","xlsb","xls","csv","ods"].includes(f.ext)).length;
+  d.textContent = [
+    "Diagnostik: folder " + (ws ? ws.path : "(belum dipilih)"),
+    "izin baca " + (ws ? (ws.permissions.read ? "ON" : "OFF") : "-"),
+    "STOP " + (xlState.stopped ? "AKTIF" : "mati"),
+    "entri discan " + files.length,
+    "Excel/CSV " + excel,
+    xlState.lastError ? "error terakhir: " + xlState.lastError : "tidak ada error",
+    extra || "",
+  ].filter(Boolean).join(" · ");
+}
 function xlEditsArray() { return [...xlState.edits.entries()].map(([cell, value]) => ({ cell, value })); }
 function xlPaintButtons() {
   const hasFile = !!xlState.rel;
@@ -8389,7 +8404,7 @@ async function xlRefreshWorkspaces(autoScan) {
     card.append(head, perms);
     list.appendChild(card);
   }
-  xlPaintButtons();
+  xlPaintButtons(); xlDiag();
   // Folder tersimpan langsung dipindai saat panel dibuka /
   // setelah resume, tanpa klik tambahan (v0.1.5 hotfix).
   if (autoScan && !xlState.stopped && xlState.workspaces.length) {
@@ -8407,10 +8422,10 @@ async function xlListFiles(ws, card) {
   let files;
   try { files = await invoke("ws_list_files", { id: ws.id, subdir: "" }); }
   catch (e) {
-    count.textContent = "Gagal membaca folder: " + (typeof e === "string" ? e : (e && e.message) || e);
+    count.textContent = "Gagal membaca folder: " + (typeof e === "string" ? e : (e && e.message) || e); xlDiag();
     xlErr(e); return;
   }
-  xlState.files = files || [];
+  xlState.files = files || []; xlState.lastError = ""; xlDiag();
   const excel = xlState.files.filter(f => ["xlsx", "xlsm", "xlsb", "xls", "csv", "ods"].includes(f.ext));
   const supported = excel.filter(f => f.supported);
   count.textContent = excel.length
