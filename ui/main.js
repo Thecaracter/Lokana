@@ -8418,6 +8418,8 @@ function xlPaintButtons() {
   el("xlSummaryBtn").disabled = !hasFile;
   el("xlExternalBtn").disabled = !hasFile;
   el("xlComEditBtn").disabled = !hasFile || !xlState.sel;
+  el("xlComChartBtn").disabled = !hasFile;
+  el("xlComPivotBtn").disabled = !hasFile;
   el("xlCleaningBtn").disabled = !hasFile;
   el("xlBackupsBtn").disabled = !xlState.wsId;
   el("xlTrashBtn").disabled = !xlState.wsId;
@@ -8594,7 +8596,7 @@ async function xlOpenFile(wsId, rel, sheet) {
 
 let XL_ROW_H = 26;
 // v0.1.8 hideable Excel chrome + focus mode + zoom (persisted)
-const xlViewDefaults = { files: true, ribbon: true, formula: true, tools: true, status: true, focus: false, zoom: 100, colWidths: {} };
+const xlViewDefaults = { files: true, ribbon: true, formula: true, tools: true, status: true, header: true, sidebar: true, focus: false, zoom: 100, colWidths: {} };
 let xlView = { ...xlViewDefaults };
 try { xlView = { ...xlViewDefaults, ...JSON.parse(localStorage.getItem("lokana.xlView") || "{}") }; } catch (_) {}
 function xlViewSave() { try { localStorage.setItem("lokana.xlView", JSON.stringify(xlView)); } catch (_) {} }
@@ -8606,6 +8608,13 @@ function xlApplyView() {
   panel.classList.toggle("hide-tools", !xlView.tools);
   panel.classList.toggle("hide-status", !xlView.status);
   panel.classList.toggle("xlFocus", !!xlView.focus);
+  // v0.1.9: Lokana header + sidebar hideable; focus hides both
+  const hideHeader = excelMainOpen && (!xlView.header || !!xlView.focus);
+  const hideSidebar = excelMainOpen && (!xlView.sidebar || !!xlView.focus);
+  document.body.classList.toggle("xlHideHeader", hideHeader);
+  document.body.classList.toggle("xlHideSidebar", hideSidebar);
+  const restore = el("xlChromeRestore");
+  if (restore) restore.hidden = !(excelMainOpen && (hideHeader || hideSidebar));
   panel.style.setProperty("--xl-zoom", String((xlView.zoom || 100) / 100));
   XL_ROW_H = Math.round(26 * ((xlView.zoom || 100) / 100));
   document.querySelectorAll("[data-xl-view]").forEach(b => b.setAttribute("aria-pressed", xlView[b.dataset.xlView] ? "true" : "false"));
@@ -8616,16 +8625,26 @@ function xlApplyView() {
 function xlToggleView(key) { xlView[key] = !xlView[key]; xlViewSave(); xlApplyView(); }
 document.querySelectorAll("[data-xl-view]").forEach(b => b.addEventListener("click", () => xlToggleView(b.dataset.xlView)));
 el("xlFocusBtn").addEventListener("click", () => { xlView.focus = !xlView.focus; xlViewSave(); xlApplyView(); });
+el("xlChromeRestore").addEventListener("click", () => { xlView.header = true; xlView.sidebar = true; xlView.focus = false; xlViewSave(); xlApplyView(); });
+for (const [edgeId, peekClass] of [["xlEdgeTop", "xlPeekHeader"], ["xlEdgeLeft", "xlPeekSidebar"]]) {
+  const edge = el(edgeId); if (!edge) continue;
+  edge.addEventListener("mouseenter", () => document.body.classList.add(peekClass));
+  edge.addEventListener("mouseleave", () => document.body.classList.remove(peekClass));
+}
+for (const [chromeId, peekClass] of [["topbar", "xlPeekHeader"], ["sidebar", "xlPeekSidebar"]]) {
+  const chrome = el(chromeId); if (!chrome) continue;
+  chrome.addEventListener("mouseleave", () => document.body.classList.remove(peekClass));
+}
 el("xlZoom").addEventListener("input", () => { xlView.zoom = Number(el("xlZoom").value); xlViewSave(); xlApplyView(); xlPaintGrid(); });
 el("xlZoomIn").addEventListener("click", () => { xlView.zoom = Math.min(160, (xlView.zoom || 100) + 10); xlViewSave(); xlApplyView(); xlPaintGrid(); });
 el("xlZoomOut").addEventListener("click", () => { xlView.zoom = Math.max(60, (xlView.zoom || 100) - 10); xlViewSave(); xlApplyView(); xlPaintGrid(); });
 document.addEventListener("keydown", (e) => {
   if (!excelMainOpen) return;
   if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "m") { e.preventDefault(); xlView.focus = !xlView.focus; xlViewSave(); xlApplyView(); return; }
-  if (e.key === "Escape" && xlView.focus) { xlView.focus = false; xlViewSave(); xlApplyView(); return; }
-  if (e.altKey && ["1","2","3","4","5"].includes(e.key)) {
+  if (e.key === "Escape" && (xlView.focus || !xlView.header || !xlView.sidebar)) { xlView.focus = false; xlView.header = true; xlView.sidebar = true; xlViewSave(); xlApplyView(); return; }
+  if (e.altKey && ["1","2","3","4","5","6","7"].includes(e.key)) {
     e.preventDefault();
-    xlToggleView(["files","ribbon","formula","tools","status"][Number(e.key) - 1]);
+    xlToggleView(["files","ribbon","formula","tools","status","header","sidebar"][Number(e.key) - 1]);
   }
 });
 function xlRefParts(ref) { const m = /^([A-Z]+)(\d+)$/.exec(ref || ""); return m ? { col: m[1].split("").reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0), row: Number(m[2]) } : null; }
@@ -8915,7 +8934,7 @@ async function showExcelMain() {
   excelPanel.hidden = false;
   el("welcome").style.display = "none";
   el("activeName").textContent = "Excel";
-  paintExcelMainState();
+  paintExcelMainState(); xlApplyView();
   await invoke("set_services_parked", { parked: true }).catch(() => {});
   xlRecentRender();
   xlRefreshWorkspaces(true);
@@ -8925,6 +8944,8 @@ async function hideExcelMain(restoreService = true) {
   if (!excelMainOpen) return;
   excelMainOpen = false;
   excelPanel.hidden = true;
+  document.body.classList.remove("xlHideHeader", "xlHideSidebar", "xlPeekHeader", "xlPeekSidebar");
+  const _r = el("xlChromeRestore"); if (_r) _r.hidden = true;
   paintExcelMainState();
   const svc = services.find(x => x.id === activeId);
   el("activeName").textContent = svc ? svc.name : "Lokana";
@@ -9133,3 +9154,31 @@ el("xlComEditBtn").addEventListener("click", () => {
     },
   });
 });
+
+
+// v0.1.9 deep real-Excel COM: detect, chart, pivot refresh (consent + backup + audit in backend)
+el("xlExcelStatusBtn").addEventListener("click", async () => {
+  try { const s = await invoke("xl_excel_status"); showToast(s.detail); }
+  catch (e) { xlErr(e); }
+});
+function xlComAction(action, label) {
+  if (!xlState.rel) { showToast("Buka file dulu."); return; }
+  openConfirm({
+    title: label + " lewat Excel asli?",
+    body: "Lokana meminta Microsoft Excel asli menjalankan " + label + " pada " + (xlState.sel || "A1") + ". Backup dibuat dulu dan dicatat di audit. Fitur penuh Excel ada di Excel asli; grid Lokana pendamping terkontrol.",
+    okLabel: label,
+    returnTo: excelPanel,
+    onOk: async () => {
+      const range = xlState.range && xlState.range.anchor !== xlState.range.focus
+        ? xlState.range.anchor + ":" + xlState.range.focus : (xlState.sel || "A1");
+      const out = await invoke("xl_excel_com_action", {
+        id: xlState.wsId, rel: xlState.rel, sheet: xlState.sheet,
+        range, action, value: el("xlFormulaInput").value,
+      });
+      showToast(label + " selesai di Excel asli: " + out);
+      xlOpenFile(xlState.wsId, xlState.rel, xlState.sheet);
+    },
+  });
+}
+el("xlComChartBtn").addEventListener("click", () => xlComAction("chart", "Grafik"));
+el("xlComPivotBtn").addEventListener("click", () => xlComAction("pivot_refresh", "Refresh pivot"));
