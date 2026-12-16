@@ -55,10 +55,18 @@ Baseline installer v0.1.2 (asset release resmi):
 | ARM64 setup | 4.446.846 B |
 | ARM64 MSI | 6.729.728 B |
 
-Ukuran v0.1.3 diukur dari artifact CI branch sebelum merge dan
-asset release sesudah tag; dicatat di laporan rilis. Target: tidak
-lebih besar dari baseline; thin LTO + strip diharapkan mengecilkan
-binary, tetapi angka final hanya diklaim setelah artifact nyata ada.
+Ukuran v0.1.3 dari artifact CI branch (run 49697205078), jujur
+apa adanya — MSI semua arsitektur mengecil, setup x86/ARM64
+mengecil, setup x64 naik tipis karena kode efisiensi baru:
+
+| Asset | v0.1.2 | v0.1.3 | Selisih |
+|---|---:|---:|---:|
+| x64 setup | 10.350.872 B | 10.376.270 B | +25.398 B (+0,25%) |
+| x64 MSI | 14.757.888 B | 14.639.104 B | −118.784 B |
+| x86 setup | 4.629.027 B | 4.586.198 B | −42.829 B |
+| x86 MSI | 6.414.336 B | 6.291.456 B | −122.880 B |
+| ARM64 setup | 4.446.846 B | 4.385.171 B | −61.675 B |
+| ARM64 MSI | 6.729.728 B | 6.537.216 B | −192.512 B |
 
 Benchmark lokal (rustc -O, modul murni efficiency+excel):
 
