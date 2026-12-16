@@ -104,9 +104,13 @@ pub fn preview_workbook_cached(
     let detail = format!("{}|{}", sheet_name.unwrap_or(""), search.unwrap_or(""));
     if let Some(key) = excel_cache_key(path, "preview", &detail) {
         let mut cache = excel_cache().lock().unwrap();
-        if let Some(CachedExcel::Preview(preview)) = cache.entries.get(&key) {
+        let cached = match cache.entries.get(&key) {
+            Some(CachedExcel::Preview(preview)) => Some(preview.clone()),
+            _ => None,
+        };
+        if let Some(preview) = cached {
             cache.hits += 1;
-            return Ok(preview.clone());
+            return Ok(preview);
         }
         cache.misses += 1;
         drop(cache);
@@ -120,9 +124,13 @@ pub fn preview_workbook_cached(
 pub fn summarize_workbook_cached(path: &Path) -> Result<WorkbookSummary, String> {
     if let Some(key) = excel_cache_key(path, "summary", "") {
         let mut cache = excel_cache().lock().unwrap();
-        if let Some(CachedExcel::Summary(summary)) = cache.entries.get(&key) {
+        let cached = match cache.entries.get(&key) {
+            Some(CachedExcel::Summary(summary)) => Some(summary.clone()),
+            _ => None,
+        };
+        if let Some(summary) = cached {
             cache.hits += 1;
-            return Ok(summary.clone());
+            return Ok(summary);
         }
         cache.misses += 1;
         drop(cache);

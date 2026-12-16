@@ -3219,7 +3219,7 @@ fn spawn_telegram_poller(app: AppHandle) {
                 "https://api.telegram.org/bot{tok}/getUpdates?offset={offset}&timeout={timeout}"
             );
 
-            match http_get_json(&url, (timeout + 10) * 1000) {
+            match http_get_json(&url, ((timeout + 10) * 1000) as i32) {
                 Ok(val) => {
                     if let Some(arr) = val.get("result").and_then(|r| r.as_array()) {
                         for upd in arr {

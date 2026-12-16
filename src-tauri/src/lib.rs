@@ -1111,6 +1111,7 @@ fn park_webview(wv: &tauri::Webview) {
 /// ICoreWebView2_19 simply keep the old behaviour.
 #[cfg(target_os = "windows")]
 fn set_webview_memory_low(wv: &tauri::Webview, low: bool) {
+    use windows::core::Interface as _;
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2, ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
