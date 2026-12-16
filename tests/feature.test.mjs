@@ -76,3 +76,19 @@ assert.ok(build.includes("lokana-windows-${{ matrix.arch }}"));
 assert.ok(js.includes('invoke("app_arch")'));
 assert.ok(js.includes('"_" + archToken + "-setup"'));
 console.log("multi-arch feature tests OK");
+
+// v0.1.2 MCP + Muse side panel + grid + token + Excel power
+assert.ok(html.includes('id="layoutModeCtl"'));
+assert.ok(html.includes('data-layout-mode="4"'));
+assert.ok(html.includes('id="paneBar2"') && html.includes('id="paneSelect3"'));
+assert.ok(html.includes('id="copilotCard"') && html.includes('id="tokenBudgetInput"'));
+assert.ok(html.includes('id="mcpToggleBtn"') && html.includes('id="mcpCopyBtn"'));
+assert.ok(js.includes('invoke("layout_set_mode"'));
+assert.ok(js.includes('invoke("layout_set_pane"'));
+assert.ok(js.includes('invoke("mcp_info"'));
+assert.ok(js.includes('"museOverPin"'));
+assert.ok(js.includes('estimateTaskTokens'));
+assert.ok(css.includes('.copilotCard'));
+assert.ok(existsSync("docs/REVIEW-v0.1.2.md"));
+assert.ok(existsSync("docs/RELEASE-NOTES-v0.1.2.md"));
+console.log("v0.1.2 feature tests OK");

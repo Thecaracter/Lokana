@@ -1853,6 +1853,14 @@ fn agent_tools_schema() -> serde_json::Value {
         {
             "type": "function",
             "function": {
+                "name": "excel_audit",
+                "description": "Audit Excel lokal overpower: hitung ulang formula SUM/AVERAGE/COUNT/COUNTIF/SUMIF/VLOOKUP/XLOOKUP/INDEX/MATCH, deteksi formula basi/error/dobel/kosong/anomali, pivot, rekonsiliasi antar-sheet, cleaning preview, chart data, laporan admin kongsi. Proses lokal irit token.",
+                "parameters": {"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"}},"required":["workspace_id","path"]}
+            }
+        },
+        {
+            "type": "function",
+            "function": {
                 "name": "excel_summarize",
                 "description": "Ringkasan lokal Excel .xlsx (sheet, header, total kolom, formula, analisis piutang/stok/SUMIF admin kongsi) tanpa mengirim seluruh file.",
                 "parameters": {
@@ -2814,7 +2822,7 @@ fn execute_tool(app: &AppHandle, name: &str, args: &serde_json::Value) -> String
                 args.get("range").and_then(|v| v.as_str()),
             )
         }
-        "excel_summarize" => {
+        "excel_summarize" | "excel_audit" => {
             let id = args.get("workspace_id").and_then(|v| v.as_str()).unwrap_or("");
             let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
             crate::workspace::agent_summarize_excel(app, id, path)

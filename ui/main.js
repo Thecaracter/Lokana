@@ -174,7 +174,7 @@ function healDuplicateIds(list) {
 // allowed services/poll. API key + Telegram token live encrypted in
 // config.json under sodium.agentSecrets (Rust/DPAPI) and never ride
 // CFG_KEYS, config export, or import.
-const CFG_KEYS = ["lokana.services", "lokana.pinned", "lokana.disabled", "lokana.groups", "lokana.showNames", "lokana.lastActive", "lokana.onboarded", "lokana.zoom", "lokana.zoomByService", "lokana.maxAlive", "lokana.downloads", "lokana.dlSeenAt", "lokana.lastUpdateCheck", "lokana.updateSource", "lokana.iconSize", "lokana.ytAdblock", "lokana.ytAdblockInfo", "lokana.splitRatio", "lokana.splitCompanion", "lokana.splitOn", "lokana.notifSeenAt", "lokana.inboxPinned", "lokana.mute", "lokana.lockAuto", "lokana.lockTrigger", "lokana.theme", "lokana.batik", "lokana.agent.enabled", "lokana.agent.tgChatId", "lokana.agent.apiBase", "lokana.agent.model", "lokana.agent.allowedServices", "lokana.agent.pollEnabled"];
+const CFG_KEYS = ["lokana.services", "lokana.pinned", "lokana.disabled", "lokana.groups", "lokana.showNames", "lokana.lastActive", "lokana.onboarded", "lokana.zoom", "lokana.zoomByService", "lokana.maxAlive", "lokana.downloads", "lokana.dlSeenAt", "lokana.lastUpdateCheck", "lokana.updateSource", "lokana.iconSize", "lokana.ytAdblock", "lokana.ytAdblockInfo", "lokana.splitRatio", "lokana.splitCompanion", "lokana.splitOn", "lokana.notifSeenAt", "lokana.inboxPinned", "lokana.mute", "lokana.lockAuto", "lokana.lockTrigger", "lokana.theme", "lokana.batik", "lokana.agent.enabled", "lokana.agent.tgChatId", "lokana.agent.apiBase", "lokana.agent.model", "lokana.agent.allowedServices", "lokana.agent.pollEnabled", "lokana.layoutMode", "lokana.gridRatioY", "lokana.pane2", "lokana.pane3", "lokana.tokenBudget", "lokana.tokenUsage"];
 let cfgRev = parseInt(localStorage.getItem("lokana.cfgRev") || "0", 10) || 0;
 let cfgTimer = null;
 let applyingConfig = false;
@@ -635,6 +635,9 @@ let splitOn = false;
 let splitGateOk = false;
 let splitRatio = 0.5;
 let companionId = null;
+let layoutMode = [2,4].includes(parseInt(localStorage.getItem("lokana.layoutMode") || "1", 10)) ? parseInt(localStorage.getItem("lokana.layoutMode"), 10) : 1;
+let gridRatioY = parseFloat(localStorage.getItem("lokana.gridRatioY") || "0.5") || 0.5;
+let paneIds = [null, null, localStorage.getItem("lokana.pane2") || null, localStorage.getItem("lokana.pane3") || null];
 // Replace-picking (v0.9.1): true while the picker is open in
 // the right pane to CHANGE an existing companion. The current
 // companion stays chosen (and persisted) the whole time; Rust
@@ -711,6 +714,10 @@ function saveSplitPrefs() {
   // flag; a gate collapse mirrors splitOn in memory but must
   // not rewrite the stored preference.
   localStorage.setItem("lokana.splitOn", splitOn ? "1" : "0");
+  localStorage.setItem("lokana.layoutMode", String(layoutMode));
+  localStorage.setItem("lokana.gridRatioY", String(gridRatioY));
+  if (paneIds[2]) localStorage.setItem("lokana.pane2", paneIds[2]); else localStorage.removeItem("lokana.pane2");
+  if (paneIds[3]) localStorage.setItem("lokana.pane3", paneIds[3]); else localStorage.removeItem("lokana.pane3");
   scheduleConfigSave();
 }
 // The main pane's width in logical px for the current window,
@@ -730,6 +737,11 @@ function refreshSplitBtn() {
   btn.classList.toggle("on", splitOn);
   btn.setAttribute("aria-pressed", splitOn ? "true" : "false");
   btn.title = splitOn ? "Matikan tampilan split" : "Tampilan split (dua layanan berdampingan)";
+  const ctl = el("layoutModeCtl");
+  if (ctl) {
+    ctl.hidden = !splitGateOk;
+    ctl.querySelectorAll("[data-layout-mode]").forEach(b => b.setAttribute("aria-pressed", Number(b.dataset.layoutMode) === layoutMode ? "true" : "false"));
+  }
 }
 // Position the divider strip, the companion picker and the
 // companion header strip over the content area. Called on
@@ -739,7 +751,7 @@ function layoutSplitChrome() {
   const div = el("splitDivider");
   const picker = el("splitPicker");
   const bar = el("companionBar");
-  if (!splitOn) { div.hidden = true; picker.hidden = true; bar.hidden = true; paintLoadBars(); return; }
+  if (!splitOn) { div.hidden = true; picker.hidden = true; bar.hidden = true; el("gridDividerH").hidden = true; el("paneBar2").hidden = true; el("paneBar3").hidden = true; paintLoadBars(); return; }
   const mainW = splitMainW();
   div.hidden = false;
   div.style.left = (76 + mainW) + "px";
@@ -772,6 +784,38 @@ function layoutSplitChrome() {
     el("splitPickerHint").textContent = splitPicking
       ? "Pilih layanan lain untuk mengganti pendamping di panel kanan. Batal (atau tombol Esc) menampilkan lagi pendamping yang sekarang."
       : "Layanan ini tampil di panel kanan, berdampingan dengan layanan utama. Matikan tampilan split dari tombol split di bar atas untuk menutup pemilih ini.";
+  }
+  // Grid 2x2 chrome (v0.1.2): horizontal divider + pane 3/4 bars.
+  const grid = layoutMode === 4;
+  const hd = el("gridDividerH");
+  hd.hidden = !grid;
+  const contentW = Math.max(0, window.innerWidth - 76 - drawerWidthPx());
+  const contentH = Math.max(0, window.innerHeight - 44);
+  const topH = Math.max(120, Math.min(contentH - 126, (contentH - SPLIT_DIVIDER_W) * gridRatioY));
+  if (grid) {
+    hd.style.left = "76px"; hd.style.width = contentW + "px"; hd.style.top = (44 + topH) + "px";
+    const rightW = Math.max(0, contentW - mainW - SPLIT_DIVIDER_W);
+    for (const slot of [2, 3]) {
+      const b = el("paneBar" + slot);
+      b.hidden = false;
+      b.style.top = (44 + topH + SPLIT_DIVIDER_W) + "px";
+      b.style.left = (slot === 2 ? 76 : rightLeft) + "px";
+      b.style.width = (slot === 2 ? mainW : rightW) + "px";
+      const sel = el("paneSelect" + slot);
+      const cur = paneIds[slot] || "";
+      const opts = ['<option value="">Pilih layanan…</option>'].concat(services.filter(x => !disabled.has(x.id)).map(x => '<option value="' + x.id + '">' + x.name.replace(/</g, "&lt;") + '</option>')).join("");
+      if (sel.dataset.opts !== opts) { sel.innerHTML = opts; sel.dataset.opts = opts; }
+      sel.value = cur;
+      const dot = b.querySelector(".healthDot");
+      dot.style.background = !cur ? "#94a3b8" : crashedServices.has(cur) ? "#e5484d" : "#30a46c";
+      b.title = !cur ? "Pane kosong" : crashedServices.has(cur) ? "Layanan error" : "Layanan sehat/terbuka";
+    }
+    // Companion picker/bar only owns top-right quadrant in grid.
+    bar.style.width = rightW + "px";
+    picker.style.bottom = "auto"; picker.style.height = topH + "px";
+  } else {
+    el("paneBar2").hidden = true; el("paneBar3").hidden = true;
+    bar.style.width = ""; picker.style.height = ""; picker.style.bottom = "";
   }
 }
 // Paint the companion header strip: the companion service's
@@ -838,6 +882,7 @@ function renderSplitPicker() {
 }
 async function enterSplit(restoreCompanion = true) {
   if (!activeId || !splitGateOk || splitOn) return;
+  if (layoutMode === 1) layoutMode = 2;
   splitOn = true;
   splitPicking = false;
   saveSplitPrefs();
@@ -856,13 +901,40 @@ async function enterSplit(restoreCompanion = true) {
   if (!companionId) renderSplitPicker();
 }
 async function exitSplit() {
-  if (!splitOn) return;
+  if (!splitOn && layoutMode === 1) return;
+  layoutMode = 1;
   splitOn = false;
   splitPicking = false;
   saveSplitPrefs();
   refreshSplitBtn();
   layoutSplitChrome();
   try { await invoke("split_exit"); } catch { /* nothing to undo */ }
+}
+async function setLayoutMode(mode) {
+  if (mode === 1) { await exitSplit(); refreshSplitBtn(); return; }
+  if (!activeId || !splitGateOk) { showToast("Layout 2/4 butuh layanan aktif dan layar lebar."); return; }
+  layoutMode = mode;
+  if (!splitOn) { await enterSplit(); }
+  splitOn = true;
+  saveSplitPrefs(); refreshSplitBtn();
+  try { await invoke("layout_set_mode", { mode, ratioX: splitRatio, ratioY: gridRatioY }); } catch {}
+  if (mode === 4) {
+    for (const slot of [2, 3]) {
+      const svc = services.find(x => x.id === paneIds[slot]);
+      if (svc && !disabled.has(svc.id)) await setGridPane(slot, svc, false);
+    }
+  }
+  layoutSplitChrome();
+}
+async function setGridPane(slot, svc, save = true) {
+  paneIds[slot] = svc ? svc.id : null;
+  if (save) saveSplitPrefs();
+  try {
+    if (svc) await invoke("set_service_zoom", { id: svc.id, scale: zoomFor(svc.id) });
+    await invoke("layout_set_pane", { slot, id: svc ? svc.id : null, url: svc ? svc.url : null });
+  } catch (err) { showToast(typeof err === "string" ? err : "Pane gagal dibuka."); }
+  layoutSplitChrome();
+  if (svc && !svc.permAsked) openPermDialog(svc);
 }
 // Pick a companion: its webview is created through the same
 // path as a normal switch (own zoom pushed first, profile and
@@ -1001,7 +1073,7 @@ const parkedPanel = el("parkedPanel");
 // notification panel under the modal (drawerHiddenByModal)
 // and closePanels brings the pin back, so the pin geometry
 // and state machine stay upstream-owned.
-const allPanels = [pickerPanel, ctxPanel, editPanel, confirmPanel, settingsPanel, agentPanel, excelPanel, updatePanel, quickPanel, groupPanel, notifMenu, muteMenu, permPanel, groupNamePanel, parkedPanel];
+const allPanels = [pickerPanel, ctxPanel, editPanel, confirmPanel, settingsPanel, excelPanel, updatePanel, quickPanel, groupPanel, notifMenu, muteMenu, permPanel, groupNamePanel, parkedPanel];
 let ctxService = null;
 
 let lastFocus = null;
@@ -1143,6 +1215,9 @@ function paintDrawer() {
   const vis = drawerVisible();
   const showInbox = vis && (drawerState === "inbox" || drawerState === "inboxPinned");
   const showDl = vis && (drawerState === "downloads" || drawerState === "downloadsOverPin");
+  const showCopilot = vis && (drawerState === "muse" || drawerState === "museOverPin");
+  agentPanel.hidden = !showCopilot;
+  el("agentBtn").setAttribute("aria-expanded", showCopilot ? "true" : "false");
   if (!showInbox) hideInboxMenu();
   if (!showDl) hideDlMenu();
   inboxPanel.hidden = !showInbox;
@@ -1197,19 +1272,20 @@ async function showDrawer(state, opts) {
   drawerClosing = false;
   inboxPanel.classList.remove("closing");
   dlPanel.classList.remove("closing");
+  agentPanel.classList.remove("closing");
   const swap = drawerStripOccupied();
   drawerState = state;
   // A modal already up (import landing under Settings, the
   // first-run picker at boot) keeps the drawer suspended
   // until it closes; showDrawer never lifts a modal.
   drawerHiddenByModal = allPanels.some(p => !p.hidden);
-  const panel = (state === "downloads" || state === "downloadsOverPin") ? dlPanel : inboxPanel;
+  const panel = (state === "downloads" || state === "downloadsOverPin") ? dlPanel : (state === "muse" || state === "museOverPin") ? agentPanel : inboxPanel;
   panel.classList.toggle("noDrawerAnim", swap || !!(opts && opts.noAnim));
   paintDrawer();
   await syncDrawerStrip();
   if (prevState === "downloadsOverPin" && state === "inboxPinned") inboxBecameVisible();
   if (opts && opts.focus) {
-    const f = el(panel === dlPanel ? "dlMenuBtn" : "inboxMenuBtn");
+    const f = panel === agentPanel ? agentInput : el(panel === dlPanel ? "dlMenuBtn" : "inboxMenuBtn");
     if (f) f.focus();
   }
 }
@@ -1222,7 +1298,7 @@ async function closeDrawer() {
   hideInboxMenu();
   hideDlMenu();
   if (drawerState === "closed" && !drawerClosing) { paintDrawer(); return; }
-  const panel = !inboxPanel.hidden ? inboxPanel : (!dlPanel.hidden ? dlPanel : null);
+  const panel = !agentPanel.hidden ? agentPanel : (!inboxPanel.hidden ? inboxPanel : (!dlPanel.hidden ? dlPanel : null));
   const seq = ++drawerSeq;
   drawerState = "closed";
   drawerReturn = null;
@@ -1282,9 +1358,9 @@ async function applyInboxPinnedPref() {
 // it. Sidebar presses are judged by the caller: they are
 // switch commands, but they still collapse downloads-over-pin.
 function drawerOutsidePress() {
-  if (drawerState === "downloadsOverPin") {
+  if (drawerState === "downloadsOverPin" || drawerState === "museOverPin") {
     showDrawer("inboxPinned", { noAnim: true });
-  } else if (drawerState === "inbox" || drawerState === "downloads") {
+  } else if (drawerState === "inbox" || drawerState === "downloads" || drawerState === "muse") {
     closeDrawer();
   }
 }
@@ -1356,8 +1432,8 @@ document.addEventListener("click", (e) => {
   // temporary drawer is left to switchTo. Anything else is an
   // outside press.
   if (drawerState === "closed") return;
-  if (path.includes(inboxPanel) || path.includes(dlPanel)) return;
-  if (path.includes(el("inboxBtn")) || path.includes(el("dlBtn"))) return;
+  if (path.includes(inboxPanel) || path.includes(dlPanel) || path.includes(agentPanel)) return;
+  if (path.includes(el("inboxBtn")) || path.includes(el("dlBtn")) || path.includes(el("agentBtn"))) return;
   if (path.some(n => n && n.id === "sidebar")) {
     if (drawerState === "downloadsOverPin") showDrawer("inboxPinned", { noAnim: true });
     return;
@@ -5523,6 +5599,30 @@ el("splitBtn").addEventListener("click", async () => {
 // the picker over the parked companion, Tutup leaves split
 // exactly like the top-bar toggle, and the picker's Batal
 // returns to the companion that is already open.
+document.querySelectorAll("[data-layout-mode]").forEach(b => b.addEventListener("click", () => setLayoutMode(Number(b.dataset.layoutMode))));
+for (const slot of [2, 3]) {
+  el("paneSelect" + slot).addEventListener("change", (e) => setGridPane(slot, services.find(x => x.id === e.target.value) || null));
+  el("paneClear" + slot).addEventListener("click", () => setGridPane(slot, null));
+}
+el("gridDividerH").addEventListener("keydown", async (e) => {
+  if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+  e.preventDefault();
+  gridRatioY = Math.min(0.9, Math.max(0.1, gridRatioY + (e.key === "ArrowDown" ? 0.02 : -0.02)));
+  saveSplitPrefs();
+  try { await invoke("layout_set_ratios", { ratioX: splitRatio, ratioY: gridRatioY }); } catch {}
+  layoutSplitChrome();
+});
+let gridDrag = false;
+el("gridDividerH").addEventListener("pointerdown", (e) => { gridDrag = true; e.currentTarget.setPointerCapture(e.pointerId); });
+el("gridDividerH").addEventListener("pointermove", async (e) => {
+  if (!gridDrag) return;
+  gridRatioY = Math.min(0.9, Math.max(0.1, (e.clientY - 44) / Math.max(1, window.innerHeight - 44)));
+  layoutSplitChrome();
+});
+el("gridDividerH").addEventListener("pointerup", async () => {
+  if (!gridDrag) return; gridDrag = false; saveSplitPrefs();
+  try { await invoke("layout_set_ratios", { ratioX: splitRatio, ratioY: gridRatioY }); } catch {}
+});
 el("compChange").addEventListener("click", startReplacePick);
 el("compClose").addEventListener("click", async () => { await exitSplit(); });
 el("splitPickCancel").addEventListener("click", cancelSplitPick);
@@ -5574,6 +5674,7 @@ window.__TAURI__.event.listen("split-gate", (e) => {
     // re-entering split (once the gate passes again) brings
     // the same companion back.
     splitOn = false;
+    layoutMode = 1;
     splitPicking = false;
     layoutSplitChrome();
   }
@@ -6922,7 +7023,7 @@ async function importConfig() {
   // to the Kelola panel with the current configuration untouched.
   openConfirm({
     title: "Impor konfigurasi",
-    body: "Impor akan mengganti seluruh konfigurasi Sodium saat ini — daftar layanan, pin, kelompok, zoom, dan pengaturan — dengan isi file ini: " + importedServices.length + " layanan dan " + grpNames.size + " kelompok. Sesi login di tiap layanan tidak berubah. Cadangan konfigurasi saat ini disimpan otomatis sebelum impor. Lanjutkan?",
+    body: "Impor akan mengganti seluruh konfigurasi Lokana saat ini — daftar layanan, pin, kelompok, zoom, dan pengaturan — dengan isi file ini: " + importedServices.length + " layanan dan " + grpNames.size + " kelompok. Sesi login di tiap layanan tidak berubah. Cadangan konfigurasi saat ini disimpan otomatis sebelum impor. Lanjutkan?",
     okLabel: "Impor",
     fromManage: true,
     onOk: async () => {
@@ -7473,15 +7574,16 @@ async function openAgentDrawer() {
   try { agentMessages = await invoke("agent_history"); } catch { agentMessages = []; }
   renderAgentMessages();
   paintAgentStatus();
-  await openPanel(agentPanel);
+  paintTokenBudget(); refreshMcpInfo();
+  await showDrawer(inboxPinnedPref && window.innerWidth >= INBOX_PIN_MIN_W ? "museOverPin" : "muse", { focus: true });
   agentInput.focus();
 }
 
 el("agentBtn").addEventListener("click", () => {
-  if (!agentPanel.hidden) { closePanels(); return; }
+  if (!agentPanel.hidden) { drawerOutsidePress(); if (drawerState === "muse") closeDrawer(); return; }
   openAgentDrawer();
 });
-el("agentClose").addEventListener("click", closePanels);
+el("agentClose").addEventListener("click", () => { if (drawerState === "museOverPin") showDrawer("inboxPinned", { noAnim: true }); else closeDrawer(); });
 el("agentMenuBtn").addEventListener("click", (e) => {
   e.stopPropagation();
   const open = agentMenu.hidden;
@@ -7634,12 +7736,70 @@ el("agentFileInput").addEventListener("change", async (e) => {
   }
 });
 
+
+// Token budget + MCP status (v0.1.2). Estimate is local chars/4 with
+// safety margin; provider usage events are the source of truth.
+function tokenDayKey() { return new Date().toISOString().slice(0, 10); }
+function tokenBudget() { return Math.max(1000, parseInt(localStorage.getItem("lokana.tokenBudget") || "100000", 10) || 100000); }
+function tokenUsedToday() {
+  try { const u = JSON.parse(localStorage.getItem("lokana.tokenUsage") || "{}"); return u.day === tokenDayKey() ? Number(u.used || 0) : 0; } catch { return 0; }
+}
+function addTokenUsage(n) {
+  if (!n) return;
+  localStorage.setItem("lokana.tokenUsage", JSON.stringify({ day: tokenDayKey(), used: tokenUsedToday() + n }));
+  scheduleConfigSave(); paintTokenBudget();
+}
+function estimateTaskTokens() {
+  const text = agentInput.value || "";
+  const att = agentAttachment ? Math.min(agentAttachment.text.length, 6000) : 0;
+  const history = agentMessages.slice(-8).reduce((a, m) => a + String(m.text || "").length, 0);
+  return Math.ceil((text.length + att + Math.min(history, 8000)) / 4 * 1.15) + 800;
+}
+function paintTokenBudget() {
+  const budget = tokenBudget(), used = tokenUsedToday(), est = estimateTaskTokens();
+  const pct = Math.min(100, Math.round(used / budget * 100));
+  el("tokenBudgetInput").value = budget;
+  el("tokenUsageText").textContent = used.toLocaleString("id-ID") + " / " + budget.toLocaleString("id-ID") + " token (" + pct + "%)";
+  const fill = el("tokenBarFill");
+  fill.style.width = pct + "%";
+  fill.className = pct >= 90 ? "danger" : pct >= 70 ? "warn" : "";
+  fill.parentElement.setAttribute("aria-valuenow", String(pct));
+  const remain = Math.max(0, budget - used);
+  el("tokenEstimateText").textContent = "Estimasi tugas ini ±" + est.toLocaleString("id-ID") + " token · sisa " + remain.toLocaleString("id-ID") + (est > remain ? " · MELEBIHI sisa budget" : pct >= 70 ? " · sudah boros, pertimbangkan model kecil/range sempit" : " · model kecil untuk ringkas/draft, model besar untuk analisis sulit");
+}
+el("tokenBudgetInput").addEventListener("change", (e) => {
+  localStorage.setItem("lokana.tokenBudget", String(Math.max(1000, parseInt(e.target.value, 10) || 100000)));
+  scheduleConfigSave(); paintTokenBudget();
+});
+agentInput.addEventListener("input", paintTokenBudget);
+let mcpInfoCache = null;
+async function refreshMcpInfo() {
+  try {
+    mcpInfoCache = await invoke("mcp_info");
+    el("mcpStatus").textContent = "MCP lokal: " + (mcpInfoCache.enabled ? "AKTIF (read-only + draft)" : "mati");
+    el("mcpToggleBtn").textContent = mcpInfoCache.enabled ? "Matikan" : "Aktifkan";
+  } catch { el("mcpStatus").textContent = "MCP lokal: tidak tersedia"; }
+}
+el("mcpToggleBtn").addEventListener("click", async () => {
+  try { mcpInfoCache = await invoke("mcp_set_enabled", { enabled: !(mcpInfoCache && mcpInfoCache.enabled) }); await refreshMcpInfo(); showToast(mcpInfoCache.enabled ? "MCP aktif. Salin config ke client MCP." : "MCP dimatikan."); } catch (err) { showToast(typeof err === "string" ? err : "MCP gagal diubah."); }
+});
+el("mcpCopyBtn").addEventListener("click", async () => {
+  if (!mcpInfoCache) await refreshMcpInfo();
+  if (mcpInfoCache) { await navigator.clipboard.writeText(mcpInfoCache.config_json).catch(() => {}); showToast("Config MCP disalin (berisi token, jangan dibagikan)."); }
+});
+el("mcpRotateBtn").addEventListener("click", async () => {
+  try { await invoke("mcp_rotate_token"); await refreshMcpInfo(); showToast("Token MCP diganti. Salin config baru."); } catch {}
+});
+el("copilotExcelBtn").addEventListener("click", () => el("excelBtn").click());
+
 el("agentForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   let text = agentInput.value.trim();
   const att = agentAttachment;
   if (!text && !att) return;
   if (!text && att) text = "Tolong analisis isi file ini.";
+  const est = estimateTaskTokens();
+  if (est > Math.max(0, tokenBudget() - tokenUsedToday()) && !confirm("Estimasi ±" + est.toLocaleString("id-ID") + " token melebihi sisa budget hari ini. Tetap kirim?")) return;
   agentInput.value = "";
   clearAgentAttachment();
   try {
@@ -7674,7 +7834,7 @@ function scheduleAgentTokenCheck(tok) {
   const msgEl = el("agentTgTokenCheck");
   const clean = (tok || "").trim();
   if (!clean) {
-    msgEl.textContent = "Tempel token dari @BotFather — Sodium otomatis cek koneksinya.";
+    msgEl.textContent = "Tempel token dari @BotFather — Lokana otomatis cek koneksinya.";
     return;
   }
   if (!/^\d+:[A-Za-z0-9_-]{20,}$/.test(clean)) {
@@ -7872,6 +8032,7 @@ window.__TAURI__.event.listen("agent-message", (e) => {
   const m = e.payload;
   if (!m) return;
   agentMessages.push(m);
+  if (m.tokens && m.tokens.total) addTokenUsage(m.tokens.total);
   if (agentMessages.length > 100) agentMessages.shift();
   if (!agentPanel.hidden) renderAgentMessages();
 });
