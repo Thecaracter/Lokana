@@ -1861,7 +1861,7 @@ fn agent_tools_schema() -> serde_json::Value {
             "type": "function",
             "function": {
                 "name": "excel_audit",
-                "description": "Audit Excel lokal overpower: hitung ulang formula SUM/AVERAGE/COUNT/COUNTIF/SUMIF/VLOOKUP/XLOOKUP/INDEX/MATCH, deteksi formula basi/error/dobel/kosong/anomali, pivot, rekonsiliasi antar-sheet, cleaning preview, chart data, laporan admin kongsi. Proses lokal irit token.",
+                "description": "Audit Excel lokal overpower: hitung ulang formula SUM/AVERAGE/COUNT/COUNTIF/SUMIF/SUMIFS/COUNTIFS/AVERAGEIF(S)/TEXT/DATE/teks/VLOOKUP/XLOOKUP/INDEX/MATCH, deteksi formula basi/error/dobel/kosong/anomali, pivot, rekonsiliasi antar-sheet, cleaning preview/apply terpilih, chart batang/garis/pie, laporan admin kongsi. Proses lokal irit token.",
                 "parameters": {"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"}},"required":["workspace_id","path"]}
             }
         },

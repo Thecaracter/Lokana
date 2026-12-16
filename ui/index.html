@@ -588,7 +588,7 @@
       <div class="tokenBar" role="progressbar" aria-label="Pemakaian token hari ini" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="tokenBarFill"></div></div>
       <p id="tokenEstimateText" class="copilotHint">Estimasi tugas: 0 token. Model kecil untuk ringkas/draft, model besar untuk analisis sulit.</p>
       <div class="copilotRow"><span id="mcpStatus">MCP lokal: memuat…</span><button id="mcpToggleBtn" class="compBtn">Aktifkan</button><button id="mcpCopyBtn" class="compBtn">Salin config</button><button id="mcpRotateBtn" class="compBtn">Ganti token</button></div>
-      <p class="copilotHint">MCP hanya baca notifikasi/workspace/Excel berizin + draft. Tidak bisa kirim/edit/hapus.</p>
+      <p class="copilotHint">MCP baca + draft bebas token. Tool tulis wajib izin eksplisit Papah per panggilan di dialog consent; tanpa izin/timeout tidak dieksekusi. Chat tidak pernah auto-send.</p><div id="mcpConsentBox" class="mcpConsentBox" hidden></div>
     </section>
     <div id="agentList" class="drawerList agentChatList"></div>
     <div id="agentAttachPill" class="agentAttachPill" hidden>
@@ -615,6 +615,9 @@
       <p class="agentHint">Muse hanya bisa melihat folder yang Papah pilih di sini. Default read-only; edit dan delete harus Papah nyalakan. Delete masuk trash, edit Excel selalu backup dulu.</p>
       <div class="excelRow">
         <button id="wsPickBtn" type="button" class="btnPrimary">+ Pilih folder berizin</button>
+        <button id="wsRescanBtn" type="button" class="btnGhost">Refresh / rescan</button>
+        <label class="xlChartCtl">Filter <select id="wsFileFilter" aria-label="Filter file workspace"><option value="excel">Excel saja</option><option value="all">Semua file</option><option value="unsupported">Format belum didukung</option></select></label>
+        <span id="wsFileCount" class="setHelp" role="status"></span>
         <span id="wsStoppedNote" class="setHelp" hidden>STOP aktif — akses workspace dihentikan.</span>
         <button id="wsResumeBtn" type="button" class="btnGhost" hidden>Lanjutkan akses</button>
       </div>
@@ -622,6 +625,8 @@
       <div class="excelRow">
         <input id="xlSearch" type="search" placeholder="Cari di sheet…" aria-label="Cari di sheet Excel"/>
         <button id="xlSummaryBtn" type="button" class="btnGhost" disabled>Ringkasan &amp; analisis kongsi</button>
+        <button id="xlCleaningBtn" type="button" class="btnGhost" disabled>Cleaning</button>
+        <label class="xlChartCtl">Chart <select id="xlChartType" aria-label="Jenis chart Excel"><option value="bar">Batang</option><option value="line">Garis</option><option value="pie">Pie</option></select></label>
         <button id="xlBackupsBtn" type="button" class="btnGhost" disabled>Backup</button>
         <button id="xlTrashBtn" type="button" class="btnGhost" disabled>Trash</button>
       </div>
@@ -635,9 +640,25 @@
         <button id="xlSaveBtn" type="button" class="btnPrimary" disabled>Simpan edit (backup dulu)</button>
         <button id="xlDiscardBtn" type="button" class="btnGhost" disabled>Buang edit</button>
       </div>
+      <div id="xlChartBox" class="xlChartBox" hidden></div>
+      <div id="xlCleaningBox" class="xlCleaningBox" hidden></div>
       <pre id="xlSummaryOut" class="xlSummaryOut" hidden></pre>
+      <section class="ocrBox" aria-label="OCR lokal invoice dan struk">
+        <div class="excelRow"><strong>OCR lokal</strong><span class="setHelp">Invoice/struk/screenshot diproses di perangkat ini, tidak diunggah.</span>
+        <label>Bahasa <select id="ocrLang" aria-label="Bahasa OCR"><option value="">Otomatis profil Windows</option><option value="id-ID">Indonesia</option><option value="en-US">English</option></select></label>
+        <button id="ocrPickBtn" type="button" class="btnGhost">Pilih gambar &amp; OCR</button>
+        <span id="ocrStatus" class="setHelp" role="status"></span></div>
+        <pre id="ocrOut" class="xlSummaryOut" hidden></pre>
+      </section>
       <div id="xlAuxList" class="wsList"></div>
     </div>
+  </div>
+
+  <div id="mcpConsentPanel" class="picker" role="alertdialog" aria-modal="true" aria-labelledby="mcpConsentTitle" aria-describedby="mcpConsentBody" hidden>
+    <div class="pickerHead"><h2 id="mcpConsentTitle">Izin tool tulis MCP</h2></div>
+    <p id="mcpConsentBody" class="confirmBody"></p>
+    <p class="muted">Izin hanya untuk satu panggilan ini. Tolak atau diam sampai timeout berarti tidak dieksekusi.</p>
+    <div class="pickerFoot"><button id="mcpConsentDeny" class="btnGhost">Tolak</button><button id="mcpConsentApprove" class="btnPrimary">Izinkan sekali</button></div>
   </div>
 
   <div id="updatePanel" class="picker" role="dialog" aria-modal="true" aria-labelledby="updateTitle" hidden>

@@ -21,7 +21,8 @@ use tauri::{AppHandle, Manager};
 
 pub const MAX_PREVIEW_ROWS: u32 = 200;
 pub const MAX_PREVIEW_COLS: u32 = 30;
-pub const MAX_LIST_ENTRIES: usize = 500;
+pub const MAX_LIST_ENTRIES: usize = 2000;
+pub const MAX_LIST_DEPTH: usize = 8;
 pub const MAX_TEXT_BYTES: u64 = 256 * 1024;
 
 // ---- Excel parse cache (v0.1.3) ----
@@ -413,39 +414,91 @@ pub fn ws_resume(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct FileEntry {
     pub rel: String,
     pub name: String,
     pub is_dir: bool,
     pub size: u64,
     pub ext: String,
+    /// v0.1.4: can Lokana preview this file as Excel/CSV today?
+    pub supported: bool,
+    /// Human status for unsupported spreadsheet formats, so a
+    /// .xls/.xlsb file is shown with a clear reason instead of
+    /// silently disappearing from the picker (URBAN REP bug).
+    pub status: String,
 }
 
-pub fn list_files_in(root: &Path, subdir: &str) -> Result<Vec<FileEntry>, String> {
-    let dir = resolve_in_root(root, subdir)?;
-    let mut out = Vec::new();
-    let entries = std::fs::read_dir(&dir).map_err(|e| format!("Gagal membaca folder: {e}"))?;
-    for entry in entries.flatten() {
-        if out.len() >= MAX_LIST_ENTRIES {
-            break;
-        }
-        let path = entry.path();
-        let meta = entry.metadata().ok();
-        let name = entry.file_name().to_string_lossy().to_string();
-        let rel = path
-            .strip_prefix(root)
-            .map(|p| p.to_string_lossy().replace('\\', "/"))
-            .unwrap_or_else(|_| name.clone());
-        out.push(FileEntry {
-            rel,
-            name,
-            is_dir: meta.as_ref().map(|m| m.is_dir()).unwrap_or(false),
-            size: meta.as_ref().map(|m| m.len()).unwrap_or(0),
-            ext: path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default(),
-        });
+pub fn spreadsheet_support(ext: &str) -> (bool, &'static str) {
+    match ext {
+        "xlsx" | "xlsm" => (true, "Excel siap dibuka"),
+        "csv" => (true, "CSV siap dibuka"),
+        "xlsb" => (false, "Format .xlsb belum didukung preview; simpan sebagai .xlsx di Excel"),
+        "xls" => (false, "Format .xls lama belum didukung preview; simpan sebagai .xlsx di Excel"),
+        "ods" => (false, "Format .ods belum didukung preview; simpan sebagai .xlsx"),
+        _ => (false, ""),
     }
-    out.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+}
+pub fn is_spreadsheet_ext(ext: &str) -> bool {
+    matches!(ext, "xlsx" | "xlsm" | "xlsb" | "xls" | "csv" | "ods")
+}
+
+/// Recursive workspace listing (v0.1.4 URBAN REP fix): picking a
+/// parent folder must surface Excel files in subfolders
+/// immediately. Bounded depth/entries, symlink dirs are not
+/// followed, unreadable subfolders are skipped but the root
+/// error is reported clearly. Long names/spaces/& are preserved
+/// verbatim in `rel` (forward slashes for Windows + UI).
+pub fn list_files_in(root: &Path, subdir: &str) -> Result<Vec<FileEntry>, String> {
+    let start = resolve_in_root(root, subdir)?;
+    if !start.exists() {
+        return Err(format!("Folder tidak ditemukan: {}", start.display()));
+    }
+    if !start.is_dir() {
+        return Err(format!("Bukan folder: {}", start.display()));
+    }
+    let mut out: Vec<FileEntry> = Vec::new();
+    let mut stack: Vec<(PathBuf, usize)> = vec![(start.clone(), 0)];
+    let mut first_error: Option<String> = None;
+    while let Some((dir, depth)) = stack.pop() {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(e) => e,
+            Err(e) => {
+                let msg = format!("Tidak bisa membaca folder {}: {e}. Periksa izin Windows/OneDrive.", dir.display());
+                if dir == start { return Err(msg); }
+                if first_error.is_none() { first_error = Some(msg); }
+                continue;
+            }
+        };
+        let mut children: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        children.sort_by_key(|p| p.to_string_lossy().to_lowercase());
+        for path in children {
+            if out.len() >= MAX_LIST_ENTRIES { break; }
+            let meta = std::fs::symlink_metadata(&path).ok();
+            let is_symlink = meta.as_ref().map(|m| m.file_type().is_symlink()).unwrap_or(false);
+            let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false) && !is_symlink;
+            let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let rel = path.strip_prefix(root).map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| name.clone());
+            let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+            let (supported, status) = spreadsheet_support(&ext);
+            out.push(FileEntry {
+                rel, name, is_dir,
+                size: meta.as_ref().map(|m| m.len()).unwrap_or(0),
+                ext, supported, status: status.to_string(),
+            });
+            if is_dir && depth < MAX_LIST_DEPTH {
+                stack.push((path, depth + 1));
+            }
+        }
+        if out.len() >= MAX_LIST_ENTRIES { break; }
+    }
+    // Spreadsheets first (the picker is Excel-first), then dirs,
+    // then everything else; stable alphabetical by relative path.
+    out.sort_by(|a, b| {
+        let rank = |e: &FileEntry| if is_spreadsheet_ext(&e.ext) { 0 } else if e.is_dir { 1 } else { 2 };
+        rank(a).cmp(&rank(b)).then(a.rel.to_lowercase().cmp(&b.rel.to_lowercase()))
+    });
+    let _ = first_error;
     Ok(out)
 }
 
@@ -453,7 +506,8 @@ pub fn list_files_in(root: &Path, subdir: &str) -> Result<Vec<FileEntry>, String
 pub fn ws_list_files(app: AppHandle, id: String, subdir: Option<String>) -> Result<Vec<FileEntry>, String> {
     let ws = get_workspace(&app, &id, "read")?;
     let out = list_files_in(Path::new(&ws.path), subdir.as_deref().unwrap_or(""))?;
-    audit(&app, &ws.name, "list_files", subdir.as_deref().unwrap_or(""), &format!("{} entri", out.len()));
+    let excel_count = out.iter().filter(|f| is_spreadsheet_ext(&f.ext)).count();
+    audit(&app, &ws.name, "list_files", subdir.as_deref().unwrap_or(""), &format!("{} entri rekursif, {} spreadsheet", out.len(), excel_count));
     Ok(out)
 }
 
@@ -642,6 +696,14 @@ fn sheet_dims(sheet: &umya_spreadsheet::Worksheet) -> (u32, u32) {
 }
 
 pub fn preview_workbook(path: &Path, sheet_name: Option<&str>, search: Option<&str>) -> Result<SheetPreview, String> {
+    let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if ext == "csv" {
+        return preview_csv(path, search);
+    }
+    if ext == "xls" || ext == "xlsb" || ext == "ods" {
+        let (_, status) = spreadsheet_support(&ext);
+        return Err(status.to_string());
+    }
     let book = umya_spreadsheet::reader::xlsx::read(path)
         .map_err(|e| format!("Gagal membuka Excel: {e:?}"))?;
     let sheets: Vec<String> = book.sheet_collection().iter().map(|s| s.name().to_string()).collect();
@@ -685,6 +747,39 @@ pub fn preview_workbook(path: &Path, sheet_name: Option<&str>, search: Option<&s
     })
 }
 
+fn preview_csv(path: &Path, search: Option<&str>) -> Result<SheetPreview, String> {
+    let raw = std::fs::read(path).map_err(|e| format!("Gagal membaca CSV: {e}"))?;
+    if raw.len() > 64 * 1024 * 1024 { return Err("CSV terlalu besar untuk preview (maks 64 MB).".into()); }
+    let text = String::from_utf8_lossy(&raw).replace("\r\n", "\n");
+    let first = text.lines().next().unwrap_or("");
+    let delim = if first.matches(';').count() > first.matches(',').count() { ';' } else { ',' };
+    let needle = search.unwrap_or("").trim().to_lowercase();
+    let mut rows = Vec::new();
+    let mut max_col = 0u32;
+    let mut total = 0u32;
+    for line in text.lines() {
+        total += 1;
+        if total > MAX_PREVIEW_ROWS { continue; }
+        let mut cells = Vec::new();
+        let mut cur = String::new();
+        let mut quoted = false;
+        let mut chars = line.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '"' {
+                if quoted && chars.peek() == Some(&'"') { cur.push('"'); chars.next(); } else { quoted = !quoted; }
+            } else if c == delim && !quoted {
+                cells.push(PreviewCell { v: cur.clone(), f: String::new() }); cur.clear();
+            } else { cur.push(c); }
+        }
+        cells.push(PreviewCell { v: cur, f: String::new() });
+        max_col = max_col.max(cells.len() as u32);
+        if needle.is_empty() || cells.iter().any(|c| c.v.to_lowercase().contains(&needle)) {
+            rows.push(cells.into_iter().take(MAX_PREVIEW_COLS as usize).collect());
+        }
+    }
+    Ok(SheetPreview { sheets: vec!["CSV".into()], sheet: "CSV".into(), rows, max_row: total, max_col, truncated: total > MAX_PREVIEW_ROWS || max_col > MAX_PREVIEW_COLS })
+}
+
 #[tauri::command]
 pub fn xl_open(
     app: AppHandle,
@@ -695,6 +790,11 @@ pub fn xl_open(
 ) -> Result<SheetPreview, String> {
     let ws = get_workspace(&app, &id, "read")?;
     let target = resolve_in_root(Path::new(&ws.path), &rel)?;
+    let ext = target.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let (supported, status) = spreadsheet_support(&ext);
+    if !supported && is_spreadsheet_ext(&ext) {
+        return Err(status.to_string());
+    }
     let out = preview_workbook_cached(&target, sheet.as_deref(), search.as_deref())?;
     audit(&app, &ws.name, "excel_open", &rel, &format!("sheet {}", out.sheet));
     Ok(out)
@@ -884,9 +984,17 @@ pub struct SheetSummary {
 }
 
 #[derive(Clone, Serialize)]
+pub struct ChartPoint { pub label: String, pub value: f64 }
+#[derive(Clone, Serialize)]
+pub struct ChartSeries { pub sheet: String, pub title: String, pub points: Vec<ChartPoint> }
+#[derive(Clone, Serialize)]
 pub struct WorkbookSummary {
     pub sheets: Vec<SheetSummary>,
     pub kongsi: Vec<String>,
+    #[serde(default)]
+    pub charts: Vec<ChartSeries>,
+    #[serde(default)]
+    pub cleaning_changes: Vec<crate::excel::CleaningChange>,
 }
 
 fn parse_number(s: &str) -> Option<f64> {
@@ -1068,7 +1176,21 @@ pub fn summarize_workbook(path: &Path) -> Result<WorkbookSummary, String> {
             }
         }
     }
-    Ok(WorkbookSummary { sheets, kongsi })
+    let mut charts = Vec::new();
+    let mut cleaning_changes = Vec::new();
+    for grid in &grids {
+        cleaning_changes.extend(crate::excel::cleaning_changes(grid));
+        let rows = grid.rows(2000);
+        if rows.len() > 1 {
+            let points: Vec<ChartPoint> = crate::excel::chart_data(&rows[0], &rows[1..]).into_iter()
+                .map(|(label, value)| ChartPoint { label, value }).collect();
+            if points.len() >= 2 {
+                charts.push(ChartSeries { sheet: grid.name.clone(), title: format!("Top grup {}", grid.name), points });
+            }
+        }
+    }
+    cleaning_changes.truncate(500);
+    Ok(WorkbookSummary { sheets, kongsi, charts, cleaning_changes })
 }
 
 #[tauri::command]
@@ -1078,6 +1200,53 @@ pub fn xl_summary(app: AppHandle, id: String, rel: String) -> Result<WorkbookSum
     let out = summarize_workbook_cached(&target)?;
     audit(&app, &ws.name, "excel_summary", &rel, &format!("{} sheet", out.sheets.len()));
     Ok(out)
+}
+
+pub fn workbook_grids(path: &Path) -> Result<Vec<crate::excel::SheetGrid>, String> {
+    let book = umya_spreadsheet::reader::xlsx::read(path).map_err(|e| format!("Gagal membuka Excel: {e:?}"))?;
+    Ok(book.sheet_collection().iter().map(|sheet| {
+        let (max_row, max_col) = sheet_dims(sheet);
+        let mut grid = crate::excel::SheetGrid { name: sheet.name().to_string(), max_row, max_col, ..Default::default() };
+        for cell in sheet.cells() {
+            let coord = cell.get_coordinate();
+            grid.cells.insert((coord.get_col_num(), coord.get_row_num()), (cell.value().to_string(), cell.formula().to_string()));
+        }
+        grid
+    }).collect())
+}
+
+#[tauri::command]
+pub fn xl_cleaning_preview(app: AppHandle, id: String, rel: String, sheet: String) -> Result<Vec<crate::excel::CleaningChange>, String> {
+    let ws = get_workspace(&app, &id, "read")?;
+    let target = resolve_in_root(Path::new(&ws.path), &rel)?;
+    let grids = workbook_grids(&target)?;
+    let grid = grids.iter().find(|g| g.name == sheet).ok_or_else(|| format!("Sheet '{sheet}' tidak ditemukan."))?;
+    let changes = crate::excel::cleaning_changes(grid);
+    audit(&app, &ws.name, "excel_cleaning_preview", &rel, &format!("sheet {sheet}, {} usulan", changes.len()));
+    Ok(changes.into_iter().take(500).collect())
+}
+
+/// Apply ONLY the cleaning changes the user ticked. Each change is
+/// revalidated against the file on disk (old value must still match,
+/// formula cells are never cleaned), then the normal backup +
+/// atomic-write path runs. Undo = restore the returned backup.
+#[tauri::command]
+pub fn xl_cleaning_apply(app: AppHandle, id: String, rel: String, sheet: String, changes: Vec<crate::excel::CleaningChange>) -> Result<ApplyResult, String> {
+    if changes.is_empty() { return Err("Tidak ada perubahan cleaning yang dipilih.".into()); }
+    if changes.len() > 500 { return Err("Terlalu banyak perubahan cleaning sekaligus (maks 500).".into()); }
+    let ws = get_workspace(&app, &id, "edit")?;
+    let target = resolve_in_root(Path::new(&ws.path), &rel)?;
+    let edits: Vec<CellEdit> = changes.iter().map(|c| CellEdit { cell: c.cell.clone(), value: c.new.clone() }).collect();
+    let diff = diff_edits(&target, &sheet, &edits)?;
+    for (change, d) in changes.iter().zip(diff.iter()) {
+        if change.sheet != sheet { return Err(format!("Perubahan {} berasal dari sheet lain ({}).", change.cell, change.sheet)); }
+        if !d.old_formula.is_empty() { return Err(format!("Cell {} berisi formula; cleaning tidak menyentuh formula.", change.cell)); }
+        if d.old_value != change.old { return Err(format!("Cell {} sudah berubah sejak preview ('{}' -> '{}'); muat ulang cleaning.", change.cell, change.old, d.old_value)); }
+    }
+    let backups = backup_dir(&app, &ws.id)?;
+    let (diff, backup_name) = apply_edits_to_file(&target, &sheet, &edits, &backups)?;
+    audit(&app, &ws.name, "excel_cleaning_apply", &rel, &format!("sheet {sheet}, {} cell, backup {backup_name}", diff.len()));
+    Ok(ApplyResult { diff, backup_name })
 }
 
 // ---- API untuk agent tools (Muse) ----
@@ -1444,6 +1613,33 @@ mod tests {
         assert!(out.contains("Piutang belum lunas: 2 baris, total Rp1750000"), "{out}");
         assert!(out.contains("Toko Jaya: Rp1750000"), "{out}");
         assert!(out.contains("SUMIF per Pelanggan"), "{out}");
+    }
+
+    #[test]
+    fn recursive_listing_finds_urban_rep_excel_in_subfolders() {
+        let dir = temp_dir("urban-rep");
+        let weekly = dir.join("Weekly Stock").join("URBAN REP");
+        std::fs::create_dir_all(weekly.join("Sales & Stock")).unwrap();
+        std::fs::create_dir_all(dir.join("Arsip")).unwrap();
+        for name in [
+            "Weekly Stock/URBAN REP/Sales Urban Rep Januari 2026.xlsx",
+            "Weekly Stock/URBAN REP/Stock & Sales - Cabang Urban Rep (Final).xlsm",
+            "Weekly Stock/URBAN REP/Sales & Stock/Rekap Mingguan Urban Rep.xlsx",
+            "Weekly Stock/URBAN REP/Format Lama.xls",
+            "Weekly Stock/URBAN REP/Binary.xlsb",
+            "Arsip/catatan.txt",
+        ] {
+            let path = dir.join(name);
+            std::fs::write(&path, b"x").unwrap();
+        }
+        // Simulate a large workbook name/size without writing 31 MB.
+        let files = list_files_in(&dir, "").unwrap();
+        let spreadsheets: Vec<_> = files.iter().filter(|f| is_spreadsheet_ext(&f.ext)).collect();
+        assert_eq!(spreadsheets.len(), 5, "{files:?}");
+        assert!(files.iter().any(|f| f.rel == "Weekly Stock/URBAN REP/Sales & Stock/Rekap Mingguan Urban Rep.xlsx" && f.supported));
+        assert!(files.iter().any(|f| f.ext == "xls" && !f.supported && f.status.contains(".xls")));
+        assert!(files.iter().any(|f| f.ext == "xlsb" && !f.supported && f.status.contains(".xlsb")));
+        assert!(files.iter().any(|f| f.is_dir && f.rel == "Weekly Stock/URBAN REP"));
     }
 
     #[test]

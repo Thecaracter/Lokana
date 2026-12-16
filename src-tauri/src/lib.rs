@@ -10,6 +10,7 @@ mod agent;
 mod efficiency;
 mod excel;
 mod mcp;
+mod ocr;
 mod workspace;
 
 /// Width of the sidebar rendered by Sodium's own UI (ui/index.html).
@@ -5242,6 +5243,40 @@ fn mcp_set_enabled(app: tauri::AppHandle, enabled: bool) -> Result<McpInfo, Stri
 }
 
 #[tauri::command]
+fn mcp_consent_list(app: tauri::AppHandle) -> Result<Vec<mcp::ConsentRequest>, String> {
+    let dir = workspace::data_dir_of(&app).ok_or("app data dir tidak tersedia")?;
+    let _ = mcp::cleanup_expired_consents(&dir);
+    Ok(mcp::list_pending_consents(&dir))
+}
+
+#[tauri::command]
+fn mcp_consent_decide(app: tauri::AppHandle, id: String, approve: bool) -> Result<(), String> {
+    let dir = workspace::data_dir_of(&app).ok_or("app data dir tidak tersedia")?;
+    mcp::decide_consent(&dir, &id, approve)?;
+    workspace::audit_at(&dir, "MCP", if approve { "consent_approve_gui" } else { "consent_deny_gui" }, &id, "ok");
+    Ok(())
+}
+
+#[tauri::command]
+fn ocr_status() -> serde_json::Value { ocr::ocr_status() }
+
+#[tauri::command]
+fn ocr_pick_and_read(language: Option<String>) -> Result<Option<serde_json::Value>, String> {
+    let Some(path) = rfd::FileDialog::new()
+        .set_title("Pilih gambar invoice/struk/screenshot untuk OCR lokal")
+        .add_filter("Gambar", &["png", "jpg", "jpeg", "bmp"])
+        .pick_file()
+    else { return Ok(None) };
+    let bytes = std::fs::read(&path).map_err(|e| format!("Gagal membaca gambar: {e}"))?;
+    let result = ocr::ocr_image_bytes(&bytes, language.as_deref())?;
+    let fields = ocr::extract_receipt_fields(&result.text);
+    let mut value = serde_json::to_value(&result).map_err(|e| e.to_string())?;
+    value["fields"] = fields;
+    value["file_name"] = serde_json::json!(path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+    Ok(Some(value))
+}
+
+#[tauri::command]
 fn mcp_rotate_token(app: tauri::AppHandle) -> Result<McpInfo, String> {
     let dir = workspace::data_dir_of(&app).ok_or("app data dir tidak tersedia")?;
     let mut cfg = mcp::ensure_token(&dir)?;
@@ -6674,6 +6709,10 @@ pub fn run() {
             mcp_info,
             mcp_set_enabled,
             mcp_rotate_token,
+            mcp_consent_list,
+            mcp_consent_decide,
+            ocr_status,
+            ocr_pick_and_read,
             open_link_popup,
             close_link_popup,
             open_external,
@@ -6750,7 +6789,9 @@ pub fn run() {
             workspace::xl_apply_edit,
             workspace::xl_list_backups,
             workspace::xl_restore_backup,
-            workspace::xl_summary
+            workspace::xl_summary,
+            workspace::xl_cleaning_preview,
+            workspace::xl_cleaning_apply
         ])
         .on_window_event(|window, event| {
             if window.label() != "main" {

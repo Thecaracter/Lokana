@@ -7859,7 +7859,7 @@ let mcpInfoCache = null;
 async function refreshMcpInfo() {
   try {
     mcpInfoCache = await invoke("mcp_info");
-    el("mcpStatus").textContent = "MCP lokal: " + (mcpInfoCache.enabled ? "AKTIF (read-only + draft)" : "mati");
+    el("mcpStatus").textContent = "MCP lokal: " + (mcpInfoCache.enabled ? "AKTIF (baca + draft; tulis wajib consent)" : "mati");
     el("mcpToggleBtn").textContent = mcpInfoCache.enabled ? "Matikan" : "Aktifkan";
   } catch { el("mcpStatus").textContent = "MCP lokal: tidak tersedia"; }
 }
@@ -8326,6 +8326,7 @@ function xlPaintButtons() {
   const hasFile = !!xlState.rel;
   const hasEdits = xlState.edits.size > 0;
   el("xlSummaryBtn").disabled = !hasFile;
+  el("xlCleaningBtn").disabled = !hasFile;
   el("xlBackupsBtn").disabled = !xlState.wsId;
   el("xlTrashBtn").disabled = !xlState.wsId;
   el("xlPreviewBtn").disabled = !hasEdits;
@@ -8388,19 +8389,48 @@ async function xlRefreshWorkspaces() {
 }
 async function xlListFiles(ws, card) {
   xlState.wsId = ws.id;
+  const count = el("wsFileCount");
+  count.textContent = "Memindai folder dan subfolder…";
   let files;
-  try { files = await invoke("ws_list_files", { id: ws.id, subdir: "" }); } catch (e) { xlErr(e); return; }
+  try { files = await invoke("ws_list_files", { id: ws.id, subdir: "" }); }
+  catch (e) {
+    count.textContent = "Gagal membaca folder: " + (typeof e === "string" ? e : (e && e.message) || e);
+    xlErr(e); return;
+  }
+  xlState.files = files || [];
+  const excel = xlState.files.filter(f => ["xlsx", "xlsm", "xlsb", "xls", "csv", "ods"].includes(f.ext));
+  const supported = excel.filter(f => f.supported);
+  count.textContent = excel.length
+    ? excel.length + " file Excel/CSV ditemukan (" + supported.length + " siap dibuka) di " + ws.name + " + subfolder."
+    : "Tidak ada file Excel/CSV di " + ws.name + " + subfolder. Coba Refresh/rescan atau pilih folder induknya.";
   card.querySelectorAll(".wsFiles").forEach(n => n.remove());
   const box = document.createElement("div"); box.className = "wsFiles";
-  const shown = files.filter(f => f.is_dir || ["xlsx", "csv"].includes(f.ext));
-  if (!shown.length) box.textContent = "Tidak ada file .xlsx/.csv di folder ini.";
+  const filter = el("wsFileFilter").value;
+  const shown = xlState.files.filter(f => {
+    if (filter === "excel") return ["xlsx", "xlsm", "xlsb", "xls", "csv", "ods"].includes(f.ext);
+    if (filter === "unsupported") return ["xlsb", "xls", "ods"].includes(f.ext);
+    return true;
+  });
+  if (!shown.length) {
+    box.textContent = filter === "excel"
+      ? "Folder terdaftar dan izin baca aktif, tetapi tidak ada .xlsx/.xlsm/.xlsb/.xls/.csv sampai subfolder. Periksa folder yang dipilih atau tekan Refresh/rescan."
+      : "Tidak ada file untuk filter ini.";
+  }
   for (const f of shown) {
     const b = document.createElement("button"); b.type = "button"; b.className = "wsFile";
-    const icon = document.createElement("span"); icon.className = f.ext === "xlsx" ? "excelGlyph" : ""; icon.textContent = f.is_dir ? "📁" : f.ext === "xlsx" ? "X" : "▦";
+    const isSheet = ["xlsx", "xlsm", "xlsb", "xls", "csv", "ods"].includes(f.ext);
+    const icon = document.createElement("span"); icon.className = isSheet ? "excelGlyph" : ""; icon.textContent = f.is_dir ? "📁" : isSheet ? "X" : "▦";
     const name = document.createElement("span"); name.textContent = f.rel;
-    const sz = document.createElement("span"); sz.className = "sz"; sz.textContent = f.is_dir ? "" : Math.max(1, Math.round(f.size / 1024)) + " KB";
+    name.title = f.rel + (f.status ? " — " + f.status : "");
+    const sz = document.createElement("span"); sz.className = "sz";
+    sz.textContent = f.is_dir ? "folder" : (f.size >= 1048576 ? (f.size / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(f.size / 1024)) + " KB") + (isSheet && !f.supported ? " · belum didukung" : "");
     b.append(icon, name, sz);
-    b.addEventListener("click", () => { if (!f.is_dir) xlOpenFile(ws.id, f.rel, null); });
+    b.addEventListener("click", () => {
+      if (f.is_dir) { showToast("Folder " + f.rel + " — file Excel di dalamnya sudah ikut terdaftar di daftar ini."); return; }
+      if (isSheet && !f.supported) { showToast(f.status || "Format ini belum didukung preview."); return; }
+      if (isSheet) xlOpenFile(ws.id, f.rel, null);
+      else showToast("File ini bukan Excel/CSV. Ubah filter ke Excel saja untuk fokus.");
+    });
     box.appendChild(b);
   }
   card.appendChild(box);
@@ -8537,6 +8567,7 @@ el("xlSummaryBtn").addEventListener("click", async () => {
     }
     if (s.kongsi && s.kongsi.length) lines.push("", "Analisis admin kongsi (lokal):", ...s.kongsi);
     out.textContent = lines.join("\n");
+    xlPaintChart(s.charts || []);
   } catch (e) { xlErr(e); }
 });
 el("xlBackupsBtn").addEventListener("click", async () => {
@@ -8586,7 +8617,13 @@ el("xlTrashBtn").addEventListener("click", async () => {
 el("wsPickBtn").addEventListener("click", async () => {
   try {
     const ws = await invoke("ws_pick_folder");
-    if (ws) { showToast("Workspace '" + ws.name + "' terdaftar read-only."); xlRefreshWorkspaces(); }
+    if (ws) {
+      showToast("Workspace '" + ws.name + "' terdaftar read-only. Memindai Excel di subfolder…");
+      await xlRefreshWorkspaces();
+      const cards = [...document.querySelectorAll(".wsCard")];
+      const card = cards[xlState.workspaces.findIndex(w => w.id === ws.id)] || cards[cards.length - 1];
+      if (card) await xlListFiles(ws, card);
+    }
   } catch (e) { xlErr(e); }
 });
 el("excelStopBtn").addEventListener("click", async () => {
@@ -8601,3 +8638,164 @@ el("excelBtn").addEventListener("click", async () => {
   xlRefreshWorkspaces();
 });
 el("excelClose").addEventListener("click", closePanels);
+
+
+// ---- v0.1.4 chart panel (native SVG, accessible, theme-aware) ----
+let xlCharts = [];
+const XL_CHART_COLORS = ["#38bdf8", "#2dd4bf", "#a3e635", "#f59e0b", "#fb7185", "#818cf8", "#f472b6", "#94a3b8"];
+function xlEsc(t) { return String(t).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function xlPaintChart(charts) {
+  xlCharts = charts || [];
+  const box = el("xlChartBox");
+  const type = el("xlChartType").value;
+  const series = xlCharts[0];
+  if (!series || !series.points || series.points.length < 2) { box.hidden = true; box.textContent = ""; return; }
+  const pts = series.points.slice(0, 12);
+  const max = Math.max(...pts.map(p => Math.abs(p.value)), 1);
+  const W = 640, H = 300, base = 252, top = 28;
+  let svg = "";
+  if (type === "pie") {
+    const total = pts.reduce((a, p) => a + Math.max(0, p.value), 0) || 1;
+    let ang = -Math.PI / 2;
+    pts.forEach((p, i) => {
+      const frac = Math.max(0, p.value) / total, sweep = frac * Math.PI * 2;
+      const x1 = 320 + 105 * Math.cos(ang), y1 = 150 + 105 * Math.sin(ang);
+      ang += sweep;
+      const x2 = 320 + 105 * Math.cos(ang), y2 = 150 + 105 * Math.sin(ang);
+      svg += `<path d="M320 150 L${x1.toFixed(1)} ${y1.toFixed(1)} A105 105 0 ${sweep > Math.PI ? 1 : 0} 1 ${x2.toFixed(1)} ${y2.toFixed(1)} Z" fill="${XL_CHART_COLORS[i % XL_CHART_COLORS.length]}"><title>${xlEsc(p.label)}: ${p.value.toLocaleString("id-ID")}</title></path>`;
+    });
+  } else if (type === "line") {
+    const step = pts.length > 1 ? 560 / (pts.length - 1) : 0;
+    const coords = pts.map((p, i) => [40 + i * step, base - (Math.abs(p.value) / max) * (base - top)]);
+    svg += `<line class="xlChartAxis" x1="32" y1="${base}" x2="612" y2="${base}"/>`;
+    svg += `<polyline class="xlChartLine" points="${coords.map(c => c.map(n => n.toFixed(1)).join(",")).join(" ")}"/>`;
+    coords.forEach((c, i) => {
+      svg += `<circle class="xlChartDot" cx="${c[0]}" cy="${c[1]}" r="4"><title>${xlEsc(pts[i].label)}: ${pts[i].value.toLocaleString("id-ID")}</title></circle>`;
+      svg += `<text class="xlChartLabel" x="${c[0]}" y="${base + 18}" text-anchor="middle">${xlEsc(String(pts[i].label).slice(0, 12))}</text>`;
+      svg += `<text class="xlChartValue" x="${c[0]}" y="${c[1] - 9}" text-anchor="middle">${pts[i].value.toLocaleString("id-ID")}</text>`;
+    });
+  } else {
+    const bw = Math.min(64, 560 / pts.length - 10);
+    svg += `<line class="xlChartAxis" x1="32" y1="${base}" x2="612" y2="${base}"/>`;
+    pts.forEach((p, i) => {
+      const x = 40 + i * (560 / pts.length), h = (Math.abs(p.value) / max) * (base - top);
+      svg += `<rect class="xlChartBar" x="${x}" y="${base - h}" width="${bw}" height="${h}" rx="5" fill="${XL_CHART_COLORS[i % XL_CHART_COLORS.length]}"><title>${xlEsc(p.label)}: ${p.value.toLocaleString("id-ID")}</title></rect>`;
+      svg += `<text class="xlChartLabel" x="${x + bw / 2}" y="${base + 18}" text-anchor="middle">${xlEsc(String(p.label).slice(0, 12))}</text>`;
+      svg += `<text class="xlChartValue" x="${x + bw / 2}" y="${base - h - 7}" text-anchor="middle">${p.value.toLocaleString("id-ID")}</text>`;
+    });
+  }
+  const legend = pts.map((p, i) => `<span><i style="background:${XL_CHART_COLORS[i % XL_CHART_COLORS.length]}"></i>${xlEsc(p.label)}: <b>${p.value.toLocaleString("id-ID")}</b></span>`).join("");
+  const table = `<details><summary>Data chart (tabel aksesibel)</summary><table class="xlGrid"><thead><tr><th>Grup</th><th>Nilai</th></tr></thead><tbody>${pts.map(p => `<tr><td>${xlEsc(p.label)}</td><td>${p.value.toLocaleString("id-ID")}</td></tr>`).join("")}</tbody></table></details>`;
+  box.hidden = false;
+  box.innerHTML = `<strong>${xlEsc(series.title || "Chart")} · ${type}</strong><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Chart ${type} ${xlEsc(series.title || "")}: ${pts.map(p => xlEsc(p.label) + " " + p.value).join(", ")}">${svg}</svg><div class="xlChartLegend">${legend}</div>${table}`;
+}
+el("xlChartType").addEventListener("change", () => xlPaintChart(xlCharts));
+
+// ---- v0.1.4 cleaning auto-apply (preview diff, per-change tick, undo) ----
+let xlCleaning = [];
+el("xlCleaningBtn").addEventListener("click", async () => {
+  const box = el("xlCleaningBox");
+  box.hidden = false; box.textContent = "Menganalisis cleaning…";
+  try {
+    xlCleaning = await invoke("xl_cleaning_preview", { id: xlState.wsId, rel: xlState.rel, sheet: xlState.sheet });
+    if (!xlCleaning.length) { box.textContent = "Tidak ada usulan cleaning. Data sudah rapi."; return; }
+    box.textContent = "";
+    const head = document.createElement("div");
+    head.innerHTML = `<strong>Cleaning preview — ${xlCleaning.length} perubahan</strong><div class="setHelp">Centang yang mau diterapkan. Backup wajib dibuat dulu; undo tersedia setelah apply.</div>`;
+    box.appendChild(head);
+    xlCleaning.forEach((c, i) => {
+      const row = document.createElement("label"); row.className = "xlCleanRow";
+      const tick = document.createElement("input"); tick.type = "checkbox"; tick.checked = true; tick.dataset.cleanIdx = String(i);
+      tick.setAttribute("aria-label", "Terapkan cleaning " + c.cell);
+      const body = document.createElement("span");
+      body.innerHTML = `<span class="xlCleanKind">${xlEsc(c.kind || "cleaning")}</span> <b>${xlEsc(c.sheet)}!${xlEsc(c.cell)}</b><br><code>'${xlEsc(c.old)}' → '${xlEsc(c.new)}'</code>`;
+      row.append(tick, body); box.appendChild(row);
+    });
+    const acts = document.createElement("div"); acts.className = "excelRow";
+    const apply = document.createElement("button"); apply.type = "button"; apply.className = "btnPrimary"; apply.textContent = "Terapkan yang dicentang (backup dulu)";
+    apply.addEventListener("click", async () => {
+      const chosen = [...box.querySelectorAll("input[data-clean-idx]:checked")].map(n => xlCleaning[Number(n.dataset.cleanIdx)]);
+      if (!chosen.length) { showToast("Tidak ada perubahan yang dicentang."); return; }
+      try {
+        const res = await invoke("xl_cleaning_apply", { id: xlState.wsId, rel: xlState.rel, sheet: xlState.sheet, changes: chosen });
+        box.innerHTML = `<strong>${chosen.length} cleaning diterapkan.</strong><div class="setHelp">Backup: ${xlEsc(res.backup_name)}</div>`;
+        const undo = document.createElement("button"); undo.type = "button"; undo.className = "btnGhost"; undo.textContent = "Undo cleaning (restore backup)";
+        undo.addEventListener("click", async () => {
+          try {
+            await invoke("xl_restore_backup", { id: xlState.wsId, rel: xlState.rel, backupName: res.backup_name });
+            showToast("Cleaning dibatalkan, backup dipulihkan.");
+            xlOpenFile(xlState.wsId, xlState.rel, xlState.sheet);
+          } catch (e) { xlErr(e); }
+        });
+        box.appendChild(undo);
+        showToast("Cleaning diterapkan. Backup: " + res.backup_name);
+        xlOpenFile(xlState.wsId, xlState.rel, xlState.sheet);
+      } catch (e) { xlErr(e); }
+    });
+    acts.appendChild(apply); box.appendChild(acts);
+  } catch (e) { box.textContent = ""; xlErr(e); }
+});
+
+// ---- v0.1.4 OCR lokal ----
+el("ocrPickBtn").addEventListener("click", async () => {
+  const out = el("ocrOut"), status = el("ocrStatus");
+  status.textContent = "Memilih gambar…";
+  try {
+    const r = await invoke("ocr_pick_and_read", { language: el("ocrLang").value || null });
+    if (!r) { status.textContent = "Dibatalkan."; return; }
+    out.hidden = false;
+    const fields = r.fields ? "\n\nField terstruktur:\n" + JSON.stringify(r.fields, null, 2) : "";
+    out.textContent = `File: ${r.file_name || "-"} · Engine: ${r.engine || "lokal"} · Bahasa: ${r.language || "profil Windows"} · Confidence: ${r.confidence == null ? "tidak disediakan engine" : r.confidence}\n\n${r.text || "(tidak ada teks terbaca)"}${fields}`;
+    status.textContent = "OCR selesai lokal.";
+  } catch (e) { status.textContent = ""; xlErr(e); }
+});
+invoke("ocr_status").then(st => {
+  if (st && st.available === false) el("ocrStatus").textContent = st.note || "OCR tidak tersedia di OS ini.";
+}).catch(() => {});
+
+// ---- v0.1.4 MCP consent GUI (per-call, deny/timeout = no execute) ----
+let mcpConsentCurrent = null;
+async function mcpConsentPoll() {
+  try {
+    const pending = await invoke("mcp_consent_list");
+    const box = el("mcpConsentBox");
+    if (pending && pending.length) {
+      box.hidden = false;
+      box.textContent = pending.length + " permintaan izin tool tulis MCP menunggu keputusan Papah.";
+      if (!mcpConsentCurrent) {
+        mcpConsentCurrent = pending[0];
+        el("mcpConsentBody").textContent = mcpConsentCurrent.summary || mcpConsentCurrent.tool;
+        el("mcpConsentPanel").hidden = false;
+        el("mcpConsentDeny").focus();
+      }
+    } else {
+      box.hidden = true;
+      if (mcpConsentCurrent) { mcpConsentCurrent = null; el("mcpConsentPanel").hidden = true; }
+    }
+  } catch {}
+}
+async function mcpConsentDecide(approve) {
+  if (!mcpConsentCurrent) return;
+  const id = mcpConsentCurrent.id;
+  mcpConsentCurrent = null;
+  el("mcpConsentPanel").hidden = true;
+  try {
+    await invoke("mcp_consent_decide", { id, approve });
+    showToast(approve ? "Diizinkan sekali." : "Ditolak. Tidak dieksekusi.");
+  } catch (e) { xlErr(e); }
+  mcpConsentPoll();
+}
+el("mcpConsentApprove").addEventListener("click", () => mcpConsentDecide(true));
+el("mcpConsentDeny").addEventListener("click", () => mcpConsentDecide(false));
+setInterval(mcpConsentPoll, 2000);
+mcpConsentPoll();
+
+el("wsRescanBtn").addEventListener("click", async () => {
+  await xlRefreshWorkspaces();
+  const ws = xlState.workspaces.find(w => w.id === xlState.wsId) || xlState.workspaces[0];
+  if (!ws) { showToast("Belum ada folder berizin. Pilih folder dulu."); return; }
+  const cards = [...document.querySelectorAll(".wsCard")];
+  const card = cards[xlState.workspaces.findIndex(w => w.id === ws.id)] || cards[0];
+  if (card) await xlListFiles(ws, card);
+});
+el("wsFileFilter").addEventListener("change", () => el("wsRescanBtn").click());
