@@ -1140,3 +1140,14 @@ body.excelOpen.xlHideSidebar .xlEdgeLeft{display:block;left:0;top:0;bottom:0;wid
 .xlDesktop.xlFocus .xlPreview{padding-top:8px}
 .xlDesktop.xlFocus .xlGridWrap{max-height:100%;min-height:0}
 @media (prefers-reduced-motion:reduce){#sidebar,#topbar{transition:none}}
+
+/* v0.1.10 Excel asli di dalam Lokana; pratinjau cadangan bukan tampilan utama */
+.xlExcelHost{order:3;flex:1;min-height:420px;border-radius:12px;background:#217346;color:#fff;display:flex;align-items:center;justify-content:center;text-align:center}
+.xlExcelHost[hidden]{display:none}
+.xlExcelHostMsg{display:flex;flex-direction:column;gap:6px;padding:24px}
+.xlExcelHostMsg strong{font-size:20px}.xlExcelHostMsg span{opacity:.92}
+.excelMain.xlEmbedded .xlSheetTabs,.excelMain.xlEmbedded .xlFormulaBar,.excelMain.xlEmbedded #xlGridWrap,.excelMain.xlEmbedded .xlSaveRow,.excelMain.xlEmbedded .xlTools,.excelMain.xlEmbedded #xlWelcome{display:none!important}
+.excelMain.xlEmbedded .xlPreview{padding:10px}
+.excelMain.xlEmbedded .xlExcelHost{min-height:calc(100vh - 250px)}
+.excelMain.xlFocus.xlEmbedded .xlExcelHost{min-height:calc(100vh - 90px)}
+@media (prefers-reduced-motion:reduce){.xlExcelHost{transition:none}}
