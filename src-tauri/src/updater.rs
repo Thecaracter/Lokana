@@ -8,7 +8,7 @@
 
 use serde::Serialize;
 use std::io::Write;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
@@ -36,7 +36,7 @@ struct Progress {
 }
 
 struct Pending {
-    update: Update,
+    update: Arc<Update>,
     bytes: Option<Vec<u8>>,
 }
 
@@ -44,7 +44,7 @@ struct Inner {
     pending: Option<Pending>,
     downloading: bool,
     paused: bool,
-    abort: Option<tauri::async_runtime::AbortHandle>,
+    abort: Option<tauri::async_runtime::JoinHandle<()>>,
     last_error: String,
     log: Vec<String>,
 }
@@ -157,7 +157,7 @@ pub async fn update_check(app: AppHandle) -> Result<UpdateInfo, String> {
             };
             log_line(&app, &format!("available v{} target {}", info.version, info.target));
             let mut g = inner().lock().unwrap();
-            g.pending = Some(Pending { update, bytes: None });
+            g.pending = Some(Pending { update: Arc::new(update), bytes: None });
             g.paused = false;
             g.last_error.clear();
             Ok(info)
@@ -190,16 +190,17 @@ pub fn update_download(app: AppHandle) -> Result<(), String> {
         if g.downloading {
             return Err("Unduhan update sudah berjalan.".into());
         }
-        match g.pending.take() {
+        match g.pending.as_mut() {
             Some(p) => {
                 g.downloading = true;
                 g.paused = false;
-                p
+                p.bytes = None;
+                p.update.clone()
             }
             None => return Err("Belum ada update yang dicek.".into()),
         }
     };
-    let Pending { update, .. } = pending;
+    let update = pending;
     let version = update.version.clone();
     log_line(&app, &format!("download v{version} started"));
     emit(&app, "downloading", 0, 0, 0, "Mengunduh update di latar belakang…");
@@ -262,7 +263,7 @@ pub fn update_download(app: AppHandle) -> Result<(), String> {
             }
         }
     });
-    inner().lock().unwrap().abort = Some(handle.abort_handle());
+    inner().lock().unwrap().abort = Some(handle);
     Ok(())
 }
 
@@ -273,8 +274,12 @@ pub fn update_cancel(app: AppHandle, pause: bool) -> Result<(), String> {
         return Err("Tidak ada unduhan update yang berjalan.".into());
     }
     g.paused = pause;
-    if let Some(abort) = g.abort.take() {
-        abort.abort();
+    g.downloading = false;
+    if let Some(p) = g.pending.as_mut() {
+        p.bytes = None;
+    }
+    if let Some(handle) = g.abort.take() {
+        handle.abort();
     }
     drop(g);
     log_line(&app, if pause { "download paused by user" } else { "download cancelled by user" });
