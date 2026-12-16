@@ -8416,6 +8416,8 @@ function xlPaintButtons() {
   const hasFile = !!xlState.rel;
   const hasEdits = xlState.edits.size > 0;
   el("xlSummaryBtn").disabled = !hasFile;
+  el("xlExternalBtn").disabled = !hasFile;
+  el("xlComEditBtn").disabled = !hasFile || !xlState.sel;
   el("xlCleaningBtn").disabled = !hasFile;
   el("xlBackupsBtn").disabled = !xlState.wsId;
   el("xlTrashBtn").disabled = !xlState.wsId;
@@ -9106,4 +9108,28 @@ el("wsFileSearch").addEventListener("input", () => {
   const ws = xlState.workspaces.find(w => w.id === xlState.wsId) || xlState.workspaces[0];
   const card = ws && document.querySelector('[data-ws-id="' + ws.id + '"]');
   if (ws && card && xlState.files) xlListFiles(ws, card);
+});
+
+
+// v0.1.8 real Excel: open externally + COM write, Lokana grid stays in control
+el("xlExternalBtn").addEventListener("click", async () => {
+  try { showToast(await invoke("xl_open_external", { id: xlState.wsId, rel: xlState.rel })); }
+  catch (e) { xlErr(e); }
+});
+el("xlComEditBtn").addEventListener("click", () => {
+  if (!xlState.sel) { showToast("Pilih kotak dulu."); return; }
+  openConfirm({
+    title: "Tulis lewat Excel asli?",
+    body: "Lokana meminta Microsoft Excel asli menulis " + xlState.sel + " lalu menyimpan. Backup dibuat dulu dan dicatat di audit.",
+    okLabel: "Tulis via Excel",
+    returnTo: excelPanel,
+    onOk: async () => {
+      const res = await invoke("xl_excel_com_edit", {
+        id: xlState.wsId, rel: xlState.rel, sheet: xlState.sheet,
+        cell: xlState.sel, value: el("xlFormulaInput").value,
+      });
+      showToast("Excel asli menulis " + xlState.sel + ". Backup: " + res.backup_name);
+      xlOpenFile(xlState.wsId, xlState.rel, xlState.sheet);
+    },
+  });
 });

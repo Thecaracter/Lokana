@@ -1098,6 +1098,106 @@ pub fn xl_open(
     Ok(out)
 }
 
+/// v0.1.8: buka file terizin di Microsoft Excel asli (aplikasi default
+/// Windows untuk spreadsheet). Ini BUKAN embedding OLE dan bukan iframe:
+/// Excel asli berjalan sebagai aplikasi Windows sendiri, sementara grid
+/// Lokana tetap terkontrol penuh oleh Lokana/agent/MCP.
+#[tauri::command]
+pub fn xl_open_external(app: AppHandle, id: String, rel: String) -> Result<String, String> {
+    let ws = get_workspace(&app, &id, "read")?;
+    let target = resolve_in_root(Path::new(&ws.path), &rel)?;
+    if !target.is_file() { return Err("File tidak ditemukan.".into()); }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", &target.to_string_lossy()])
+            .spawn()
+            .map_err(|e| format!("Gagal membuka Excel asli: {e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open").arg(&target).spawn()
+            .map_err(|e| format!("Gagal membuka aplikasi spreadsheet: {e}"))?;
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open").arg(&target).spawn()
+            .map_err(|e| format!("Gagal membuka aplikasi spreadsheet: {e}"))?;
+    }
+    audit(&app, &ws.name, "excel_open_external", &rel, "opened in desktop spreadsheet app");
+    Ok("File dibuka di Excel/aplikasi spreadsheet asli. Grid Lokana tetap bisa mengontrol cell/range/formula.".into())
+}
+
+/// v0.1.8 COM Automation control: Lokana meminta Excel asli (bila
+/// terpasang di Windows) menulis satu cell/range A1 lalu menyimpan.
+/// Nilai diteruskan lewat environment variable, bukan disisipkan ke
+/// skrip, untuk menghindari injeksi. Backup dibuat dulu, izin edit
+/// wajib, audit dicatat. Bila Excel/COM tidak tersedia, error jelas
+/// dan grid Lokana tetap menjadi jalur terkontrol penuh.
+#[tauri::command]
+pub fn xl_excel_com_edit(
+    app: AppHandle,
+    id: String,
+    rel: String,
+    sheet: String,
+    cell: String,
+    value: String,
+) -> Result<ApplyResult, String> {
+    let ws = get_workspace(&app, &id, "edit")?;
+    let target = resolve_in_root(Path::new(&ws.path), &rel)?;
+    let (col, row) = parse_cell_ref(&cell)?;
+    let cell_ref = format!("{}{}", col_name(col), row);
+    if value.len() > 8000 { return Err("Nilai cell terlalu panjang.".into()); }
+    if sheet.len() > 128 || sheet.chars().any(|c| c.is_control()) {
+        return Err("Nama sheet tidak valid.".into());
+    }
+    let edits = vec![CellEdit { cell: cell_ref.clone(), value: value.clone() }];
+    let diff = diff_edits(&target, &sheet, &edits)?;
+    let backups = backup_dir(&app, &ws.id)?;
+    std::fs::create_dir_all(&backups).map_err(|e| e.to_string())?;
+    let base = target.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "workbook.xlsx".into());
+    let backup_name = format!("{}__{}", now_ms(), base);
+    std::fs::copy(&target, backups.join(&backup_name)).map_err(|e| format!("Gagal membuat backup: {e}"))?;
+
+    #[cfg(target_os = "windows")]
+    {
+        let script = r#"
+$ErrorActionPreference = 'Stop'
+$excel = New-Object -ComObject Excel.Application
+$excel.Visible = $true
+$excel.DisplayAlerts = $false
+$wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH)
+$ws = $wb.Worksheets.Item($env:LOKANA_XL_SHEET)
+$range = $ws.Range($env:LOKANA_XL_CELL)
+if ($env:LOKANA_XL_VALUE.StartsWith('=')) { $range.Formula = $env:LOKANA_XL_VALUE }
+else { $range.Value2 = $env:LOKANA_XL_VALUE }
+$wb.Save()
+"#;
+        let out = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .env("LOKANA_XL_PATH", &target)
+            .env("LOKANA_XL_SHEET", &sheet)
+            .env("LOKANA_XL_CELL", &cell_ref)
+            .env("LOKANA_XL_VALUE", &value)
+            .output()
+            .map_err(|e| format!("Gagal menjalankan COM Automation Excel: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "Excel asli/COM tidak bisa mengedit (backup aman {backup_name}): {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        return Err("Kontrol COM Excel asli hanya tersedia di Windows dengan Microsoft Excel terpasang. Gunakan grid Lokana yang terkontrol penuh.".into());
+    }
+    invalidate_excel_cache(&target);
+    audit(&app, &ws.name, "excel_com_edit", &rel,
+          &format!("sheet {sheet} cell {cell_ref} via Excel COM, backup {backup_name}"));
+    Ok(ApplyResult { diff, backup_name })
+}
+
 fn diff_edits(path: &Path, sheet_name: &str, edits: &[CellEdit]) -> Result<Vec<CellDiff>, String> {
     let book = umya_spreadsheet::reader::xlsx::read(path).map_err(|e| format!("Gagal membuka Excel: {e:?}"))?;
     let sheet = book.sheet_by_name(sheet_name).map_err(|_| format!("Sheet '{sheet_name}' tidak ditemukan."))?;

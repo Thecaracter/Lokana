@@ -297,3 +297,16 @@ assert.ok(css.includes("table.xlGrid td.inRange") && css.includes(".xlSheetTabs{
 assert.ok(existsSync("docs/REVIEW-v0.1.8.md") && existsSync("docs/RELEASE-NOTES-v0.1.8.md"));
 assert.ok(existsSync("docs/preview-excel-desktop-v0.1.8.html"));
 console.log("v0.1.8 Excel desktop hideable chrome tests OK");
+
+// v0.1.8 control proof: UI + agent/MCP + real Excel COM, not iframe/screenshot
+assert.ok(html.includes('id="xlExternalBtn"') && html.includes("Buka di Excel asli"));
+assert.ok(html.includes('id="xlComEditBtn"') && html.includes("Tulis via Excel asli"));
+assert.ok(js.includes('invoke("xl_open_external"') && js.includes('invoke("xl_excel_com_edit"'));
+assert.ok(js.includes("function xlSelectCell") && js.includes('invoke("xl_preview_edit"') && js.includes('invoke("xl_apply_edit"'));
+assert.ok(wsRs.includes("pub fn xl_open_external") && wsRs.includes("pub fn xl_excel_com_edit"));
+assert.ok(wsRs.includes("Excel.Application") && wsRs.includes("Range($env:LOKANA_XL_CELL)"));
+assert.ok(wsRs.includes("LOKANA_XL_VALUE") && wsRs.includes("excel_com_edit"));
+assert.ok(agentRs.includes("excel_read_range") && agentRs.includes("excel_propose_edit") && agentRs.includes("excel_apply_edit"));
+assert.ok(mcpRs.includes("excel_read_range") && mcpRs.includes("excel_apply_edit"));
+assert.ok(!html.includes("<iframe") || !html.toLowerCase().includes("excel"), "Excel must not be an uncontrolled iframe");
+console.log("v0.1.8 Excel control proof tests OK");

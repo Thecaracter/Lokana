@@ -25,3 +25,13 @@ design-taste, frontend-design, taste-accessibility, taste-ux-copy, taste-design-
 - Installer belum Authenticode code-signed; SmartScreen mungkin muncul.
 - ARM64 belum diuji perangkat ARM asli.
 - Nama Lokana belum clearance merek/domain.
+
+## Excel asli dan kontrol Lokana
+Riset resmi:
+- COM Automation: Microsoft Learn Range.Value dan Range.Formula membuktikan Excel asli bisa dibaca/ditulis cell/range/formula dari aplikasi Windows lain. Dipakai untuk tombol Tulis via Excel asli, dengan izin edit, backup, audit, nilai lewat environment variable.
+- Office JS: Excel.Range values/formulas kuat, tetapi hanya berjalan di dalam add-in yang dimuat Excel; bukan cara menanam Excel ke Lokana.
+- OLE embedding: teknologi container lama MFC, dokumentasi tidak lagi dikembangkan; berisiko keamanan/kompatibilitas dan tidak dipilih.
+- Excel Web/WebView2: butuh akun/cloud dan file online; kontrol lokal file pengguna tidak setara dan tidak dipilih sebagai jalur utama.
+- LibreOffice UNO: bisa kontrol cell/formula, tetapi butuh LibreOffice terpasang dan bukan Microsoft Excel; fallback masa depan, bukan klaim Excel asli.
+
+Keputusan jujur: grid Lokana adalah grid Excel-like terkontrol penuh oleh Lokana/agent/MCP, bukan Excel asli tertanam dan bukan iframe/screenshot. Tombol Buka di Excel asli membuka file terizin di aplikasi spreadsheet desktop. Tombol Tulis via Excel asli memakai COM Automation bila Excel terpasang di Windows. Agent/MCP tetap membaca range, mengusulkan edit, menerapkan edit dengan izin/consent, preview diff, backup, dan audit.
