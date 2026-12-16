@@ -8416,7 +8416,9 @@ function xlPaintButtons() {
   const hasFile = !!xlState.rel;
   const hasEdits = xlState.edits.size > 0;
   el("xlSummaryBtn").disabled = !hasFile;
-  el("xlExternalBtn").disabled = !hasFile;
+  el("xlEmbedBtn").disabled = !hasFile;
+  el("xlEmbedDetachBtn").disabled = !(window.__xlEmbedded);
+  el("xlEmbedCloseBtn").disabled = !(window.__xlEmbedded);
   el("xlComEditBtn").disabled = !hasFile || !xlState.sel;
   el("xlComChartBtn").disabled = !hasFile;
   el("xlComPivotBtn").disabled = !hasFile;
@@ -8590,6 +8592,7 @@ async function xlOpenFile(wsId, rel, sheet) {
     xlState.preview = preview; xlState.sheet = preview.sheet;
     el("xlFileName").textContent = rel + " · sheet " + preview.sheet + " · " + preview.max_row + " baris × " + preview.max_col + " kolom" + (preview.truncated ? " (preview dipotong, pakai pencarian/range)" : "");
     xlPaintSheetTabs(); xlPaintGrid(); xlStatusUpdate();
+    if (typeof xlEmbedOpen === "function") xlEmbedOpen(false);
   } catch (e) { xlErr(e); }
   xlPaintButtons();
 }
@@ -8621,6 +8624,7 @@ function xlApplyView() {
   const fb = el("xlFocusBtn"); if (fb) fb.setAttribute("aria-pressed", xlView.focus ? "true" : "false");
   const z = el("xlZoom"); if (z) z.value = String(xlView.zoom || 100);
   const zl = el("xlZoomLabel"); if (zl) zl.textContent = (xlView.zoom || 100) + "%";
+  if (typeof xlEmbedSync === "function") requestAnimationFrame(() => xlEmbedSync(false));
 }
 function xlToggleView(key) { xlView[key] = !xlView[key]; xlViewSave(); xlApplyView(); }
 document.querySelectorAll("[data-xl-view]").forEach(b => b.addEventListener("click", () => xlToggleView(b.dataset.xlView)));
@@ -8935,6 +8939,7 @@ async function showExcelMain() {
   el("welcome").style.display = "none";
   el("activeName").textContent = "Excel";
   paintExcelMainState(); xlApplyView();
+  if (typeof xlEmbedSync === "function") xlEmbedSync(false);
   await invoke("set_services_parked", { parked: true }).catch(() => {});
   xlRecentRender();
   xlRefreshWorkspaces(true);
@@ -8943,6 +8948,7 @@ async function showExcelMain() {
 async function hideExcelMain(restoreService = true) {
   if (!excelMainOpen) return;
   excelMainOpen = false;
+  if (typeof xlEmbedSync === "function") xlEmbedSync(true);
   excelPanel.hidden = true;
   document.body.classList.remove("xlHideHeader", "xlHideSidebar", "xlPeekHeader", "xlPeekSidebar");
   const _r = el("xlChromeRestore"); if (_r) _r.hidden = true;
@@ -9132,11 +9138,7 @@ el("wsFileSearch").addEventListener("input", () => {
 });
 
 
-// v0.1.8 real Excel: open externally + COM write, Lokana grid stays in control
-el("xlExternalBtn").addEventListener("click", async () => {
-  try { showToast(await invoke("xl_open_external", { id: xlState.wsId, rel: xlState.rel })); }
-  catch (e) { xlErr(e); }
-});
+// v0.2.0: Excel asli di dalam Lokana (modul embed di bawah) + COM write
 el("xlComEditBtn").addEventListener("click", () => {
   if (!xlState.sel) { showToast("Pilih kotak dulu."); return; }
   openConfirm({
@@ -9182,3 +9184,99 @@ function xlComAction(action, label) {
 }
 el("xlComChartBtn").addEventListener("click", () => xlComAction("chart", "Grafik"));
 el("xlComPivotBtn").addEventListener("click", () => xlComAction("pivot_refresh", "Refresh pivot"));
+
+
+// ---- v0.2.0 Microsoft Excel ASLI di dalam Lokana ----
+// Tengah: jendela Excel asli ditempel backend pada rect host ini.
+// Sidebar Muse tetap bisa dibuka; rect Excel menyusut menyisakan
+// ruang drawer Muse. Pratinjau cadangan hanya fallback, bukan utama.
+window.__xlEmbedded = false;
+let xlEmbedBusy = false;
+let xlEmbedLastRect = "";
+function xlEmbedRect() {
+  const host = el("xlExcelHost");
+  const r = host.getBoundingClientRect();
+  let w = r.width;
+  // Sisakan ruang sidebar Muse (agentPanel) bila terbuka di kanan.
+  const agent = el("agentPanel");
+  if (agent && !agent.hidden) {
+    const a = agent.getBoundingClientRect();
+    if (a.left < r.right && a.right > r.left) w = Math.max(320, a.left - r.left - 8);
+  }
+  return { x: r.left, y: r.top, w, h: r.height, scale: window.devicePixelRatio || 1 };
+}
+function xlEmbedModalOpen() {
+  return [...document.querySelectorAll(".picker")].some(n => !n.hidden)
+    || !el("scrim").hidden;
+}
+async function xlEmbedSync(forceHide) {
+  if (!window.__xlEmbedded) return;
+  const visible = !forceHide && excelMainOpen && !excelPanel.hidden && !xlEmbedModalOpen();
+  const rect = xlEmbedRect();
+  const key = JSON.stringify([rect, visible]);
+  if (key === xlEmbedLastRect) return;
+  xlEmbedLastRect = key;
+  try { await invoke("xl_excel_embed_resize", { rect, visible }); } catch (_) {}
+}
+async function xlEmbedOpen(manual) {
+  if (!xlState.wsId || !xlState.rel || xlEmbedBusy) return;
+  xlEmbedBusy = true;
+  const host = el("xlExcelHost");
+  host.hidden = false;
+  el("xlEmbedStatus").textContent = "Membuka Microsoft Excel asli di dalam Lokana…";
+  try {
+    const st = await invoke("xl_excel_embed_open", {
+      id: xlState.wsId, rel: xlState.rel, rect: xlEmbedRect(),
+    });
+    window.__xlEmbedded = !!st.embedded;
+    excelPanel.classList.toggle("xlEmbedded", window.__xlEmbedded);
+    el("xlEmbedStatus").textContent = st.detail;
+    xlEmbedLastRect = "";
+    xlEmbedSync(false);
+    if (manual) showToast(st.detail);
+  } catch (e) {
+    window.__xlEmbedded = false;
+    excelPanel.classList.remove("xlEmbedded");
+    host.hidden = true;
+    showToast("Excel asli tidak bisa ditempel: " + e + " Pratinjau cadangan ditampilkan.");
+  } finally {
+    xlEmbedBusy = false;
+    xlPaintButtons();
+  }
+}
+el("xlEmbedBtn").addEventListener("click", () => xlEmbedOpen(true));
+el("xlEmbedDetachBtn").addEventListener("click", async () => {
+  try {
+    await invoke("xl_excel_embed_detach");
+    window.__xlEmbedded = false;
+    excelPanel.classList.remove("xlEmbedded");
+    el("xlExcelHost").hidden = true;
+    showToast("Excel dilepas jadi jendela normal.");
+  } catch (e) { xlErr(e); }
+  xlPaintButtons();
+});
+el("xlEmbedCloseBtn").addEventListener("click", async () => {
+  try {
+    await invoke("xl_excel_embed_close");
+    showToast("Excel ditutup. Bila ada perubahan, Excel bertanya simpan dulu.");
+  } catch (e) { xlErr(e); }
+});
+el("xlCopilotBtn").addEventListener("click", () => {
+  // Sidebar Muse tetap ada di samping Excel asli; rect menyusut.
+  el("agentBtn").click();
+  setTimeout(() => xlEmbedSync(false), 180);
+});
+window.addEventListener("resize", () => xlEmbedSync(false));
+if (window.ResizeObserver) {
+  new ResizeObserver(() => xlEmbedSync(false)).observe(el("xlExcelHost"));
+}
+setInterval(() => xlEmbedSync(false), 450);
+try {
+  window.__TAURI__.event.listen("xl-excel-embed-closed", () => {
+    window.__xlEmbedded = false;
+    excelPanel.classList.remove("xlEmbedded");
+    el("xlExcelHost").hidden = true;
+    xlPaintButtons();
+    showToast("Excel asli ditutup. Pratinjau cadangan ditampilkan.");
+  });
+} catch (_) {}

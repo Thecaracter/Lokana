@@ -97,9 +97,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.1.9");
-assert.equal(tauriConf.version, "0.1.9");
-assert.ok(cargoToml.includes('version = "0.1.9"'));
+assert.equal(pkg.version, "0.2.0");
+assert.equal(tauriConf.version, "0.2.0");
+assert.ok(cargoToml.includes('version = "0.2.0"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -255,7 +255,7 @@ console.log("multi pick + recent files OK");
 assert.ok(html.includes('id="excelSideBtn"') && html.includes('aria-label="Buka Excel"'));
 assert.ok(html.includes('id="excelPanel" class="excelMain'));
 assert.ok(!html.includes('id="excelPanel" class="drawer'));
-assert.ok(html.includes('Buka, edit, dan simpan file Excel di sini.'));
+assert.ok(html.includes('Microsoft Excel asli terbuka di dalam Lokana'));
 for (const label of ["Buka file","Pilih folder","Cari file","Simpan","Backup","Analisis","Kembali ke chat","Mau membuka file apa?","Tarik file ke sini juga bisa.","Detail teknis","Alat lain"]) {
   assert.ok(html.includes(label), "simple Excel label missing " + label);
 }
@@ -299,9 +299,9 @@ assert.ok(existsSync("docs/preview-excel-desktop-v0.1.8.html"));
 console.log("v0.1.8 Excel desktop hideable chrome tests OK");
 
 // v0.1.8 control proof: UI + agent/MCP + real Excel COM, not iframe/screenshot
-assert.ok(html.includes('id="xlExternalBtn"') && html.includes("Buka di Excel asli"));
+assert.ok(html.includes('id="xlEmbedBtn"') && html.includes("Excel asli di Lokana"));
 assert.ok(html.includes('id="xlComEditBtn"') && html.includes("Tulis via Excel asli"));
-assert.ok(js.includes('invoke("xl_open_external"') && js.includes('invoke("xl_excel_com_edit"'));
+assert.ok(js.includes('invoke("xl_excel_embed_open"') && js.includes('invoke("xl_excel_com_edit"'));
 assert.ok(js.includes("function xlSelectCell") && js.includes('invoke("xl_preview_edit"') && js.includes('invoke("xl_apply_edit"'));
 assert.ok(wsRs.includes("pub fn xl_open_external") && wsRs.includes("pub fn xl_excel_com_edit"));
 assert.ok(wsRs.includes("Excel.Application") && wsRs.includes("Range($env:LOKANA_XL_CELL)"));
@@ -338,3 +338,21 @@ assert.ok(html.includes('id="xlExcelStatusBtn"') && html.includes('id="xlComChar
 assert.ok(js.includes('invoke("xl_excel_status")') && js.includes('invoke("xl_excel_com_action"'));
 assert.ok(libRs.includes("workspace::xl_excel_status") && libRs.includes("workspace::xl_excel_com_action"));
 console.log("v0.1.9 deep real-Excel COM tests OK");
+
+// v0.1.9 Excel ASLI di dalam Lokana + sidebar Muse tetap
+assert.ok(html.includes('id="xlEmbedBtn"') && html.includes("Excel asli di Lokana"));
+assert.ok(html.includes('id="xlExcelHost"') && html.includes("Microsoft Excel asli di dalam Lokana"));
+assert.ok(html.includes('id="xlCopilotBtn"') && html.includes("sidebar Muse"));
+assert.ok(html.includes("Pratinjau cadangan Lokana") && !html.includes('aria-label="Grid Excel'));
+assert.ok(js.includes('invoke("xl_excel_embed_open"') && js.includes('invoke("xl_excel_embed_resize"'));
+assert.ok(js.includes('invoke("xl_excel_embed_detach"') && js.includes('invoke("xl_excel_embed_close"'));
+assert.ok(js.includes("function xlEmbedOpen") && js.includes("function xlEmbedSync") && js.includes("xlEmbedRect"));
+assert.ok(js.includes("agentPanel") && js.includes("Sisakan ruang sidebar Muse"));
+assert.ok(js.includes("xl-excel-embed-closed") && js.includes("Pratinjau cadangan ditampilkan"));
+assert.ok(wsRs.includes("pub fn xl_excel_embed_open") && wsRs.includes("GWLP_HWNDPARENT"));
+assert.ok(wsRs.includes("WS_CAPTION") && wsRs.includes("embed_monitor") && wsRs.includes("$excel.Hwnd"));
+assert.ok(libRs.includes("workspace::xl_excel_embed_open") && libRs.includes("workspace::xl_excel_embed_status"));
+assert.ok(css.includes(".xlExcelHost{") && css.includes(".excelMain.xlEmbedded #xlGridWrap"));
+assert.ok(existsSync("docs/REVIEW-v0.1.9.md") && existsSync("docs/RELEASE-NOTES-v0.1.9.md"));
+assert.ok(existsSync("docs/preview-excel-embed-v0.2.0.html"));
+console.log("v0.2.0 real Excel embedded in Lokana tests OK");

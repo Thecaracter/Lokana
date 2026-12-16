@@ -1333,6 +1333,308 @@ if ($action -eq 'sheets') {
     Ok(if backup_name.is_empty() { out } else { format!("{out} (backup {backup_name})") })
 }
 
+// ---- v0.2.0: Microsoft Excel ASLI di dalam pane tengah Lokana ----
+//
+// Riset (docs/REVIEW-v0.2.0.md): SetParent cross-process + WS_CHILD
+// membuat Excel modern crash/readonly (parent & child wajib satu
+// proses), OLE embedding deprecated sejak Office 2010. Jalur stabil:
+// Excel asli berjalan sebagai prosesnya sendiri dengan fitur penuh,
+// jendelanya dibuat borderless, dimiliki (owned) jendela Lokana, dan
+// ditempel persis pada rect pane tengah — mengikuti move/resize/
+// minimize Lokana seperti WhatsApp Web di dalam Lokana. Ini bukan
+// redirect dan bukan grid buatan; grid hanya fallback bila Excel
+// tidak terpasang/gagal ditempel. Kontrol COM tetap lewat
+// xl_excel_com_action/xl_excel_com_edit (izin, backup, audit).
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub struct EmbedRect { pub x: f64, pub y: f64, pub w: f64, pub h: f64, pub scale: f64 }
+
+#[derive(Serialize, Clone)]
+pub struct ExcelEmbedStatus {
+    pub embedded: bool,
+    pub visible: bool,
+    pub path: String,
+    pub detail: String,
+}
+
+#[derive(Clone)]
+struct EmbedState {
+    excel_hwnd: isize,
+    owner_hwnd: isize,
+    orig_style: isize,
+    orig_ex_style: isize,
+    rect: EmbedRect,
+    visible: bool,
+    path: String,
+}
+
+fn embed_state() -> &'static Mutex<Option<EmbedState>> {
+    static STATE: OnceLock<Mutex<Option<EmbedState>>> = OnceLock::new();
+    STATE.get_or_init(|| Mutex::new(None))
+}
+
+fn embed_status_of(st: &Option<EmbedState>) -> ExcelEmbedStatus {
+    match st {
+        Some(s) => ExcelEmbedStatus { embedded: true, visible: s.visible, path: s.path.clone(),
+            detail: "Microsoft Excel asli terbuka di dalam Lokana (fitur penuh Excel, dikontrol Lokana lewat COM).".into() },
+        None => ExcelEmbedStatus { embedded: false, visible: false, path: String::new(),
+            detail: "Excel asli belum ditempel di Lokana. Grid Lokana adalah fallback.".into() },
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod embed_win {
+    use super::EmbedRect;
+    use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
+    use windows::Win32::UI::WindowsAndMessaging::*;
+
+    pub fn hwnd(raw: isize) -> HWND { HWND(raw as *mut std::ffi::c_void) }
+    pub fn alive(raw: isize) -> bool { raw != 0 && unsafe { IsWindow(Some(hwnd(raw))).as_bool() } }
+    pub fn owner_usable(raw: isize) -> bool {
+        alive(raw) && unsafe { IsWindowVisible(hwnd(raw)).as_bool() && !IsIconic(hwnd(raw)).as_bool() }
+    }
+    #[cfg(target_pointer_width = "64")]
+    fn get_long(raw: isize, idx: WINDOW_LONG_PTR_INDEX) -> isize {
+        unsafe { GetWindowLongPtrW(hwnd(raw), idx) }
+    }
+    #[cfg(target_pointer_width = "32")]
+    fn get_long(raw: isize, idx: WINDOW_LONG_PTR_INDEX) -> isize {
+        unsafe { GetWindowLongW(hwnd(raw), idx) as isize }
+    }
+    #[cfg(target_pointer_width = "64")]
+    fn set_long(raw: isize, idx: WINDOW_LONG_PTR_INDEX, val: isize) {
+        unsafe { SetWindowLongPtrW(hwnd(raw), idx, val); }
+    }
+    #[cfg(target_pointer_width = "32")]
+    fn set_long(raw: isize, idx: WINDOW_LONG_PTR_INDEX, val: isize) {
+        unsafe { SetWindowLongW(hwnd(raw), idx, val as i32); }
+    }
+    pub fn style(raw: isize) -> isize { get_long(raw, GWL_STYLE) }
+    pub fn ex_style(raw: isize) -> isize { get_long(raw, GWL_EXSTYLE) }
+
+    /// Strip caption/border, own the Excel window by Lokana, and glue
+    /// it to the pane rect (CSS px relative to the Lokana client area).
+    pub fn glue(excel: isize, owner: isize, rect: EmbedRect, show: bool) {
+        unsafe {
+            let ex = hwnd(excel);
+            let strip = (WS_CAPTION.0 | WS_THICKFRAME.0 | WS_SYSMENU.0
+                | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0) as isize;
+            let cur = get_long(excel, GWL_STYLE);
+            set_long(excel, GWL_STYLE, (cur & !strip) | WS_POPUP.0 as isize);
+            // Owned window: always above Lokana, hidden/minimized with it.
+            set_long(excel, GWLP_HWNDPARENT, owner);
+            let mut origin = POINT { x: 0, y: 0 };
+            let _ = ClientToScreen(hwnd(owner), &mut origin);
+            let s = if rect.scale > 0.0 { rect.scale } else { 1.0 };
+            let x = origin.x + (rect.x * s).round() as i32;
+            let y = origin.y + (rect.y * s).round() as i32;
+            let w = ((rect.w * s).round() as i32).max(200);
+            let h = ((rect.h * s).round() as i32).max(200);
+            let flags = SWP_FRAMECHANGED | SWP_NOACTIVATE
+                | if show { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
+            let _ = SetWindowPos(ex, Some(HWND_TOP), x, y, w, h, flags);
+        }
+    }
+    pub fn show(raw: isize, visible: bool) {
+        unsafe { let _ = ShowWindow(hwnd(raw), if visible { SW_SHOW } else { SW_HIDE }); }
+    }
+    pub fn focus(raw: isize) { unsafe { let _ = SetForegroundWindow(hwnd(raw)); } }
+    pub fn restore(raw: isize, orig_style: isize, orig_ex: isize) {
+        unsafe {
+            let ex = hwnd(raw);
+            set_long(raw, GWLP_HWNDPARENT, 0);
+            set_long(raw, GWL_STYLE, orig_style);
+            set_long(raw, GWL_EXSTYLE, orig_ex);
+            let _ = SetWindowPos(ex, None, 80, 80, 1280, 820,
+                SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_NOZORDER);
+            let _ = SetForegroundWindow(ex);
+        }
+    }
+    pub fn close(raw: isize) {
+        unsafe { let _ = PostMessageW(Some(hwnd(raw)), WM_CLOSE, WPARAM(0), LPARAM(0)); }
+    }
+}
+
+fn embed_monitor(app: AppHandle, excel_hwnd: isize) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        let snapshot = { embed_state().lock().unwrap().clone() };
+        let Some(st) = snapshot else { return };
+        if st.excel_hwnd != excel_hwnd { return; }
+        #[cfg(target_os = "windows")]
+        {
+            if !embed_win::alive(st.excel_hwnd) {
+                *embed_state().lock().unwrap() = None;
+                use tauri::Emitter;
+                let _ = app.emit("xl-excel-embed-closed", st.path.clone());
+                return;
+            }
+            if st.visible && embed_win::owner_usable(st.owner_hwnd) {
+                embed_win::glue(st.excel_hwnd, st.owner_hwnd, st.rect, true);
+            } else {
+                embed_win::show(st.excel_hwnd, false);
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        { let _ = &app; return; }
+    });
+}
+
+#[tauri::command]
+pub fn xl_excel_embed_open(
+    app: AppHandle, id: String, rel: String, rect: EmbedRect,
+) -> Result<ExcelEmbedStatus, String> {
+    let ws = get_workspace(&app, &id, "read")?;
+    let target = resolve_in_root(Path::new(&ws.path), &rel)?;
+    if !target.is_file() { return Err("File tidak ditemukan.".into()); }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = rect;
+        return Err("Excel asli di dalam Lokana hanya tersedia di Windows dengan Microsoft Excel terpasang. Grid Lokana tetap bisa dipakai.".into());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        // Same workbook already glued: just reposition/show/focus.
+        {
+            let mut guard = embed_state().lock().unwrap();
+            if let Some(st) = guard.as_mut() {
+                if st.path == target.to_string_lossy() && embed_win::alive(st.excel_hwnd) {
+                    st.rect = rect; st.visible = true;
+                    let (e, o, r) = (st.excel_hwnd, st.owner_hwnd, st.rect);
+                    drop(guard);
+                    embed_win::glue(e, o, r, true);
+                    embed_win::focus(e);
+                    return Ok(embed_status_of(&embed_state().lock().unwrap().clone()));
+                }
+                if embed_win::alive(st.excel_hwnd) {
+                    // Different workbook: close the glued Excel first
+                    // (Excel itself prompts to save if dirty).
+                    embed_win::close(st.excel_hwnd);
+                }
+                *guard = None;
+            }
+        }
+        let owner = app.get_window("main")
+            .and_then(|w| w.hwnd().ok())
+            .map(|h| h.0 as isize)
+            .ok_or("Jendela utama Lokana tidak ditemukan.")?;
+        let script = r#"
+$ErrorActionPreference = 'Stop'
+$excel = New-Object -ComObject Excel.Application
+$excel.DisplayAlerts = $false
+$wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH, 0, $false, 5, '', '', $true)
+$excel.Visible = $true
+try { $wb.Windows.Item(1).WindowState = -4137 } catch {}
+Write-Output ("{0}|{1}" -f $excel.Hwnd, $excel.Version)
+"#;
+        let out = excel_com_powershell(script, &[
+            ("LOKANA_XL_PATH", target.to_string_lossy().to_string()),
+        ]).map_err(|e| format!("Excel asli gagal dibuka di dalam Lokana ({e}). Grid Lokana tetap fallback."))?;
+        let hwnd_raw: isize = out.split('|').next().and_then(|v| v.trim().parse().ok())
+            .filter(|v| *v != 0)
+            .ok_or("Excel asli tidak memberi handle jendela; grid Lokana tetap fallback.")?;
+        if !embed_win::alive(hwnd_raw) {
+            return Err("Jendela Excel asli tidak ditemukan setelah dibuka; grid Lokana tetap fallback.".into());
+        }
+        let st = EmbedState {
+            excel_hwnd: hwnd_raw, owner_hwnd: owner,
+            orig_style: embed_win::style(hwnd_raw),
+            orig_ex_style: embed_win::ex_style(hwnd_raw),
+            rect, visible: true, path: target.to_string_lossy().to_string(),
+        };
+        embed_win::glue(st.excel_hwnd, st.owner_hwnd, st.rect, true);
+        embed_win::focus(st.excel_hwnd);
+        *embed_state().lock().unwrap() = Some(st);
+        embed_monitor(app.clone(), hwnd_raw);
+        audit(&app, &ws.name, "excel_embed_open", &rel,
+              "Microsoft Excel asli ditempel di pane tengah Lokana (owned borderless window + COM)");
+        Ok(embed_status_of(&embed_state().lock().unwrap().clone()))
+    }
+}
+
+#[tauri::command]
+pub fn xl_excel_embed_resize(rect: EmbedRect, visible: bool) -> ExcelEmbedStatus {
+    let mut guard = embed_state().lock().unwrap();
+    if let Some(st) = guard.as_mut() {
+        st.rect = rect; st.visible = visible;
+        #[cfg(target_os = "windows")]
+        {
+            if visible && embed_win::owner_usable(st.owner_hwnd) {
+                embed_win::glue(st.excel_hwnd, st.owner_hwnd, st.rect, true);
+            } else {
+                embed_win::show(st.excel_hwnd, false);
+            }
+        }
+    }
+    embed_status_of(&guard.clone())
+}
+
+#[tauri::command]
+pub fn xl_excel_embed_hide() -> ExcelEmbedStatus {
+    let mut guard = embed_state().lock().unwrap();
+    if let Some(st) = guard.as_mut() {
+        st.visible = false;
+        #[cfg(target_os = "windows")]
+        embed_win::show(st.excel_hwnd, false);
+    }
+    embed_status_of(&guard.clone())
+}
+
+/// Lepas Excel dari Lokana: kembalikan jadi jendela Excel normal.
+#[tauri::command]
+pub fn xl_excel_embed_detach(app: AppHandle) -> ExcelEmbedStatus {
+    let st = embed_state().lock().unwrap().take();
+    if let Some(st) = &st {
+        #[cfg(target_os = "windows")]
+        embed_win::restore(st.excel_hwnd, st.orig_style, st.orig_ex_style);
+        audit(&app, "Excel", "excel_embed_detach", &st.path, "Excel dilepas jadi jendela normal");
+    }
+    embed_status_of(&None)
+}
+
+/// Tutup Excel yang ditempel; Excel sendiri bertanya simpan bila kotor.
+#[tauri::command]
+pub fn xl_excel_embed_close(app: AppHandle) -> ExcelEmbedStatus {
+    let snapshot = embed_state().lock().unwrap().clone();
+    if let Some(st) = &snapshot {
+        #[cfg(target_os = "windows")]
+        embed_win::close(st.excel_hwnd);
+        audit(&app, "Excel", "excel_embed_close", &st.path, "WM_CLOSE ke Excel asli di dalam Lokana");
+    }
+    embed_status_of(&snapshot)
+}
+
+#[tauri::command]
+pub fn xl_excel_embed_status() -> ExcelEmbedStatus {
+    #[cfg(target_os = "windows")]
+    {
+        let mut guard = embed_state().lock().unwrap();
+        if let Some(st) = &*guard {
+            if !embed_win::alive(st.excel_hwnd) { *guard = None; }
+        }
+        return embed_status_of(&guard.clone());
+    }
+    #[cfg(not(target_os = "windows"))]
+    embed_status_of(&None)
+}
+
+#[cfg(test)]
+mod embed_tests {
+    use super::*;
+    #[test]
+    fn embed_status_fallback_is_honest() {
+        let s = embed_status_of(&None);
+        assert!(!s.embedded && s.detail.contains("fallback"));
+    }
+    #[test]
+    fn embed_rect_roundtrip() {
+        let r = EmbedRect { x: 10.0, y: 20.0, w: 800.0, h: 600.0, scale: 1.25 };
+        let j = serde_json::to_string(&r).unwrap();
+        let back: EmbedRect = serde_json::from_str(&j).unwrap();
+        assert_eq!(back.w, 800.0);
+    }
+}
+
 fn diff_edits(path: &Path, sheet_name: &str, edits: &[CellEdit]) -> Result<Vec<CellDiff>, String> {
     let book = umya_spreadsheet::reader::xlsx::read(path).map_err(|e| format!("Gagal membuka Excel: {e:?}"))?;
     let sheet = book.sheet_by_name(sheet_name).map_err(|_| format!("Sheet '{sheet_name}' tidak ditemukan."))?;
