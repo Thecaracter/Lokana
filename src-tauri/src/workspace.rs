@@ -250,6 +250,10 @@ fn save_store(app: &AppHandle, store: &Store) -> Result<(), String> {
 }
 
 pub(crate) fn audit_at(data_dir: &Path, workspace: &str, action: &str, target: &str, result: &str) {
+    // Serialize load-modify-save: concurrent consent/GUI audits
+    // must not overwrite each other's store (workspaces/STOP).
+    static AUDIT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = AUDIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut store = load_store_at(data_dir);
     store.audit.push(AuditEntry {
         time: now_ms(),
