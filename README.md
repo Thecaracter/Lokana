@@ -35,7 +35,10 @@ Lokana adalah aplikasi desktop ringan untuk membuka banyak layanan sosial dan pe
 - **Banyak akun** — layanan yang sama bisa ditambahkan berkali-kali dengan sesi login terpisah.
 - **Download manager** — unduhan tercatat rapi dengan gerbang sesi untuk keamanan berkas.
 - **PIN lock** — kunci aplikasi saat ditinggal, dengan dukungan Windows Hello bila tersedia.
-- **Update checker** — cek rilis terbaru langsung dari GitHub Lokana.
+- **Excel overpower lokal** — viewer/edit .xlsx berizin, evaluator formula lanjutan (SUMIFS/COUNTIFS/TEXT/DATE/teks/TEXTJOIN), audit, cleaning auto-apply terpilih dengan backup/undo, chart batang/garis/pie.
+- **MCP + consent GUI** — tool baca/draft untuk client MCP; tool tulis wajib izin eksplisit per panggilan, timeout/deny tidak dieksekusi.
+- **OCR lokal** — invoice/struk/screenshot dibaca di perangkat lewat Windows.Media.Ocr dengan field terstruktur.
+- **Update checker** — cek rilis terbaru langsung dari GitHub Lokana, installer x64/x86/ARM64.
 
 ### Brand
 
@@ -84,7 +87,10 @@ Lokana is a lightweight desktop app for opening many social and messaging servic
 - **Multiple accounts** — add the same service more than once, each with its own login session.
 - **Download manager** — downloads are tracked neatly with a session gate for file safety.
 - **PIN lock** — lock the app when you step away, with Windows Hello support when available.
-- **Update checker** — check the latest release directly from GitHub.
+- **Local Excel power tools** — permitted .xlsx viewer/editor, advanced formula evaluator (SUMIFS/COUNTIFS/TEXT/DATE/text/TEXTJOIN), audit, selected cleaning auto-apply with backup/undo, bar/line/pie charts.
+- **MCP + consent GUI** — read/draft tools for MCP clients; write tools require explicit per-call approval, timeout/deny means no execution.
+- **Local OCR** — invoices/receipts/screenshots read on-device via Windows.Media.Ocr with structured fields.
+- **Update checker** — check the latest Lokana release on GitHub, x64/x86/ARM64 installers.
 
 ### Brand
 

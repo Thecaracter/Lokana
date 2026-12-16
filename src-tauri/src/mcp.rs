@@ -4,9 +4,15 @@
 // - Default MATI. User menyalakan dari Muse side panel.
 // - Client wajib mengirim env LOKANA_MCP_TOKEN yang cocok dengan token
 //   lokal di app data dir. Token bisa dirotasi dari panel.
-// - Tool hanya baca + draft. Tidak ada kirim pesan, edit, delete, atau
-//   bypass login. Workspace/Excel tetap memakai izin per folder,
-//   STOP, anti-traversal, dan audit log yang sama dengan panel Excel.
+// - Tool baca + draft bebas token saja. Tool tulis (workspace_create_file,
+//   excel_apply_edit, workspace_delete_file ke trash) wajib izin folder
+//   per operasi + STOP mati + token + audit + consent eksplisit user di
+//   GUI untuk SETIAP panggilan. MCP stdio adalah proses terpisah dari
+//   GUI, jadi consent lewat antrean file di data_dir/mcp-consent/:
+//   MCP menulis request JSON lalu poll decision maks 120 detik
+//   (override test: env LOKANA_MCP_CONSENT_TIMEOUT_MS). Timeout/deny =
+//   tidak dieksekusi. Request sekali pakai, decision terikat id+hash
+//   args, yang kedaluwarsa ditolak. Tidak ada kirim pesan/bypass login.
 // - stdout khusus protokol; log/diagnostik ke stderr.
 
 use serde::{Deserialize, Serialize};
@@ -111,6 +117,333 @@ fn authorized(data_dir: &Path, env_token: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
+// ---------------- Consent GUI file-based untuk tool tulis ----------------
+//
+// Protokol antrean di data_dir/mcp-consent/:
+// - req-<id>.json      ditulis MCP: ConsentRequest status "pending".
+// - decision-<id>.json ditulis GUI (decide_consent): {id, args_hash,
+//                      approve, decided_ms}.
+// MCP poll decision sampai expires_ms. Sekali pakai: MCP menghapus
+// kedua file setelah decision dibaca / timeout / STOP. Decision yang
+// id atau args_hash-nya tidak cocok ditolak (anti replay/tamper);
+// eksekusi memakai args asli di memori MCP, bukan args dari file.
+
+pub const DEFAULT_CONSENT_TIMEOUT_MS: u64 = 120_000;
+const MAX_CREATE_CONTENT_BYTES: usize = 256 * 1024;
+const MAX_EXCEL_EDITS: usize = 100;
+const MAX_CELL_VALUE_CHARS: usize = 2_000;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ConsentRequest {
+    pub id: String,
+    pub tool: String,
+    /// Ringkasan eksak yang ditampilkan GUI ke user sebelum approve.
+    pub summary: String,
+    pub args: Value,
+    /// SHA-256 hex dari tool + args kanonik; decision terikat ke ini.
+    pub args_hash: String,
+    pub created_ms: u64,
+    pub expires_ms: u64,
+    pub status: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct ConsentDecision {
+    id: String,
+    args_hash: String,
+    approve: bool,
+    decided_ms: u64,
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+pub fn consent_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("mcp-consent")
+}
+
+/// Timeout consent: default 120 detik, override env untuk test
+/// (LOKANA_MCP_CONSENT_TIMEOUT_MS, dijepit 100 ms..10 menit).
+pub fn consent_timeout_ms() -> u64 {
+    std::env::var("LOKANA_MCP_CONSENT_TIMEOUT_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map(|v| v.clamp(100, 600_000))
+        .unwrap_or(DEFAULT_CONSENT_TIMEOUT_MS)
+}
+
+fn valid_consent_id(id: &str) -> bool {
+    id.len() == 64 && id.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+fn consent_request_path(data_dir: &Path, id: &str) -> PathBuf {
+    consent_dir(data_dir).join(format!("req-{id}.json"))
+}
+
+fn consent_decision_path(data_dir: &Path, id: &str) -> PathBuf {
+    consent_dir(data_dir).join(format!("decision-{id}.json"))
+}
+
+fn args_hash(tool: &str, args: &Value) -> String {
+    // serde_json Map tanpa preserve_order = BTreeMap (kunci terurut),
+    // jadi serialisasi ini kanonik untuk args yang sama.
+    let canonical = serde_json::to_string(args).unwrap_or_default();
+    let mut h = Sha256::new();
+    h.update(tool.as_bytes());
+    h.update(b"\n");
+    h.update(canonical.as_bytes());
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn new_consent_id(hash: &str) -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mut h = Sha256::new();
+    h.update(nanos.to_le_bytes());
+    h.update(std::process::id().to_le_bytes());
+    h.update(COUNTER.fetch_add(1, Ordering::SeqCst).to_le_bytes());
+    h.update(hash.as_bytes());
+    h.update(b"lokana-mcp-consent-v1");
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Tulis JSON atomik + create-new: file tujuan tidak boleh sudah ada
+/// (hard_link gagal bila ada), jadi decision tidak bisa ditimpa/replay.
+fn atomic_write_new_json(path: &Path, value: &Value) -> Result<(), String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let dir = path.parent().ok_or("Folder consent tidak valid.")?;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let tmp = dir.join(format!(
+        ".tmp-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::SeqCst)
+    ));
+    std::fs::write(
+        &tmp,
+        serde_json::to_string_pretty(value).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    let linked = std::fs::hard_link(&tmp, path);
+    let _ = std::fs::remove_file(&tmp);
+    linked.map_err(|e| format!("Gagal menulis {}: {e}", path.display()))
+}
+
+fn read_consent_request(path: &Path) -> Option<ConsentRequest> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+}
+
+/// API GUI: daftar consent yang menunggu keputusan user (pending,
+/// belum kedaluwarsa, belum ada decision), urut terlama dulu.
+/// GUI poll ini (mis. tiap 1 detik) lalu tampilkan `summary`.
+pub fn list_pending_consents(data_dir: &Path) -> Vec<ConsentRequest> {
+    let now = now_ms();
+    let mut out = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(consent_dir(data_dir)) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !name.starts_with("req-") || !name.ends_with(".json") {
+                continue;
+            }
+            if let Some(req) = read_consent_request(&entry.path()) {
+                if req.status == "pending"
+                    && req.expires_ms > now
+                    && valid_consent_id(&req.id)
+                    && !consent_decision_path(data_dir, &req.id).exists()
+                {
+                    out.push(req);
+                }
+            }
+        }
+    }
+    out.sort_by_key(|r| r.created_ms);
+    out
+}
+
+/// API GUI: catat keputusan user untuk satu consent. Menolak id tidak
+/// dikenal, request kedaluwarsa, atau yang sudah diputuskan (sekali
+/// pakai). Decision terikat id + args_hash dari request.
+pub fn decide_consent(data_dir: &Path, id: &str, approve: bool) -> Result<(), String> {
+    if !valid_consent_id(id) {
+        return Err("ID consent tidak valid.".into());
+    }
+    let req_path = consent_request_path(data_dir, id);
+    let req = read_consent_request(&req_path)
+        .ok_or("Request consent tidak ditemukan (sudah selesai/kedaluwarsa).")?;
+    if req.id != id || req.status != "pending" {
+        return Err("Request consent tidak valid.".into());
+    }
+    if req.expires_ms <= now_ms() {
+        let _ = std::fs::remove_file(&req_path);
+        crate::workspace::audit_at(
+            data_dir,
+            "MCP",
+            &format!("consent:{}", req.tool),
+            &req.id[..8],
+            "expired",
+        );
+        return Err("Request consent sudah kedaluwarsa; minta client mengulang panggilan.".into());
+    }
+    let decision = ConsentDecision {
+        id: id.to_string(),
+        args_hash: req.args_hash.clone(),
+        approve,
+        decided_ms: now_ms(),
+    };
+    atomic_write_new_json(
+        &consent_decision_path(data_dir, id),
+        &serde_json::to_value(&decision).map_err(|e| e.to_string())?,
+    )
+    .map_err(|_| "Consent ini sudah diputuskan.".to_string())?;
+    crate::workspace::audit_at(
+        data_dir,
+        "MCP",
+        &format!("consent:{}", req.tool),
+        &req.id[..8],
+        if approve { "approved" } else { "denied" },
+    );
+    Ok(())
+}
+
+/// API GUI/maintenance: hapus request kedaluwarsa (+ decision-nya)
+/// dan decision yatim tanpa request. Mengembalikan jumlah file
+/// request yang dibersihkan. Aman dipanggil berkala dari GUI.
+pub fn cleanup_expired_consents(data_dir: &Path) -> usize {
+    let now = now_ms();
+    let dir = consent_dir(data_dir);
+    let mut removed = 0;
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with("req-") && name.ends_with(".json") {
+                let expired = read_consent_request(&entry.path())
+                    .map(|r| r.expires_ms <= now || r.status != "pending")
+                    .unwrap_or(true);
+                if expired {
+                    if let Some(id) = name
+                        .strip_prefix("req-")
+                        .and_then(|s| s.strip_suffix(".json"))
+                    {
+                        let _ = std::fs::remove_file(consent_decision_path(data_dir, id));
+                    }
+                    if std::fs::remove_file(entry.path()).is_ok() {
+                        removed += 1;
+                    }
+                }
+            }
+        }
+    }
+    // Decision yatim (request sudah dikonsumsi MCP / race timeout).
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if let Some(id) = name
+                .strip_prefix("decision-")
+                .and_then(|s| s.strip_suffix(".json"))
+            {
+                if !consent_request_path(data_dir, id).exists() {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
+    removed
+}
+
+/// Minta consent: tulis request, poll decision sampai timeout.
+/// Ok(id) hanya bila user approve sebelum kedaluwarsa dan STOP tidak
+/// aktif. Deny/timeout/STOP/hash tidak cocok = Err, tidak dieksekusi.
+fn request_consent(
+    data_dir: &Path,
+    tool: &str,
+    summary: &str,
+    args: &Value,
+    audit_target: &str,
+    timeout_ms: u64,
+) -> Result<String, String> {
+    // STOP dicek sebelum consent diminta.
+    if crate::workspace::load_store_at(data_dir).stopped {
+        crate::workspace::audit_at(data_dir, "MCP", &format!("consent:{tool}"), audit_target, "stop");
+        return Err("STOP aktif: semua akses workspace dihentikan. Tekan Lanjutkan untuk membuka lagi.".into());
+    }
+    let hash = args_hash(tool, args);
+    let id = new_consent_id(&hash);
+    let created = now_ms();
+    let req = ConsentRequest {
+        id: id.clone(),
+        tool: tool.to_string(),
+        summary: summary.to_string(),
+        args: args.clone(),
+        args_hash: hash.clone(),
+        created_ms: created,
+        expires_ms: created + timeout_ms,
+        status: "pending".into(),
+    };
+    atomic_write_new_json(
+        &consent_request_path(data_dir, &id),
+        &serde_json::to_value(&req).map_err(|e| e.to_string())?,
+    )?;
+    crate::workspace::audit_at(
+        data_dir,
+        "MCP",
+        &format!("consent:{tool}"),
+        audit_target,
+        &format!("requested {}", &id[..8]),
+    );
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
+    let decision_path = consent_decision_path(data_dir, &id);
+    let request_path = consent_request_path(data_dir, &id);
+    loop {
+        if let Ok(raw) = std::fs::read_to_string(&decision_path) {
+            if let Ok(decision) = serde_json::from_str::<ConsentDecision>(&raw) {
+                // Sekali pakai: kedua file dihapus apa pun hasilnya.
+                let _ = std::fs::remove_file(&decision_path);
+                let _ = std::fs::remove_file(&request_path);
+                if decision.id != id || decision.args_hash != hash {
+                    crate::workspace::audit_at(data_dir, "MCP", &format!("consent:{tool}"), audit_target, "hash-mismatch");
+                    return Err("Decision consent tidak cocok dengan request (id/hash); dibatalkan demi keamanan.".into());
+                }
+                if now_ms() > req.expires_ms {
+                    crate::workspace::audit_at(data_dir, "MCP", &format!("consent:{tool}"), audit_target, "expired");
+                    return Err("Consent kedaluwarsa sebelum dieksekusi; tidak dieksekusi.".into());
+                }
+                if decision.approve {
+                    crate::workspace::audit_at(data_dir, "MCP", &format!("consent:{tool}"), audit_target, &format!("approved {}", &id[..8]));
+                    return Ok(id);
+                }
+                crate::workspace::audit_at(data_dir, "MCP", &format!("consent:{tool}"), audit_target, &format!("denied {}", &id[..8]));
+                return Err("Consent ditolak user di GUI Lokana; tidak dieksekusi.".into());
+            }
+            // Decision belum terbaca utuh: lanjut poll sampai timeout.
+        }
+        if crate::workspace::load_store_at(data_dir).stopped {
+            let _ = std::fs::remove_file(&request_path);
+            crate::workspace::audit_at(data_dir, "MCP", &format!("consent:{tool}"), audit_target, "stop");
+            return Err("STOP aktif saat menunggu consent; tidak dieksekusi.".into());
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = std::fs::remove_file(&request_path);
+            crate::workspace::audit_at(data_dir, "MCP", &format!("consent:{tool}"), audit_target, &format!("timeout {}", &id[..8]));
+            return Err(format!(
+                "Consent timeout ({} detik) tanpa keputusan user di GUI Lokana; tidak dieksekusi.",
+                timeout_ms / 1000
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
 pub fn tools_list() -> Value {
     json!([
         {"name":"notifications_list","description":"Baca notifikasi terbaru yang tercatat Lokana. Read-only, maks 50.","inputSchema":{"type":"object","properties":{"limit":{"type":"integer","minimum":1,"maximum":50},"service_id":{"type":"string"}},"additionalProperties":false},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},
@@ -119,7 +452,10 @@ pub fn tools_list() -> Value {
         {"name":"excel_read_range","description":"Baca range Excel .xlsx di workspace berizin read. Maks 100 baris x 30 kolom.","inputSchema":{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"},"sheet":{"type":"string"},"range":{"type":"string"}},"required":["workspace_id","path"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},
         {"name":"excel_summarize","description":"Ringkasan lokal Excel dan analisis admin kongsi dasar.","inputSchema":{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"}},"required":["workspace_id","path"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},
         {"name":"reply_draft","description":"Buat draft balasan saja. Tidak mengirim pesan; user wajib meninjau dan mengonfirmasi di Lokana.","inputSchema":{"type":"object","properties":{"service":{"type":"string"},"contact":{"type":"string"},"context":{"type":"string"},"tone":{"type":"string","enum":["ramah","singkat","formal"]}},"required":["service","contact","context"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},
-        {"name":"token_estimate","description":"Estimasi kasar token teks untuk perencanaan budget.","inputSchema":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}
+        {"name":"token_estimate","description":"Estimasi kasar token teks untuk perencanaan budget.","inputSchema":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},
+        {"name":"workspace_create_file","description":"Buat file teks baru di workspace berizin create. WAJIB consent eksplisit user di GUI Lokana per panggilan (timeout 120 detik = batal). Tidak menimpa file lama.","inputSchema":{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"},"content":{"type":"string"}},"required":["workspace_id","path","content"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":false,"openWorldHint":false}},
+        {"name":"excel_apply_edit","description":"Terapkan edit cell Excel .xlsx di workspace berizin edit (backup otomatis). WAJIB consent eksplisit user di GUI Lokana per panggilan (timeout 120 detik = batal).","inputSchema":{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"},"sheet":{"type":"string"},"edits":{"type":"array","minItems":1,"maxItems":100,"items":{"type":"object","properties":{"cell":{"type":"string"},"value":{"type":"string"}},"required":["cell","value"],"additionalProperties":false}}},"required":["workspace_id","path","sheet","edits"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":false}},
+        {"name":"workspace_delete_file","description":"Pindah file ke trash Lokana (bisa dipulihkan, bukan hapus permanen) di workspace berizin delete. WAJIB consent eksplisit user di GUI Lokana per panggilan (timeout 120 detik = batal).","inputSchema":{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"}},"required":["workspace_id","path"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":false}}
     ])
 }
 
@@ -186,6 +522,267 @@ fn reply_draft(args: &Value) -> Result<String, String> {
     ))
 }
 
+// ---------------- Tool tulis (consent wajib) ----------------
+
+fn truncate_chars(s: &str, max: usize) -> String {
+    let mut out: String = s.chars().take(max).collect();
+    if s.chars().count() > max {
+        out.push('…');
+    }
+    out
+}
+
+fn parse_create_args(args: &Value) -> Result<(String, String, String), String> {
+    let id = arg_str(args, "workspace_id").ok_or("workspace_id wajib diisi")?.to_string();
+    let path = arg_str(args, "path").ok_or("path wajib diisi")?.to_string();
+    let content = args
+        .get("content")
+        .and_then(|v| v.as_str())
+        .ok_or("content wajib string (boleh kosong)")?
+        .to_string();
+    if content.len() > MAX_CREATE_CONTENT_BYTES {
+        return Err(format!(
+            "content terlalu besar: {} byte (maks {} byte).",
+            content.len(),
+            MAX_CREATE_CONTENT_BYTES
+        ));
+    }
+    Ok((id, path, content))
+}
+
+fn parse_delete_args(args: &Value) -> Result<(String, String), String> {
+    let id = arg_str(args, "workspace_id").ok_or("workspace_id wajib diisi")?.to_string();
+    let path = arg_str(args, "path").ok_or("path wajib diisi")?.to_string();
+    Ok((id, path))
+}
+
+fn parse_excel_args(
+    args: &Value,
+) -> Result<(String, String, String, Vec<crate::workspace::CellEdit>), String> {
+    let id = arg_str(args, "workspace_id").ok_or("workspace_id wajib diisi")?.to_string();
+    let path = arg_str(args, "path").ok_or("path wajib diisi")?.to_string();
+    let sheet = arg_str(args, "sheet").ok_or("sheet wajib diisi")?.to_string();
+    let raw = args
+        .get("edits")
+        .and_then(|v| v.as_array())
+        .ok_or("edits wajib array {cell, value}")?;
+    if raw.is_empty() || raw.len() > MAX_EXCEL_EDITS {
+        return Err(format!("edits harus 1..={MAX_EXCEL_EDITS} cell per panggilan."));
+    }
+    let mut edits = Vec::new();
+    for item in raw {
+        let cell = item
+            .get("cell")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .ok_or("setiap edit wajib cell string")?;
+        crate::workspace::parse_cell_ref(cell)?;
+        let value = item
+            .get("value")
+            .and_then(|v| v.as_str())
+            .ok_or("setiap edit wajib value string")?;
+        if value.chars().count() > MAX_CELL_VALUE_CHARS {
+            return Err(format!("value cell {cell} terlalu panjang (maks {MAX_CELL_VALUE_CHARS} karakter)."));
+        }
+        edits.push(crate::workspace::CellEdit {
+            cell: cell.trim().to_uppercase(),
+            value: value.to_string(),
+        });
+    }
+    Ok((id, path, sheet, edits))
+}
+
+/// Validasi pra-consent (izin folder + STOP + anti-traversal + target
+/// masuk akal) dan susun summary eksak untuk GUI. Panggilan tidak
+/// valid tidak pernah memunculkan prompt consent.
+fn validate_write(data_dir: &Path, name: &str, args: &Value) -> Result<String, String> {
+    match name {
+        "workspace_create_file" => {
+            let (id, path, content) = parse_create_args(args)?;
+            let ws = crate::workspace::get_workspace_at(data_dir, &id, "create")?;
+            let target = crate::workspace::resolve_in_root(Path::new(&ws.path), &path)?;
+            if target.exists() {
+                return Err("File sudah ada; create tidak menimpa file lama.".into());
+            }
+            Ok(format!(
+                "Buat file baru\nTool: workspace_create_file\nWorkspace: {} ({})\nPath: {}\nUkuran konten: {} byte\nPreview konten:\n{}",
+                ws.name,
+                ws.id,
+                path,
+                content.len(),
+                truncate_chars(&content, 500)
+            ))
+        }
+        "excel_apply_edit" => {
+            let (id, path, sheet, edits) = parse_excel_args(args)?;
+            let ws = crate::workspace::get_workspace_at(data_dir, &id, "edit")?;
+            let target = crate::workspace::resolve_in_root(Path::new(&ws.path), &path)?;
+            if !target.is_file() {
+                return Err("File Excel tidak ditemukan di workspace.".into());
+            }
+            if !path.to_lowercase().ends_with(".xlsx") {
+                return Err("excel_apply_edit hanya untuk file .xlsx.".into());
+            }
+            let mut summary = format!(
+                "Edit Excel (backup otomatis sebelum tulis)\nTool: excel_apply_edit\nWorkspace: {} ({})\nPath: {}\nSheet: {}\n{} cell diubah:",
+                ws.name,
+                ws.id,
+                path,
+                sheet,
+                edits.len()
+            );
+            for edit in &edits {
+                summary.push_str(&format!(
+                    "\n  {} = {}",
+                    edit.cell,
+                    truncate_chars(&edit.value, 80)
+                ));
+            }
+            Ok(summary)
+        }
+        "workspace_delete_file" => {
+            let (id, path) = parse_delete_args(args)?;
+            let ws = crate::workspace::get_workspace_at(data_dir, &id, "delete")?;
+            let target = crate::workspace::resolve_in_root(Path::new(&ws.path), &path)?;
+            if !target.is_file() {
+                return Err("Hanya file yang bisa dihapus ke trash (bukan folder / tidak ditemukan).".into());
+            }
+            let size = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
+            Ok(format!(
+                "Hapus file ke trash Lokana (bisa dipulihkan, BUKAN hapus permanen)\nTool: workspace_delete_file\nWorkspace: {} ({})\nPath: {}\nUkuran: {} byte",
+                ws.name, ws.id, path, size
+            ))
+        }
+        _ => Err(format!("Tool tulis tidak dikenal: {name}")),
+    }
+}
+
+fn write_audit_target(name: &str, args: &Value) -> String {
+    let id = arg_str(args, "workspace_id").unwrap_or("?");
+    let path = arg_str(args, "path").unwrap_or("?");
+    format!("{name} {id}:{path}")
+}
+
+/// Eksekusi setelah consent approve. Izin/STOP/path dicek ULANG di
+/// sini (kondisi bisa berubah selama menunggu consent). Layout
+/// trash/backup sama persis GUI: data_dir/trash/<ws_id> dan
+/// data_dir/excel-backups/<ws_id>, jadi restore/list GUI tetap jalan.
+fn execute_write(
+    data_dir: &Path,
+    name: &str,
+    args: &Value,
+    consent_id: &str,
+) -> Result<String, String> {
+    let short = &consent_id[..8.min(consent_id.len())];
+    match name {
+        "workspace_create_file" => {
+            let (id, path, content) = parse_create_args(args)?;
+            let ws = crate::workspace::get_workspace_at(data_dir, &id, "create")?;
+            let target = crate::workspace::resolve_in_root(Path::new(&ws.path), &path)?;
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            // create_new: tidak pernah menimpa, termasuk race.
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&target)
+                .map_err(|e| format!("Gagal membuat file (sudah ada?): {e}"))?;
+            file.write_all(content.as_bytes()).map_err(|e| e.to_string())?;
+            crate::workspace::audit_at(data_dir, &ws.name, "mcp_create_file", &path, &format!("dibuat, consent {short}"));
+            Ok(json!({"ok": true, "tool": name, "workspace_id": id, "path": path,
+                      "bytes": content.len(), "consent_id": consent_id}).to_string())
+        }
+        "excel_apply_edit" => {
+            let (id, path, sheet, edits) = parse_excel_args(args)?;
+            let ws = crate::workspace::get_workspace_at(data_dir, &id, "edit")?;
+            let target = crate::workspace::resolve_in_root(Path::new(&ws.path), &path)?;
+            if !target.is_file() {
+                return Err("File Excel tidak ditemukan di workspace.".into());
+            }
+            let backups = data_dir.join("excel-backups").join(&ws.id);
+            let (diff, backup_name) =
+                crate::workspace::apply_edits_to_file(&target, &sheet, &edits, &backups)?;
+            crate::workspace::audit_at(
+                data_dir,
+                &ws.name,
+                "mcp_excel_apply_edit",
+                &path,
+                &format!("sheet {sheet}, {} cell, backup {backup_name}, consent {short}", diff.len()),
+            );
+            Ok(json!({"ok": true, "tool": name, "workspace_id": id, "path": path,
+                      "sheet": sheet, "diff": diff, "backup_name": backup_name,
+                      "consent_id": consent_id}).to_string())
+        }
+        "workspace_delete_file" => {
+            let (id, path) = parse_delete_args(args)?;
+            let ws = crate::workspace::get_workspace_at(data_dir, &id, "delete")?;
+            let target = crate::workspace::resolve_in_root(Path::new(&ws.path), &path)?;
+            if !target.is_file() {
+                return Err("Hanya file yang bisa dihapus ke trash (bukan folder / tidak ditemukan).".into());
+            }
+            let dir = data_dir.join("trash").join(&ws.id);
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let base = target
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "file".into());
+            let mut trash_name = format!("{}__{}", now_ms(), base);
+            let mut n = 1;
+            while dir.join(&trash_name).exists() {
+                n += 1;
+                trash_name = format!("{}__{}__{}", now_ms(), n, base);
+            }
+            let dest = dir.join(&trash_name);
+            if std::fs::rename(&target, &dest).is_err() {
+                // Beda drive/volume: salin lalu hapus sumber.
+                std::fs::copy(&target, &dest)
+                    .map_err(|e| format!("Gagal memindah ke trash: {e}"))?;
+                std::fs::remove_file(&target)
+                    .map_err(|e| format!("Sudah tersalin ke trash tapi gagal menghapus sumber: {e}"))?;
+            }
+            crate::workspace::invalidate_excel_cache(&target);
+            let _ = std::fs::write(dir.join(format!("{trash_name}.origin")), &path);
+            crate::workspace::audit_at(data_dir, &ws.name, "mcp_delete_to_trash", &path, &format!("{trash_name}, consent {short}"));
+            Ok(json!({"ok": true, "tool": name, "workspace_id": id, "path": path,
+                      "trash_name": trash_name, "consent_id": consent_id,
+                      "note": "Dipindah ke trash Lokana, bisa dipulihkan dari panel Excel/Workspace."}).to_string())
+        }
+        _ => Err(format!("Tool tulis tidak dikenal: {name}")),
+    }
+}
+
+fn call_write_tool(
+    data_dir: &Path,
+    name: &str,
+    args: &Value,
+    timeout_ms: u64,
+) -> Result<String, String> {
+    let summary = validate_write(data_dir, name, args)?;
+    let consent_id = request_consent(
+        data_dir,
+        name,
+        &summary,
+        args,
+        &write_audit_target(name, args),
+        timeout_ms,
+    )?;
+    // STOP + izin dicek lagi di execute_write sebelum menyentuh file.
+    match execute_write(data_dir, name, args, &consent_id) {
+        Ok(out) => Ok(out),
+        Err(e) => {
+            crate::workspace::audit_at(
+                data_dir,
+                "MCP",
+                &format!("consent:{name}"),
+                &write_audit_target(name, args),
+                &format!("execute-error {}", &consent_id[..8]),
+            );
+            Err(e)
+        }
+    }
+}
+
 fn call_tool(data_dir: &Path, name: &str, args: &Value) -> Result<String, String> {
     match name {
         "notifications_list" => Ok(notifications(data_dir, args)),
@@ -221,6 +818,9 @@ fn call_tool(data_dir: &Path, name: &str, args: &Value) -> Result<String, String
                       "chars": text.chars().count(),
                       "note":"Estimasi kasar ~4 karakter/token; tokenizer model bisa berbeda."})
             .to_string())
+        }
+        "workspace_create_file" | "excel_apply_edit" | "workspace_delete_file" => {
+            call_write_tool(data_dir, name, args, consent_timeout_ms())
         }
         _ => Err(format!("Tool tidak dikenal: {name}")),
     }
@@ -314,13 +914,13 @@ pub fn handle(&mut self, req: &Value, data_dir: &Path, env_token: Option<&str>) 
                 "protocolVersion": version,
                 "capabilities": {"tools": {"listChanged": false}},
                 "serverInfo": {"name": "lokana", "title": "Lokana", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": "Tool Lokana read-only + draft. Workspace/Excel hanya folder berizin user; kirim/edit/hapus tidak tersedia lewat MCP."
+                "instructions": "Tool Lokana read-only + draft; tool tulis workspace/Excel hanya folder berizin user dan wajib consent eksplisit user di GUI per panggilan. Kirim pesan tidak tersedia lewat MCP."
             })))
         }
         "server/discover" => Some(shape_result(id, json!({
             "supportedVersions": [MODERN_VERSION],
             "capabilities": {"tools": {"listChanged": false}},
-            "instructions": "Tool Lokana read-only + draft; workspace/Excel hanya folder berizin user.",
+            "instructions": "Tool Lokana read-only + draft; tool tulis workspace/Excel hanya folder berizin user dan wajib consent eksplisit user di GUI per panggilan.",
             "_meta": {"io.modelcontextprotocol/serverInfo": {"name": "lokana", "title": "Lokana", "version": env!("CARGO_PKG_VERSION")}}
         }), era, true)),
         "ping" => {
@@ -336,7 +936,7 @@ pub fn handle(&mut self, req: &Value, data_dir: &Path, env_token: Option<&str>) 
                 return Some(error(id, -32001, &e));
             }
             let name = req.pointer("/params/name").and_then(|v| v.as_str()).unwrap_or("");
-            let known = ["notifications_list","workspace_list","workspace_list_files","excel_read_range","excel_summarize","excel_audit","reply_draft","token_estimate"];
+            let known = ["notifications_list","workspace_list","workspace_list_files","excel_read_range","excel_summarize","excel_audit","reply_draft","token_estimate","workspace_create_file","excel_apply_edit","workspace_delete_file"];
             if !known.contains(&name) {
                 return Some(error(id, -32602, &format!("Tool tidak dikenal: {name}")));
             }
@@ -444,7 +1044,7 @@ mod tests {
         .unwrap();
         assert!(sess.handle(&req, &dir, Some("salah")).unwrap()["error"].is_object());
         let ok = sess.handle(&req, &dir, Some("secret-test")).unwrap();
-        assert_eq!(ok["result"]["tools"].as_array().unwrap().len(), 7);
+        assert_eq!(ok["result"]["tools"].as_array().unwrap().len(), 10);
     }
 
     #[test]
@@ -497,4 +1097,170 @@ mod tests {
         assert_eq!(l["result"]["ttlMs"], 0);
     }
 
+    // ---- Consent tool tulis ----
+    fn setup_workspace(tag: &str, stopped: bool) -> (PathBuf, PathBuf) {
+        let data = temp_dir(&format!("{tag}-data"));
+        let root = temp_dir(&format!("{tag}-root"));
+        std::fs::write(
+            data.join("workspaces.json"),
+            json!({
+                "workspaces": [{
+                    "id": "ws1", "name": "Uji", "path": root.to_string_lossy(),
+                    "permissions": {"create": true, "read": true, "edit": true, "delete": true}
+                }],
+                "audit": [], "stopped": stopped
+            })
+            .to_string(),
+        )
+        .unwrap();
+        (data, root)
+    }
+
+    fn decide_when_pending(data: PathBuf, approve: bool) -> std::thread::JoinHandle<String> {
+        std::thread::spawn(move || {
+            for _ in 0..200 {
+                let pending = list_pending_consents(&data);
+                if let Some(req) = pending.first() {
+                    assert!(req.summary.contains("workspace_create_file"), "{}", req.summary);
+                    assert!(req.summary.contains("catatan.txt"), "{}", req.summary);
+                    decide_consent(&data, &req.id, approve).unwrap();
+                    return req.id.clone();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            panic!("consent tidak pernah pending");
+        })
+    }
+
+    #[test]
+    fn consent_approve_create_executes_once() {
+        let (data, root) = setup_workspace("approve", false);
+        let handle = decide_when_pending(data.clone(), true);
+        let out = call_write_tool(
+            &data,
+            "workspace_create_file",
+            &json!({"workspace_id": "ws1", "path": "catatan.txt", "content": "halo consent"}),
+            10_000,
+        )
+        .unwrap();
+        let consent_id = handle.join().unwrap();
+        assert!(out.contains(&consent_id), "{out}");
+        assert_eq!(
+            std::fs::read_to_string(root.join("catatan.txt")).unwrap(),
+            "halo consent"
+        );
+        // Sekali pakai: antrean bersih, replay decision ditolak.
+        assert!(list_pending_consents(&data).is_empty());
+        assert!(decide_consent(&data, &consent_id, true).is_err());
+    }
+
+    #[test]
+    fn consent_deny_does_not_execute() {
+        let (data, root) = setup_workspace("deny", false);
+        let handle = decide_when_pending(data.clone(), false);
+        let err = call_write_tool(
+            &data,
+            "workspace_create_file",
+            &json!({"workspace_id": "ws1", "path": "catatan.txt", "content": "x"}),
+            10_000,
+        )
+        .unwrap_err();
+        handle.join().unwrap();
+        assert!(err.contains("ditolak"), "{err}");
+        assert!(!root.join("catatan.txt").exists());
+        assert!(list_pending_consents(&data).is_empty());
+    }
+
+    #[test]
+    fn consent_timeout_does_not_execute() {
+        let (data, root) = setup_workspace("timeout", false);
+        let err = call_write_tool(
+            &data,
+            "workspace_create_file",
+            &json!({"workspace_id": "ws1", "path": "catatan.txt", "content": "x"}),
+            300,
+        )
+        .unwrap_err();
+        assert!(err.contains("timeout"), "{err}");
+        assert!(!root.join("catatan.txt").exists());
+        assert!(list_pending_consents(&data).is_empty());
+    }
+
+    #[test]
+    fn consent_stop_and_expired_blocked() {
+        // STOP: ditolak sebelum request consent dibuat.
+        let (data, root) = setup_workspace("stop", true);
+        let err = call_write_tool(
+            &data,
+            "workspace_create_file",
+            &json!({"workspace_id": "ws1", "path": "catatan.txt", "content": "x"}),
+            1_000,
+        )
+        .unwrap_err();
+        assert!(err.contains("STOP"), "{err}");
+        assert!(!root.join("catatan.txt").exists());
+        assert!(list_pending_consents(&data).is_empty());
+
+        // Expired: decide ditolak dan cleanup membersihkan.
+        let (data2, _root2) = setup_workspace("expired", false);
+        let args = json!({"workspace_id": "ws1", "path": "a.txt", "content": "x"});
+        let hash = args_hash("workspace_create_file", &args);
+        let id = new_consent_id(&hash);
+        let req = ConsentRequest {
+            id: id.clone(),
+            tool: "workspace_create_file".into(),
+            summary: "uji".into(),
+            args,
+            args_hash: hash,
+            created_ms: now_ms() - 10_000,
+            expires_ms: now_ms() - 1,
+            status: "pending".into(),
+        };
+        atomic_write_new_json(
+            &consent_request_path(&data2, &id),
+            &serde_json::to_value(&req).unwrap(),
+        )
+        .unwrap();
+        assert!(list_pending_consents(&data2).is_empty());
+        assert!(decide_consent(&data2, &id, true).is_err());
+        assert_eq!(cleanup_expired_consents(&data2), 0); // sudah dibersihkan decide
+    }
+
+    #[test]
+    fn consent_delete_goes_to_trash() {
+        let (data, root) = setup_workspace("trash", false);
+        std::fs::write(root.join("hapus.txt"), "isi").unwrap();
+        let data2 = data.clone();
+        let handle = std::thread::spawn(move || {
+            for _ in 0..200 {
+                if let Some(req) = list_pending_consents(&data2).first() {
+                    assert!(req.summary.contains("trash"), "{}", req.summary);
+                    assert!(req.summary.contains("BUKAN hapus permanen"), "{}", req.summary);
+                    decide_consent(&data2, &req.id, true).unwrap();
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            panic!("consent tidak pernah pending");
+        });
+        let out = call_write_tool(
+            &data,
+            "workspace_delete_file",
+            &json!({"workspace_id": "ws1", "path": "hapus.txt"}),
+            10_000,
+        )
+        .unwrap();
+        handle.join().unwrap();
+        assert!(!root.join("hapus.txt").exists());
+        let parsed: Value = serde_json::from_str(&out).unwrap();
+        let trash_name = parsed["trash_name"].as_str().unwrap();
+        assert!(data.join("trash").join("ws1").join(trash_name).is_file());
+        assert_eq!(
+            std::fs::read_to_string(
+                data.join("trash").join("ws1").join(format!("{trash_name}.origin"))
+            )
+            .unwrap(),
+            "hapus.txt"
+        );
+    }
 }

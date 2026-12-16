@@ -97,9 +97,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.1.3");
-assert.equal(tauriConf.version, "0.1.3");
-assert.ok(cargoToml.includes('version = "0.1.3"'));
+assert.equal(pkg.version, "0.1.4");
+assert.equal(tauriConf.version, "0.1.4");
+assert.ok(cargoToml.includes('version = "0.1.4"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -132,3 +132,38 @@ assert.deepEqual(xlWindow(200, 0), [0, 60]);
 assert.deepEqual(xlWindow(200, 5800), [140, 200]);
 assert.ok(xlWindow(200, 2900)[1] - xlWindow(200, 2900)[0] <= 60);
 console.log("v0.1.3 efficiency feature tests OK");
+
+
+// v0.1.4 Excel advanced + cleaning + chart + MCP consent + OCR
+for (const fn of ["SUMIFS","COUNTIFS","AVERAGEIF","AVERAGEIFS","TEXTJOIN","CONCAT","SUBSTITUTE","PROPER","_xlfn"]) {
+  assert.ok(xlRs.includes(fn), "excel evaluator missing " + fn);
+}
+assert.ok(xlRs.includes("cleaning_changes") && xlRs.includes("CleaningChange"));
+assert.ok(wsRs.includes("xl_cleaning_preview") && wsRs.includes("xl_cleaning_apply"));
+assert.ok(wsRs.includes("ChartSeries") && wsRs.includes("charts"));
+assert.ok(html.includes('id="xlCleaningBtn"') && html.includes('id="xlChartBox"') && html.includes('id="xlChartType"'));
+assert.ok(js.includes("xlPaintChart") && js.includes('invoke("xl_cleaning_apply"'));
+assert.ok(js.includes("Undo cleaning"));
+assert.ok(html.includes('id="mcpConsentPanel"') && html.includes('id="ocrPickBtn"'));
+assert.ok(js.includes('invoke("mcp_consent_list"') && js.includes('invoke("mcp_consent_decide"'));
+assert.ok(js.includes('invoke("ocr_pick_and_read"'));
+const mcpRs = readFileSync("src-tauri/src/mcp.rs", "utf8");
+for (const tool of ["workspace_create_file","excel_apply_edit","workspace_delete_file"]) {
+  assert.ok(mcpRs.includes(tool), "mcp write tool missing " + tool);
+}
+assert.ok(existsSync("src-tauri/src/ocr.rs"));
+assert.ok(existsSync("tests/fixtures/kongsi-v014.xlsx"));
+assert.ok(existsSync("tests/fixtures/invoice-ocr.png"));
+assert.ok(existsSync("docs/REVIEW-v0.1.4.md"));
+assert.ok(existsSync("docs/RELEASE-NOTES-v0.1.4.md"));
+console.log("v0.1.4 feature tests OK");
+
+// URBAN REP picker bug: recursive Excel discovery after folder pick
+assert.ok(wsRs.includes("recursive_listing_finds_urban_rep_excel_in_subfolders"));
+assert.ok(wsRs.includes("MAX_LIST_DEPTH") && wsRs.includes("spreadsheet_support"));
+assert.ok(html.includes('id="wsRescanBtn"') && html.includes('id="wsFileFilter"') && html.includes('id="wsFileCount"'));
+assert.ok(js.includes("file Excel/CSV ditemukan"));
+assert.ok(js.includes("Memindai Excel di subfolder"));
+assert.ok(existsSync("tests/fixtures/urban-rep/Weekly Stock/URBAN REP/Sales Urban Rep Januari 2026.xlsx"));
+assert.ok(existsSync("tests/fixtures/urban-rep/Weekly Stock/URBAN REP/Sales & Stock/Rekap Mingguan Urban Rep.xlsx"));
+console.log("urban rep recursive picker tests OK");
