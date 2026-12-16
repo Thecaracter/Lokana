@@ -190,15 +190,16 @@ pub fn update_download(app: AppHandle) -> Result<(), String> {
         if g.downloading {
             return Err("Unduhan update sudah berjalan.".into());
         }
-        match g.pending.as_mut() {
+        let update = match g.pending.as_mut() {
             Some(p) => {
-                g.downloading = true;
-                g.paused = false;
                 p.bytes = None;
                 p.update.clone()
             }
             None => return Err("Belum ada update yang dicek.".into()),
-        }
+        };
+        g.downloading = true;
+        g.paused = false;
+        update
     };
     let update = pending;
     let version = update.version.clone();
