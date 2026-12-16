@@ -8474,7 +8474,7 @@ async function xlRefreshWorkspaces(autoScan) {
   // Folder tersimpan langsung dipindai saat panel dibuka /
   // setelah resume, tanpa klik tambahan (v0.1.5 hotfix).
   if (autoScan && !xlState.stopped && xlState.workspaces.length) {
-    const ws = xlState.workspaces.find(w => w.id === xlState.wsId) || xlState.workspaces[0];
+    const ws = xlState.workspaces.find(w => w.id === xlState.wsId) || xlState.workspaces[xlState.workspaces.length - 1];
     const card = list.querySelector('[data-ws-id="' + ws.id + '"]');
     if (card) await xlListFiles(ws, card);
   }
@@ -8483,6 +8483,8 @@ function xlFmtSize(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" :
 function xlFmtDate(ms) { return ms ? new Date(ms).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" }) : ""; }
 async function xlListFiles(ws, card) {
   xlState.wsId = ws.id;
+  xlState.scan = null; xlState.files = []; xlState.lastError = "";
+  el("wsDiag").textContent = "Memindai path backend: " + ws.path + " …";
   const count = el("wsFileCount");
   count.textContent = "Memindai folder dan subfolder…";
   let files;
@@ -8722,6 +8724,7 @@ el("wsPickBtn").addEventListener("click", async () => {
   try {
     const ws = await invoke("ws_pick_folder");
     if (ws) {
+      xlState.wsId = ws.id; xlState.scan = null; xlState.files = [];
       xlState.stopped = false; xlPaintButtons();
       showToast("Folder '" + ws.name + "' terdaftar, izin baca aktif. Memindai Excel di subfolder…");
       await xlRefreshWorkspaces(false);

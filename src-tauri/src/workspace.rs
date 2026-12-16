@@ -2052,4 +2052,32 @@ mod tests {
         assert!(normalize_workspace_path("HMJTI").is_err());
         assert!(normalize_workspace_path("").is_err());
     }
+    #[test]
+    fn scan_downloads_like_589_items_finds_root_xlsx() {
+        // Pak proof: Downloads with 589 items incl. root xlsx
+        // must never scan 0. Mix dirs/files/extensions.
+        let dir = temp_dir("downloads589");
+        let root = dir.join("Downloads");
+        std::fs::create_dir_all(&root).unwrap();
+        for name in ["TEST DASAR.xlsx", "Data_1000_SFI_Lengkap.xlsx", "Data_Mentah_1000_SFI.xlsx"] {
+            std::fs::write(root.join(name), b"x").unwrap();
+        }
+        for i in 0..580 {
+            let ext = ["pdf", "jpg", "zip", "docx", "mp4", "txt"][i % 6];
+            std::fs::write(root.join(format!("file-{i:03}.{ext}")), b"x").unwrap();
+        }
+        for i in 0..6 {
+            let sub = root.join(format!("subfolder-{i}"));
+            std::fs::create_dir_all(&sub).unwrap();
+            std::fs::write(sub.join("nested.xlsx"), b"x").unwrap();
+        }
+        let report = scan_workspace(&root, "");
+        assert_eq!(report.first_level_entries, 589, "{report:?}");
+        assert!(report.total_entries >= 595);
+        assert_eq!(report.excel_count, 9);
+        for name in ["TEST DASAR.xlsx", "Data_1000_SFI_Lengkap.xlsx", "Data_Mentah_1000_SFI.xlsx"] {
+            assert!(report.files.iter().any(|f| f.name == name && f.supported), "{name} missing");
+        }
+        assert!(report.root.ends_with("Downloads"));
+    }
 }
