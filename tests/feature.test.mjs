@@ -97,9 +97,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.1.7");
-assert.equal(tauriConf.version, "0.1.7");
-assert.ok(cargoToml.includes('version = "0.1.7"'));
+assert.equal(pkg.version, "0.1.8");
+assert.equal(tauriConf.version, "0.1.8");
+assert.ok(cargoToml.includes('version = "0.1.8"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -253,7 +253,7 @@ console.log("multi pick + recent files OK");
 
 // v0.1.7 Excel main pane for everyday users
 assert.ok(html.includes('id="excelSideBtn"') && html.includes('aria-label="Buka Excel"'));
-assert.ok(html.includes('id="excelPanel" class="excelMain"'));
+assert.ok(html.includes('id="excelPanel" class="excelMain'));
 assert.ok(!html.includes('id="excelPanel" class="drawer'));
 assert.ok(html.includes('Buka, edit, dan simpan file Excel di sini.'));
 for (const label of ["Buka file","Pilih folder","Cari file","Simpan","Backup","Analisis","Kembali ke chat","Mau membuka file apa?","Tarik file ke sini juga bisa.","Detail teknis","Alat lain"]) {
@@ -276,3 +276,24 @@ assert.ok(existsSync("docs/REVIEW-v0.1.7.md"));
 assert.ok(existsSync("docs/RELEASE-NOTES-v0.1.7.md"));
 assert.ok(existsSync("docs/preview-excel-main-v0.1.7.html"));
 console.log("v0.1.7 Excel main pane tests OK");
+
+
+// v0.1.8 Excel desktop chrome, hideable perintilan, focus mode
+for (const v of ["files","ribbon","formula","tools","status"]) {
+  assert.ok(html.includes('data-xl-view="' + v + '"'), "hide toggle " + v);
+}
+assert.ok(html.includes('id="xlFocusBtn"') && html.includes("Mode Fokus"));
+assert.ok(html.includes('class="xlNameBox"') && html.includes('id="xlFormulaBar"') && html.includes('class="xlFx"'));
+assert.ok(html.includes('id="xlStatusBar"') && html.includes('id="xlZoom"') && html.includes('id="xlStatusSel"'));
+assert.ok(html.includes('role="grid"') && html.includes("tombol panah, Enter, dan Tab"));
+assert.ok(js.includes("lokana.xlView") && js.includes("function xlApplyView") && js.includes("function xlToggleView"));
+assert.ok(js.includes('"hide-files"') && js.includes('"hide-ribbon"') && js.includes('"hide-formula"') && js.includes('"hide-tools"') && js.includes('"hide-status"'));
+assert.ok(js.includes('"xlFocus"') && js.includes('e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "m"'));
+assert.ok(js.includes('e.key === "Escape" && xlView.focus'));
+assert.ok(js.includes("function xlSelectCell") && js.includes("xlInRange") && js.includes("ArrowLeft") && js.includes("Enter:") && js.includes("Tab:"));
+assert.ok(js.includes("xlColResize") && js.includes("colWidths") && js.includes("xlStatusUpdate"));
+assert.ok(css.includes(".xlDesktop.hide-files") && css.includes(".xlDesktop.xlFocus") && css.includes(".xlStatusBar{"));
+assert.ok(css.includes("table.xlGrid td.inRange") && css.includes(".xlSheetTabs{order:8"));
+assert.ok(existsSync("docs/REVIEW-v0.1.8.md") && existsSync("docs/RELEASE-NOTES-v0.1.8.md"));
+assert.ok(existsSync("docs/preview-excel-desktop-v0.1.8.html"));
+console.log("v0.1.8 Excel desktop hideable chrome tests OK");

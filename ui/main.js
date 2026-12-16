@@ -8585,10 +8585,88 @@ async function xlOpenFile(wsId, rel, sheet) {
     const preview = await invoke("xl_open", { id: wsId, rel, sheet, search: el("xlSearch").value || null });
     xlState.preview = preview; xlState.sheet = preview.sheet;
     el("xlFileName").textContent = rel + " · sheet " + preview.sheet + " · " + preview.max_row + " baris × " + preview.max_col + " kolom" + (preview.truncated ? " (preview dipotong, pakai pencarian/range)" : "");
-    xlPaintSheetTabs(); xlPaintGrid();
+    xlPaintSheetTabs(); xlPaintGrid(); xlStatusUpdate();
   } catch (e) { xlErr(e); }
   xlPaintButtons();
 }
+
+let XL_ROW_H = 26;
+// v0.1.8 hideable Excel chrome + focus mode + zoom (persisted)
+const xlViewDefaults = { files: true, ribbon: true, formula: true, tools: true, status: true, focus: false, zoom: 100, colWidths: {} };
+let xlView = { ...xlViewDefaults };
+try { xlView = { ...xlViewDefaults, ...JSON.parse(localStorage.getItem("lokana.xlView") || "{}") }; } catch (_) {}
+function xlViewSave() { try { localStorage.setItem("lokana.xlView", JSON.stringify(xlView)); } catch (_) {} }
+function xlApplyView() {
+  const panel = el("excelPanel"); if (!panel) return;
+  panel.classList.toggle("hide-files", !xlView.files);
+  panel.classList.toggle("hide-ribbon", !xlView.ribbon);
+  panel.classList.toggle("hide-formula", !xlView.formula);
+  panel.classList.toggle("hide-tools", !xlView.tools);
+  panel.classList.toggle("hide-status", !xlView.status);
+  panel.classList.toggle("xlFocus", !!xlView.focus);
+  panel.style.setProperty("--xl-zoom", String((xlView.zoom || 100) / 100));
+  XL_ROW_H = Math.round(26 * ((xlView.zoom || 100) / 100));
+  document.querySelectorAll("[data-xl-view]").forEach(b => b.setAttribute("aria-pressed", xlView[b.dataset.xlView] ? "true" : "false"));
+  const fb = el("xlFocusBtn"); if (fb) fb.setAttribute("aria-pressed", xlView.focus ? "true" : "false");
+  const z = el("xlZoom"); if (z) z.value = String(xlView.zoom || 100);
+  const zl = el("xlZoomLabel"); if (zl) zl.textContent = (xlView.zoom || 100) + "%";
+}
+function xlToggleView(key) { xlView[key] = !xlView[key]; xlViewSave(); xlApplyView(); }
+document.querySelectorAll("[data-xl-view]").forEach(b => b.addEventListener("click", () => xlToggleView(b.dataset.xlView)));
+el("xlFocusBtn").addEventListener("click", () => { xlView.focus = !xlView.focus; xlViewSave(); xlApplyView(); });
+el("xlZoom").addEventListener("input", () => { xlView.zoom = Number(el("xlZoom").value); xlViewSave(); xlApplyView(); xlPaintGrid(); });
+el("xlZoomIn").addEventListener("click", () => { xlView.zoom = Math.min(160, (xlView.zoom || 100) + 10); xlViewSave(); xlApplyView(); xlPaintGrid(); });
+el("xlZoomOut").addEventListener("click", () => { xlView.zoom = Math.max(60, (xlView.zoom || 100) - 10); xlViewSave(); xlApplyView(); xlPaintGrid(); });
+document.addEventListener("keydown", (e) => {
+  if (!excelMainOpen) return;
+  if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "m") { e.preventDefault(); xlView.focus = !xlView.focus; xlViewSave(); xlApplyView(); return; }
+  if (e.key === "Escape" && xlView.focus) { xlView.focus = false; xlViewSave(); xlApplyView(); return; }
+  if (e.altKey && ["1","2","3","4","5"].includes(e.key)) {
+    e.preventDefault();
+    xlToggleView(["files","ribbon","formula","tools","status"][Number(e.key) - 1]);
+  }
+});
+function xlRefParts(ref) { const m = /^([A-Z]+)(\d+)$/.exec(ref || ""); return m ? { col: m[1].split("").reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0), row: Number(m[2]) } : null; }
+function xlInRange(col, row) {
+  if (!xlState.range) return false;
+  const a = xlRefParts(xlState.range.anchor), b = xlRefParts(xlState.range.focus);
+  if (!a || !b) return false;
+  return col >= Math.min(a.col, b.col) && col <= Math.max(a.col, b.col) && row >= Math.min(a.row, b.row) && row <= Math.max(a.row, b.row);
+}
+function xlStatusUpdate() {
+  const sel = el("xlStatusSel"), file = el("xlStatusFile"), ready = el("xlStatusReady");
+  if (ready) ready.textContent = xlState.edits.size ? xlState.edits.size + " perubahan belum disimpan" : "Siap";
+  if (sel) sel.textContent = xlState.range && xlState.range.anchor !== xlState.range.focus
+    ? "Terpilih " + xlState.range.anchor + ":" + xlState.range.focus
+    : (xlState.sel ? "Kotak " + xlState.sel : "Belum ada kotak terpilih");
+  if (file) file.textContent = xlState.rel ? xlState.rel + (xlState.sheet ? " · " + xlState.sheet : "") : "";
+}
+function xlSelectCell(col, row, extend) {
+  const preview = xlState.preview; if (!preview) return;
+  const maxCol = Math.max(...preview.rows.map(r => r.length), 1);
+  col = Math.max(1, Math.min(maxCol, col)); row = Math.max(1, Math.min(preview.rows.length, row));
+  const ref = xlColName(col) + row;
+  if (extend && xlState.range) xlState.range.focus = ref;
+  else xlState.range = { anchor: ref, focus: ref };
+  xlState.sel = ref; xlState.selCol = col; xlState.selRow = row;
+  el("xlCellRef").textContent = ref;
+  const cell = (preview.rows[row - 1] || [])[col - 1] || { v: "" };
+  const edited = xlState.edits.get(ref);
+  const input = el("xlFormulaInput");
+  input.disabled = false;
+  input.value = edited !== undefined ? edited : (cell.f ? "=" + cell.f : cell.v);
+  xlPaintGrid(); xlStatusUpdate();
+}
+el("xlGridWrap").addEventListener("keydown", (e) => {
+  if (!xlState.sel) return;
+  const p = xlRefParts(xlState.sel); if (!p) return;
+  const moves = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1], Enter: [0, e.shiftKey ? -1 : 1], Tab: [e.shiftKey ? -1 : 1, 0] };
+  const mv = moves[e.key]; if (!mv) return;
+  e.preventDefault();
+  xlSelectCell(p.col + mv[0], p.row + mv[1], e.shiftKey && e.key.startsWith("Arrow"));
+  el("xlGridWrap").focus();
+});
+xlApplyView();
 function xlPaintSheetTabs() {
   const tabs = el("xlSheetTabs"); tabs.textContent = "";
   for (const name of (xlState.preview ? xlState.preview.sheets : [])) {
@@ -8598,7 +8676,6 @@ function xlPaintSheetTabs() {
     tabs.appendChild(b);
   }
 }
-const XL_ROW_H = 29;
 const XL_WINDOW_ROWS = 60;
 let xlScrollRaf = false;
 function xlPaintGrid() {
@@ -8618,7 +8695,29 @@ function xlPaintGrid() {
   table.dataset.totalRows = String(preview.rows.length);
   const thead = document.createElement("thead"); const hr = document.createElement("tr");
   hr.appendChild(document.createElement("th"));
-  for (let c = 1; c <= cols; c++) { const th = document.createElement("th"); th.textContent = xlColName(c); hr.appendChild(th); }
+  const colgroup = document.createElement("colgroup");
+  const rowCol = document.createElement("col"); rowCol.style.width = "48px"; colgroup.appendChild(rowCol);
+  for (let c = 1; c <= cols; c++) {
+    const col = document.createElement("col");
+    col.style.width = ((xlView.colWidths && xlView.colWidths[xlColName(c)]) || 120) + "px";
+    colgroup.appendChild(col);
+    const th = document.createElement("th"); th.textContent = xlColName(c); th.dataset.col = String(c);
+    if (xlState.selCol === c) th.classList.add("colSel");
+    const grip = document.createElement("span"); grip.className = "xlColResize"; grip.title = "Tarik untuk mengubah lebar kolom";
+    grip.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault(); ev.stopPropagation();
+      const startX = ev.clientX, startW = col.getBoundingClientRect().width;
+      const move = (e2) => { col.style.width = Math.max(48, startW + e2.clientX - startX) + "px"; };
+      const up = () => {
+        document.removeEventListener("pointermove", move); document.removeEventListener("pointerup", up);
+        xlView.colWidths = xlView.colWidths || {}; xlView.colWidths[xlColName(c)] = Math.round(parseFloat(col.style.width));
+        xlViewSave();
+      };
+      document.addEventListener("pointermove", move); document.addEventListener("pointerup", up);
+    });
+    th.appendChild(grip); hr.appendChild(th);
+  }
+  table.appendChild(colgroup);
   thead.appendChild(hr); table.appendChild(thead);
   const tbody = document.createElement("tbody");
   const spacer = (rows) => {
@@ -8631,7 +8730,9 @@ function xlPaintGrid() {
   for (let ri = start; ri < end; ri++) {
     const row = preview.rows[ri];
     const tr = document.createElement("tr");
-    const rh = document.createElement("th"); rh.textContent = String(ri + 1); tr.appendChild(rh);
+    const rh = document.createElement("th"); rh.textContent = String(ri + 1);
+    if (xlState.selRow === ri + 1) rh.classList.add("rowSel");
+    tr.appendChild(rh);
     row.forEach((cell, ci) => {
       const td = document.createElement("td");
       const ref = xlColName(ci + 1) + (ri + 1);
@@ -8640,15 +8741,11 @@ function xlPaintGrid() {
       if (cell.f) { td.classList.add("hasFormula"); td.title = "Formula: =" + cell.f; }
       if (edited !== undefined) td.classList.add("edited");
       if (xlState.sel === ref) td.classList.add("sel");
-      td.addEventListener("click", () => {
-        xlState.sel = ref;
-        el("xlCellRef").textContent = ref;
-        const input = el("xlFormulaInput");
-        input.disabled = false;
-        input.value = edited !== undefined ? edited : (cell.f ? "=" + cell.f : cell.v);
-        xlPaintGrid();
-        input.focus(); input.select();
-      });
+      if (xlInRange(ci + 1, ri + 1)) td.classList.add("inRange");
+      td.dataset.ref = ref; td.dataset.col = String(ci + 1); td.dataset.row = String(ri + 1);
+      td.setAttribute("role", "gridcell");
+      td.addEventListener("click", (ev) => xlSelectCell(ci + 1, ri + 1, ev.shiftKey));
+      td.addEventListener("dblclick", () => { const input = el("xlFormulaInput"); input.focus(); input.select(); });
       tr.appendChild(td);
     });
     tbody.appendChild(tr);

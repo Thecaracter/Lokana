@@ -605,8 +605,16 @@
   </div>
 
 
-  <main id="excelPanel" class="excelMain" aria-label="Excel" hidden>
-    <header class="excelTop">
+  <main id="excelPanel" class="excelMain xlDesktop" aria-label="Excel" hidden>
+    <div class="xlViewBar" role="toolbar" aria-label="Tampilan Excel">
+      <button type="button" class="xlViewBtn" data-xl-view="files" aria-pressed="true" title="Sembunyikan/tampilkan daftar file (Alt+1)">👁 File</button>
+      <button type="button" class="xlViewBtn" data-xl-view="ribbon" aria-pressed="true" title="Sembunyikan/tampilkan ribbon (Alt+2)">👁 Ribbon</button>
+      <button type="button" class="xlViewBtn" data-xl-view="formula" aria-pressed="true" title="Sembunyikan/tampilkan formula bar (Alt+3)">👁 Rumus</button>
+      <button type="button" class="xlViewBtn" data-xl-view="tools" aria-pressed="true" title="Sembunyikan/tampilkan alat analisis (Alt+4)">👁 Alat</button>
+      <button type="button" class="xlViewBtn" data-xl-view="status" aria-pressed="true" title="Sembunyikan/tampilkan status bar (Alt+5)">👁 Status</button>
+      <button type="button" id="xlFocusBtn" class="xlViewBtn xlFocusBtn" aria-pressed="false" title="Mode Fokus: grid saja (Ctrl+Shift+M, Esc untuk keluar)">⛶ Mode Fokus</button>
+    </div>
+    <header class="excelTop xlRibbon">
       <div class="excelBrand"><span class="excelGlyph big" aria-hidden="true">X</span><div><h2>Excel</h2><p>Buka, edit, dan simpan file Excel di sini.</p></div></div>
       <div class="excelActions" role="toolbar" aria-label="Tindakan Excel">
         <button id="wsPickFileBtn" type="button" class="btnPrimary btnLarge">Buka file</button>
@@ -623,7 +631,7 @@
       <button id="wsResumeBtn" type="button" class="btnPrimary">Lanjutkan</button>
     </div>
     <div class="excelBody">
-      <aside class="xlFiles" aria-label="Daftar file">
+      <aside class="xlFiles" id="xlFilesPane" aria-label="Daftar file">
         <div class="xlFilesHead"><div><h3>File Anda</h3><p id="wsFileCount" role="status" aria-live="polite">Pilih file atau folder untuk mulai.</p></div>
         <label class="xlFilter">Jenis <select id="wsFileFilter" aria-label="Jenis file"><option value="all" selected>Semua</option><option value="excel">Excel</option><option value="docs">Dokumen</option><option value="images">Gambar</option><option value="other">Lainnya</option></select></label></div>
         <div id="xlRecent" class="xlRecent" aria-label="File terakhir dibuka"></div>
@@ -659,15 +667,15 @@
           <p class="xlDropHint">Tarik file ke sini juga bisa.</p>
         </div>
         <div id="xlSheetTabs" class="xlSheetTabs" role="tablist" aria-label="Lembar Excel"></div>
-        <div class="xlFormulaBar"><span id="xlCellRef" aria-label="Kotak terpilih">—</span><input id="xlFormulaInput" type="text" placeholder="Isi kotak terpilih. Awali dengan = untuk rumus." aria-label="Isi kotak terpilih" disabled/></div>
-        <div id="xlGridWrap" class="xlGridWrap"><div class="xlEmpty">Tabel akan muncul di sini setelah file dipilih.</div></div>
+        <div class="xlFormulaBar" id="xlFormulaBar"><span id="xlCellRef" class="xlNameBox" aria-label="Name Box, kotak terpilih">—</span><span class="xlFx" aria-hidden="true">fx</span><input id="xlFormulaInput" type="text" placeholder="Isi kotak terpilih. Awali dengan = untuk rumus." aria-label="Isi kotak terpilih" disabled/></div>
+        <div id="xlGridWrap" class="xlGridWrap" tabindex="0" role="grid" aria-label="Grid Excel. Gunakan tombol panah, Enter, dan Tab untuk berpindah kotak."><div class="xlEmpty">Tabel akan muncul di sini setelah file dipilih.</div></div>
         <div id="xlDiffBox" class="xlDiffBox" hidden></div>
         <div class="excelRow xlSaveRow">
           <button id="xlPreviewBtn" type="button" class="btnGhost" disabled>Lihat perubahan</button>
           <button id="xlDiscardBtn" type="button" class="btnGhost" disabled>Batalkan perubahan</button>
           <span class="setHelp">Saat disimpan, Lokana membuat backup dulu.</span>
         </div>
-        <details class="xlMore xlTools">
+        <details class="xlMore xlTools" id="xlToolsPane">
           <summary>Alat lain</summary>
           <div class="xlMoreBody">
             <div class="excelRow">
@@ -689,6 +697,10 @@
         </details>
       </section>
     </div>
+    <footer class="xlStatusBar" id="xlStatusBar" aria-label="Status Excel">
+      <span id="xlStatusReady">Siap</span><span id="xlStatusSel">Belum ada kotak terpilih</span><span id="xlStatusFile"></span>
+      <span class="xlZoomCtl"><button type="button" id="xlZoomOut" aria-label="Perkecil grid">−</button><input id="xlZoom" type="range" min="60" max="160" step="10" value="100" aria-label="Zoom grid"/><button type="button" id="xlZoomIn" aria-label="Perbesar grid">+</button><span id="xlZoomLabel">100%</span></span>
+    </footer>
   </main>
 
   <div id="mcpConsentPanel" class="picker" role="alertdialog" aria-modal="true" aria-labelledby="mcpConsentTitle" aria-describedby="mcpConsentBody" hidden>
