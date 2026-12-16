@@ -282,6 +282,59 @@ const svcFadeTop = document.getElementById("svcFadeTop");
 const svcFadeBottom = document.getElementById("svcFadeBottom");
 const { invoke } = window.__TAURI__.core;
 const el = (id) => document.getElementById(id);
+// ---- Efficiency v0.1.3: render-on-change, power hints, lazy work ----
+// FNV-1a signature so panels repaint only when their data changed.
+function renderSig(parts) {
+  let h = 0xcbf29ce484222325n;
+  for (const part of parts) {
+    const text = String(part ?? "");
+    for (let i = 0; i < text.length; i++) {
+      h ^= BigInt(text.charCodeAt(i) & 0xff);
+      h = (h * 0x100000001b3n) & 0xffffffffffffffffn;
+    }
+    h ^= 0xffn;
+    h = (h * 0x100000001b3n) & 0xffffffffffffffffn;
+  }
+  return h.toString(36);
+}
+const panelSigs = new Map();
+function panelChanged(name, sig) {
+  if (panelSigs.get(name) === sig) return false;
+  panelSigs.set(name, sig);
+  return true;
+}
+// Power hints for Rust adaptive polling + idle reaper, and the
+// animation-saving body class (unfocused / hidden / battery
+// saver / reduced motion). Battery API is best-effort.
+let batterySaverHint = false;
+function pushPowerHints() {
+  const focused = document.hasFocus();
+  const visible = !document.hidden;
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  document.body.classList.toggle("saveMotion", !focused || !visible || batterySaverHint || reduced);
+  invoke("set_power_hints", { focused, visible, batterySaver: batterySaverHint }).catch(() => {});
+}
+window.addEventListener("focus", pushPowerHints);
+window.addEventListener("blur", pushPowerHints);
+document.addEventListener("visibilitychange", pushPowerHints);
+if (navigator.getBattery) {
+  navigator.getBattery().then((battery) => {
+    const update = () => {
+      batterySaverHint = !battery.charging && battery.level <= 0.2;
+      pushPowerHints();
+    };
+    battery.addEventListener("chargingchange", update);
+    battery.addEventListener("levelchange", update);
+    update();
+  }).catch(() => {});
+}
+// Defer noncritical startup work to idle time (lazy startup):
+// first paint and pinned notifications never wait for it.
+function deferIdle(fn) {
+  if (window.requestIdleCallback) requestIdleCallback(fn, { timeout: 3000 });
+  else setTimeout(fn, 300);
+}
+
 
 function hostOf(u) {
   try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; }
@@ -1601,6 +1654,28 @@ function updateBadge(id, popped) {
 
 function render() {
   document.body.classList.toggle("showNames", showNames);
+  // Render-on-change (v0.1.3): skip the rail rebuild when
+  // nothing it paints has changed; tail painters still run.
+  const railSig = renderSig([
+    showNames, iconSize, activeId, companionId, splitOn,
+    [...pinned].sort().join(","), [...disabled].sort().join(","),
+    [...unread.entries()].map(([k, v]) => k + ":" + v).join(","),
+    [...crashedServices.keys()].sort().join(","),
+    services.map(x => [x.id, x.name, x.img || "", x.color || "", groupOf(x) || ""].join("|")).join(";"),
+  ]);
+  if (!panelChanged("rail", railSig) && nav.children.length) {
+    positionPill(false);
+    refreshNotifBtn();
+    refreshSplitBtn();
+    paintNavButtons();
+    paintCrashPanel();
+    barRenderedKey = null;
+    layoutSplitChrome();
+    updateSvcFades();
+    paintParkedBtn();
+    paintLoadBars();
+    return;
+  }
   // Keep the rail's scroll position across the rebuild below:
   // innerHTML wipes the scroll offset, and without this a user
   // scrolled to the bottom is yanked back to the top on every
@@ -4517,6 +4592,14 @@ function inboxDayLabel(ms) {
 }
 
 function renderInbox() {
+  const inboxSig = renderSig([
+    inboxItems.length,
+    inboxItems[0] ? inboxItems[0].at_ms + inboxItems[0].title : "",
+    inboxItems[inboxItems.length - 1] ? inboxItems[inboxItems.length - 1].at_ms : "",
+    inboxUnreadSnapshot.size,
+    services.map(x => x.id + x.name).join(","),
+  ]);
+  if (!panelChanged("inbox", inboxSig) && el("inboxList").children.length) return;
   const list = el("inboxList");
   list.innerHTML = "";
   if (!inboxItems.length) {
@@ -5114,7 +5197,7 @@ window.__TAURI__.event.listen("mute-toggle", () => {
   if (muteEff.manual) endManualMute();
   else startManualMute("on");
 });
-setInterval(evaluateMute, 30000);
+setInterval(() => { if (!document.hidden) evaluateMute(); }, 30000);
 
 // "Bebaskan RAM" (v0.18.0): one tap closes every alive service
 // except the active one, pinned ones, the split companion, and
@@ -8114,9 +8197,10 @@ async function init() {
   // restore further down is deferred until the first unlock.
   await initLockGate();
 
-  // One-time favicon fetch for services that still have no icon image
-  // (new custom services fetch theirs when they are added).
-  for (const s of services) fetchFaviconFor(s);
+  pushPowerHints();
+  // One-time favicon fetch, deferred to idle (v0.1.3 lazy
+  // startup): first paint and pinned services never wait.
+  deferIdle(() => { for (const s of services) fetchFaviconFor(s); });
 
   // Pinned services start hidden so their notifications work from
   // boot; the visible restore below reuses the webview if the
@@ -8173,8 +8257,7 @@ async function init() {
   // returns when they close.
   drawerBootReady = true;
   await applyInboxPinnedPref();
-  scheduleAutoUpdateChecks();
-  scheduleYtAdblockCheck();
+  deferIdle(() => { scheduleAutoUpdateChecks(); scheduleYtAdblockCheck(); });
 }
 
 async function applyConfigFromRust() {
@@ -8326,6 +8409,8 @@ async function xlListFiles(ws, card) {
 async function xlOpenFile(wsId, rel, sheet) {
   xlState.wsId = wsId; xlState.rel = rel; xlState.edits.clear(); xlState.sel = null;
   el("xlDiffBox").hidden = true;
+  // Honest skeleton while the workbook parses (v0.1.3).
+  el("xlGridWrap").innerHTML = '<div class="xlSkeleton" role="status">Memuat Excel…</div>';
   try {
     const preview = await invoke("xl_open", { id: wsId, rel, sheet, search: el("xlSearch").value || null });
     xlState.preview = preview; xlState.sheet = preview.sheet;
@@ -8343,18 +8428,38 @@ function xlPaintSheetTabs() {
     tabs.appendChild(b);
   }
 }
+const XL_ROW_H = 29;
+const XL_WINDOW_ROWS = 60;
+let xlScrollRaf = false;
 function xlPaintGrid() {
-  const wrap = el("xlGridWrap"); wrap.textContent = "";
+  const wrap = el("xlGridWrap");
   const preview = xlState.preview;
   if (!preview || !preview.rows.length) { wrap.innerHTML = '<div class="xlEmpty">Sheet kosong atau tidak ada hasil pencarian.</div>'; return; }
+  // Virtualized grid (v0.1.3): only a window of rows exists in
+  // the DOM; spacer rows preserve the true scroll height, so
+  // a 200-row preview paints ~60 rows instead of all of them.
+  const scrollTop = wrap.scrollTop;
+  const start = Math.max(0, Math.min(preview.rows.length - XL_WINDOW_ROWS, Math.floor(scrollTop / XL_ROW_H) - 10));
+  const end = Math.min(preview.rows.length, start + XL_WINDOW_ROWS);
   const cols = Math.max(...preview.rows.map(r => r.length));
   const table = document.createElement("table"); table.className = "xlGrid";
+  table.dataset.windowStart = String(start);
+  table.dataset.windowEnd = String(end);
+  table.dataset.totalRows = String(preview.rows.length);
   const thead = document.createElement("thead"); const hr = document.createElement("tr");
   hr.appendChild(document.createElement("th"));
   for (let c = 1; c <= cols; c++) { const th = document.createElement("th"); th.textContent = xlColName(c); hr.appendChild(th); }
   thead.appendChild(hr); table.appendChild(thead);
   const tbody = document.createElement("tbody");
-  preview.rows.forEach((row, ri) => {
+  const spacer = (rows) => {
+    if (rows <= 0) return;
+    const tr = document.createElement("tr"); tr.className = "xlSpacer"; tr.setAttribute("aria-hidden", "true");
+    const td = document.createElement("td"); td.colSpan = cols + 1; td.style.height = (rows * XL_ROW_H) + "px";
+    tr.appendChild(td); tbody.appendChild(tr);
+  };
+  spacer(start);
+  for (let ri = start; ri < end; ri++) {
+    const row = preview.rows[ri];
     const tr = document.createElement("tr");
     const rh = document.createElement("th"); rh.textContent = String(ri + 1); tr.appendChild(rh);
     row.forEach((cell, ci) => {
@@ -8377,8 +8482,20 @@ function xlPaintGrid() {
       tr.appendChild(td);
     });
     tbody.appendChild(tr);
-  });
-  table.appendChild(tbody); wrap.appendChild(table);
+  }
+  spacer(preview.rows.length - end);
+  table.appendChild(tbody);
+  wrap.textContent = "";
+  wrap.appendChild(table);
+  wrap.scrollTop = scrollTop;
+  if (!wrap.dataset.virtualBound) {
+    wrap.dataset.virtualBound = "1";
+    wrap.addEventListener("scroll", () => {
+      if (xlScrollRaf) return;
+      xlScrollRaf = true;
+      requestAnimationFrame(() => { xlScrollRaf = false; xlPaintGrid(); });
+    }, { passive: true });
+  }
 }
 el("xlFormulaInput").addEventListener("change", () => {
   if (!xlState.sel) return;

@@ -7,6 +7,7 @@ use tauri::webview::{
 use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, State, WebviewUrl, WindowEvent};
 
 mod agent;
+mod efficiency;
 mod excel;
 mod mcp;
 mod workspace;
@@ -49,6 +50,13 @@ const COMPANION_STRIP_H: f64 = 32.0;
 struct AppState {
     /// Labels of alive service webviews, most-recently-used first.
     alive_mru: Mutex<Vec<String>>,
+    /// v0.1.3 efficiency: last time each service label was
+    /// shown/used (unix seconds), for the idle webview reaper.
+    last_used: Mutex<HashMap<String, u64>>,
+    /// v0.1.3 efficiency: focus/visibility/battery hints
+    /// pushed by the UI; adaptive pollers and the idle reaper
+    /// read them so background work slows down honestly.
+    power_hints: Mutex<efficiency::PowerHints>,
     /// Service ids the user pinned: exempt from eviction (e.g. WhatsApp,
     /// so its notifications keep working).
     pinned: Mutex<HashSet<String>>,
@@ -1090,6 +1098,130 @@ const PARK_POS: f64 = -32000.0;
 fn park_webview(wv: &tauri::Webview) {
     let _ = wv.set_position(LogicalPosition::new(PARK_POS, PARK_POS));
     let _ = wv.show();
+    set_webview_memory_low(wv, true);
+}
+
+
+/// WebView2 memory target (v0.1.3): parked/inactive services
+/// drop to Low so Chromium can trim/swap their heaps while
+/// scripts and network keep running (notifications stay
+/// alive — unlike TrySuspend, which would pause timers and
+/// break WhatsApp-style sync). The active service returns to
+/// Normal. Best-effort: older runtimes without
+/// ICoreWebView2_19 simply keep the old behaviour.
+#[cfg(target_os = "windows")]
+fn set_webview_memory_low(wv: &tauri::Webview, low: bool) {
+    use windows::core::Interface as _;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2, ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
+    let _ = wv.with_webview(move |platform| {
+        if let Ok(core) = unsafe { platform.controller().CoreWebView2() } {
+            let core: ICoreWebView2 = core;
+            if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
+                let level = if low {
+                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+                } else {
+                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+                };
+                let _ = unsafe { core19.SetMemoryUsageTargetLevel(level) };
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
+fn set_webview_memory_low(_wv: &tauri::Webview, _low: bool) {}
+
+fn touch_last_used(state: &AppState, label: &str) {
+    state
+        .last_used
+        .lock()
+        .unwrap()
+        .insert(label.to_string(), unix_ms() / 1000);
+}
+
+/// Idle webview reaper (v0.1.3): every minute, destroy
+/// non-pinned services that have been idle past the policy
+/// limit (heavy services sooner, battery saver sooner still).
+/// Pinned/visible/downloading/crashed services are never
+/// touched, so important notifications stay alive. Sessions
+/// survive in the on-disk profile, exactly like eviction.
+fn spawn_idle_webview_reaper(app: tauri::AppHandle) {
+    std::thread::spawn(move || loop {
+        let hints = *app.state::<AppState>().power_hints.lock().unwrap();
+        let wait = efficiency::adaptive_poll_secs(efficiency::PollKind::Health, hints, 0);
+        std::thread::sleep(std::time::Duration::from_secs(wait.max(30)));
+        let state = app.state::<AppState>();
+        let _lifecycle = state.lifecycle.lock().unwrap();
+        let now = unix_ms() / 1000;
+        let hints = *state.power_hints.lock().unwrap();
+        let protected = split_protected_labels(&state);
+        let active = state.active.lock().unwrap().clone();
+        let pinned = state.pinned.lock().unwrap().clone();
+        let crashed = state.crashed.lock().unwrap().clone();
+        let downloading: HashSet<String> = state
+            .dl_ops
+            .lock()
+            .unwrap()
+            .values()
+            .map(|e| label_for(&e.source))
+            .collect();
+        let urls = state.service_urls.lock().unwrap().clone();
+        let last_used = state.last_used.lock().unwrap().clone();
+        let alive = state.alive_mru.lock().unwrap().clone();
+        for label in alive {
+            let id = id_from_label(&label).to_string();
+            let visible = active.as_deref() == Some(label.as_str()) || protected.contains(&label);
+            let idle = now.saturating_sub(last_used.get(&label).copied().unwrap_or(now));
+            let heavy = urls
+                .get(&id)
+                .map(|u| efficiency::is_heavy_service_url(u))
+                .unwrap_or(false);
+            let action = efficiency::idle_webview_action(
+                idle,
+                pinned.contains(&id),
+                visible,
+                downloading.contains(&label),
+                crashed.contains(&id),
+                heavy,
+                hints.battery_saver,
+            );
+            if action == efficiency::IdleAction::Evict {
+                if let Some(wv) = app.get_webview(&label) {
+                    let _ = wv.close();
+                }
+                let _ = app.emit_to(UI_LABEL, "unread-changed", (id.clone(), 0usize));
+                clear_bridge_state(&state, &id);
+                clear_download_state(&app, &state, &label, &id);
+                clear_crash_state(&app, &state, &id);
+                state.alive_mru.lock().unwrap().retain(|l| l != &label);
+                state.last_used.lock().unwrap().remove(&label);
+                let _ = app.emit_to(UI_LABEL, "service-evicted", id);
+            }
+        }
+    });
+}
+
+#[tauri::command]
+fn set_power_hints(state: State<'_, AppState>, focused: bool, visible: bool, battery_saver: bool) {
+    *state.power_hints.lock().unwrap() = efficiency::PowerHints { focused, visible, battery_saver };
+}
+
+#[tauri::command]
+fn efficiency_status(app: tauri::AppHandle, state: State<'_, AppState>) -> serde_json::Value {
+    let (hits, misses, entries) = workspace::excel_cache_stats();
+    serde_json::json!({
+        "alive": state.alive_mru.lock().unwrap().len(),
+        "pinned": state.pinned.lock().unwrap().len(),
+        "excelCacheHits": hits,
+        "excelCacheMisses": misses,
+        "excelCacheEntries": entries,
+        "batterySaver": state.power_hints.lock().unwrap().battery_saver,
+        "arch": std::env::consts::ARCH,
+        "app": app.package_info().version.to_string(),
+    })
 }
 
 /// Clamp a split ratio so both panes keep at least MIN_PANE_W of
@@ -4062,6 +4194,10 @@ async fn switch_service(
     // (not hidden — see park_webview) so their pages keep running
     // unthrottled.
     *state.active.lock().unwrap() = Some(label.clone());
+    touch_last_used(&state, &label);
+    if let Some(wv) = app.get_webview(&label) {
+        set_webview_memory_low(&wv, false);
+    }
     layout_services(&app, &state, &window);
     if let Some(wv) = app.get_webview(&label) {
         let _ = wv.set_focus();
@@ -6496,6 +6632,7 @@ pub fn run() {
                 refresh_tray_menu(app.handle(), &state);
             }
             spawn_idle_watcher(app.handle().clone());
+            spawn_idle_webview_reaper(app.handle().clone());
             Ok(())
         })
         // Allow notification requests (unanswered, WebView2 denies
@@ -6507,6 +6644,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             switch_service,
+            set_power_hints,
+            efficiency_status,
             focus_active_service,
             start_service_hidden,
             set_services_visible,

@@ -92,3 +92,43 @@ assert.ok(css.includes('.copilotCard'));
 assert.ok(existsSync("docs/REVIEW-v0.1.2.md"));
 assert.ok(existsSync("docs/RELEASE-NOTES-v0.1.2.md"));
 console.log("v0.1.2 feature tests OK");
+
+// v0.1.3 efficiency package
+const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
+const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
+const pkg = JSON.parse(readFileSync("package.json", "utf8"));
+assert.equal(pkg.version, "0.1.3");
+assert.equal(tauriConf.version, "0.1.3");
+assert.ok(cargoToml.includes('version = "0.1.3"'));
+assert.ok(cargoToml.includes('[profile.release]'));
+assert.ok(cargoToml.includes('lto = "thin"'));
+assert.ok(cargoToml.includes('strip = "symbols"'));
+assert.ok(!cargoToml.includes('panic = "abort"'));
+const eff = readFileSync("src-tauri/src/efficiency.rs", "utf8");
+assert.ok(eff.includes("adaptive_poll_secs") && eff.includes("idle_webview_action"));
+assert.ok(eff.includes("scrape_diff") && eff.includes("render_signature"));
+const libRs = readFileSync("src-tauri/src/lib.rs", "utf8");
+assert.ok(libRs.includes("spawn_idle_webview_reaper"));
+assert.ok(libRs.includes("set_webview_memory_low"));
+assert.ok(libRs.includes("set_power_hints") && libRs.includes("efficiency_status"));
+const agentRs = readFileSync("src-tauri/src/agent.rs", "utf8");
+assert.ok(agentRs.includes("scrape_diff_result") && agentRs.includes("scrape_snapshots"));
+assert.ok(agentRs.includes("CADANGAN SAJA"));
+const wsRs = readFileSync("src-tauri/src/workspace.rs", "utf8");
+assert.ok(wsRs.includes("preview_workbook_cached") && wsRs.includes("invalidate_excel_cache"));
+const xlRs = readFileSync("src-tauri/src/excel.rs", "utf8");
+assert.ok(xlRs.includes("column_indexes") && xlRs.includes("indexed_rows"));
+assert.ok(js.includes("pushPowerHints") && js.includes("deferIdle"));
+assert.ok(js.includes("panelChanged") && js.includes("XL_WINDOW_ROWS"));
+assert.ok(css.includes("body.saveMotion") && css.includes(".xlSkeleton"));
+assert.ok(existsSync("docs/REVIEW-v0.1.3.md"));
+assert.ok(existsSync("docs/RELEASE-NOTES-v0.1.3.md"));
+// Virtualized grid window math: 200 rows never paint more than the window.
+function xlWindow(total, scrollTop) {
+  const start = Math.max(0, Math.min(total - 60, Math.floor(scrollTop / 29) - 10));
+  return [start, Math.min(total, start + 60)];
+}
+assert.deepEqual(xlWindow(200, 0), [0, 60]);
+assert.deepEqual(xlWindow(200, 5800), [140, 200]);
+assert.ok(xlWindow(200, 2900)[1] - xlWindow(200, 2900)[0] <= 60);
+console.log("v0.1.3 efficiency feature tests OK");

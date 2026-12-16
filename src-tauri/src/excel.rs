@@ -135,11 +135,74 @@ pub struct Evaluator<'a> {
     pub sheets: &'a [SheetGrid],
     cache: HashMap<(usize, u32, u32), Val>,
     visiting: HashSet<(usize, u32, u32)>,
+    /// Column indexes for exact-match lookups (v0.1.3):
+    /// (sheet, col, first_row, last_row) -> normalized key ->
+    /// rows carrying that key. Built lazily once per column
+    /// range, so repeated VLOOKUP/XLOOKUP/MATCH/COUNTIF/SUMIF
+    /// over a large sheet stop rescanning every row.
+    column_indexes: HashMap<(usize, u32, u32, u32), HashMap<String, Vec<u32>>>,
+    pub index_builds: usize,
+    pub index_hits: usize,
+}
+
+fn index_key(v: &Val) -> Option<String> {
+    match v {
+        Val::Empty | Val::Err(_) => None,
+        Val::Num(n) => Some(format!("n:{n:.10}")),
+        Val::Bool(b) => Some(format!("b:{b}")),
+        Val::Text(t) => {
+            let t = t.trim().to_lowercase();
+            if t.is_empty() { None } else { Some(format!("t:{t}")) }
+        }
+    }
 }
 
 impl<'a> Evaluator<'a> {
     pub fn new(sheets: &'a [SheetGrid]) -> Self {
-        Self { sheets, cache: HashMap::new(), visiting: HashSet::new() }
+        Self {
+            sheets,
+            cache: HashMap::new(),
+            visiting: HashSet::new(),
+            column_indexes: HashMap::new(),
+            index_builds: 0,
+            index_hits: 0,
+        }
+    }
+
+    /// Rows in `col`/`r1..=r2` whose value exactly matches
+    /// `key`, via the lazy column index. Returns None when the
+    /// key cannot be indexed (empty/error), so callers fall
+    /// back to the linear scan and semantics stay identical.
+    fn indexed_rows(
+        &mut self,
+        sheet: usize,
+        col: u32,
+        r1: u32,
+        r2: u32,
+        key: &Val,
+    ) -> Option<Vec<u32>> {
+        let wanted = index_key(key)?;
+        let cache_key = (sheet, col, r1.min(r2), r1.max(r2));
+        if self.column_indexes.contains_key(&cache_key) {
+            self.index_hits += 1;
+        } else {
+            let mut index: HashMap<String, Vec<u32>> = HashMap::new();
+            for r in cache_key.2..=cache_key.3 {
+                let v = self.cell(sheet, col, r);
+                if let Some(k) = index_key(&v) {
+                    index.entry(k).or_default().push(r);
+                }
+            }
+            self.column_indexes.insert(cache_key, index);
+            self.index_builds += 1;
+        }
+        Some(
+            self.column_indexes
+                .get(&cache_key)
+                .and_then(|index| index.get(&wanted))
+                .cloned()
+                .unwrap_or_default(),
+        )
     }
 
     fn sheet_idx(&self, name: Option<&str>, current: usize) -> Result<usize, String> {
@@ -556,8 +619,40 @@ fn call_function(ev: &mut Evaluator, sheet: usize, name: &str, args: &[String]) 
             if args.len() < 2 {
                 return Err("#VALUE!".into());
             }
-            let range = arg_vals(ev, sheet, &args[0])?;
             let crit = ev.eval_expr(&args[1], sheet)?;
+            // Exact-match criteria over a single column use the
+            // column index (v0.1.3); operators/wildcards keep
+            // the linear scan below, semantics unchanged.
+            let crit_text = crit.display();
+            let exact = !crit_text.starts_with(['>', '<', '=']) && !crit_text.contains('*');
+            if exact {
+                if let Ok((sh, c1, r1, c2, r2)) = parse_range(&args[0], ev, sheet) {
+                    if c1 == c2 {
+                        if let Some(rows) = ev.indexed_rows(sh, c1, r1, r2, &crit) {
+                            if name == "COUNTIF" {
+                                return Ok(Val::Num(rows.len() as f64));
+                            }
+                            let (sum_sh, sum_col, sum_r1) = if args.len() >= 3 {
+                                match parse_range(&args[2], ev, sheet) {
+                                    Ok((ssh, sc1, sr1, _, _)) => (ssh, sc1, sr1),
+                                    Err(_) => (sh, c1, r1),
+                                }
+                            } else {
+                                (sh, c1, r1)
+                            };
+                            let total: f64 = rows
+                                .iter()
+                                .filter_map(|r| {
+                                    let sum_row = sum_r1 + (r - r1);
+                                    ev.cell(sum_sh, sum_col, sum_row).as_num().ok()
+                                })
+                                .sum();
+                            return Ok(Val::Num(total));
+                        }
+                    }
+                }
+            }
+            let range = arg_vals(ev, sheet, &args[0])?;
             if name == "COUNTIF" {
                 Ok(Val::Num(range.iter().filter(|v| criteria_match(v, &crit)).count() as f64))
             } else {
@@ -600,6 +695,22 @@ fn call_function(ev: &mut Evaluator, sheet: usize, name: &str, args: &[String]) 
                 return Err("#VALUE!".into());
             }
             let key = ev.eval_expr(&args[0], sheet)?;
+            if let (Ok((sh, c1, r1, c2, r2)), Ok((rsh, rc1, rr1, rc2, _))) = (
+                parse_range(&args[1], ev, sheet),
+                parse_range(&args[2], ev, sheet),
+            ) {
+                if c1 == c2 && rc1 == rc2 {
+                    if let Some(rows) = ev.indexed_rows(sh, c1, r1, r2, &key) {
+                        if let Some(first) = rows.first() {
+                            return Ok(ev.cell(rsh, rc1, rr1 + (first - r1)));
+                        }
+                        if args.len() >= 4 {
+                            return ev.eval_expr(&args[3], sheet);
+                        }
+                        return Err("#N/A".into());
+                    }
+                }
+            }
             let lookup = arg_vals(ev, sheet, &args[1])?;
             let returns = arg_vals(ev, sheet, &args[2])?;
             for (i, v) in lookup.iter().enumerate() {
@@ -619,6 +730,12 @@ fn call_function(ev: &mut Evaluator, sheet: usize, name: &str, args: &[String]) 
             if col_off == 0 || c1 + col_off - 1 > c2 {
                 return Err("#REF!".into());
             }
+            if let Some(rows) = ev.indexed_rows(sh, c1, r1, r2, &key) {
+                return match rows.first() {
+                    Some(r) => Ok(ev.cell(sh, c1 + col_off - 1, *r)),
+                    None => Err("#N/A".into()),
+                };
+            }
             for r in r1..=r2 {
                 if compare(&ev.cell(sh, c1, r), &key) == 0 {
                     return Ok(ev.cell(sh, c1 + col_off - 1, r));
@@ -637,6 +754,16 @@ fn call_function(ev: &mut Evaluator, sheet: usize, name: &str, args: &[String]) 
         }
         "MATCH" => {
             let key = ev.eval_expr(&args[0], sheet)?;
+            if let Ok((sh, c1, r1, c2, r2)) = parse_range(&args[1], ev, sheet) {
+                if c1 == c2 {
+                    if let Some(rows) = ev.indexed_rows(sh, c1, r1, r2, &key) {
+                        return match rows.first() {
+                            Some(r) => Ok(Val::Num((r - r1 + 1) as f64)),
+                            None => Err("#N/A".into()),
+                        };
+                    }
+                }
+            }
             let vals = arg_vals(ev, sheet, &args[1])?;
             for (i, v) in vals.iter().enumerate() {
                 if compare(v, &key) == 0 {
@@ -941,6 +1068,32 @@ mod tests {
         let report = audit_workbook(&[g]);
         assert_eq!(report.formula_checked, 1);
         assert_eq!(report.formula_mismatch, 0);
+    }
+
+    #[test]
+    fn column_index_reused_for_repeated_lookups_large_sheet() {
+        // 50k-row fixture: 100 exact lookups over the same
+        // column must build the index once, not rescan.
+        let mut g = SheetGrid { name: "Besar".into(), max_col: 3, max_row: 50_001, ..Default::default() };
+        for r in 2..=50_001u32 {
+            g.cells.insert((1, r), (format!("Pelanggan{}", r % 500), "".into()));
+            g.cells.insert((2, r), ("1000".into(), "".into()));
+            g.cells.insert((3, r), (if r % 2 == 0 { "Lunas".into() } else { "Belum".into() }, "".into()));
+        }
+        let sheets = vec![g];
+        let mut ev = Evaluator::new(&sheets);
+        for _ in 0..100 {
+            assert_eq!(
+                ev.eval_expr("VLOOKUP(\"Pelanggan42\",A2:B50001,2,FALSE)", 0).unwrap(),
+                Val::Num(1000.0)
+            );
+            assert_eq!(
+                ev.eval_expr("SUMIF(C2:C50001,\"Belum\",B2:B50001)", 0).unwrap(),
+                Val::Num(25_000_000.0)
+            );
+        }
+        assert_eq!(ev.index_builds, 2);
+        assert!(ev.index_hits >= 198);
     }
 
     #[test]
