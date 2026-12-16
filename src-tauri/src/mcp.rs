@@ -51,7 +51,7 @@ pub fn save_config(data_dir: &Path, cfg: &McpConfig) -> Result<(), String> {
     let tmp = data_dir.join("mcp.json.tmp");
     std::fs::write(&tmp, serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, config_path(data_dir)).map_err(|e| e.to_string())
+    { let dest = config_path(data_dir); if dest.exists() { let _ = std::fs::remove_file(&dest); } std::fs::rename(&tmp, &dest).map_err(|e| e.to_string()) }
 }
 
 pub fn new_token() -> String {

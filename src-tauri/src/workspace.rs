@@ -222,12 +222,26 @@ fn load_store(app: &AppHandle) -> Store {
     path.parent().map(load_store_at).unwrap_or_default()
 }
 
+/// Replace `dest` with `tmp`. std::fs::rename FAILS on Windows
+/// when dest already exists, which silently froze
+/// workspaces.json at its first write: picked folders and STOP
+/// changes never persisted (v0.1.5 root cause). Remove dest
+/// first, then rename; fall back to copy.
+pub(crate) fn replace_file(tmp: &Path, dest: &Path) -> Result<(), String> {
+    if dest.exists() {
+        let _ = std::fs::remove_file(dest);
+    }
+    std::fs::rename(tmp, dest).or_else(|_| {
+        std::fs::copy(tmp, dest).map(|_| ()).map_err(|e| e.to_string())
+    })
+}
+
 pub(crate) fn save_store_at(data_dir: &Path, store: &Store) -> Result<(), String> {
     std::fs::create_dir_all(data_dir).map_err(|e| e.to_string())?;
     let json = serde_json::to_string_pretty(store).map_err(|e| e.to_string())?;
     let tmp = data_dir.join("workspaces.json.tmp");
     std::fs::write(&tmp, json).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, data_dir.join("workspaces.json")).map_err(|e| e.to_string())
+    replace_file(&tmp, &data_dir.join("workspaces.json"))
 }
 
 fn save_store(app: &AppHandle, store: &Store) -> Result<(), String> {
@@ -332,32 +346,45 @@ pub fn ws_list(app: AppHandle) -> WsState {
     WsState { workspaces: store.workspaces, audit, stopped: store.stopped }
 }
 
+/// Register a folder the user just picked (v0.1.5 hotfix).
+/// Picking a folder is an explicit user action, so it also
+/// clears a persisted STOP and forces read permission ON:
+/// before this, a STOP left over from an earlier click made
+/// every ws_list_files fail, so Excel files never appeared
+/// even though the folder was picked correctly (URBAN REP).
+pub(crate) fn register_workspace(store: &mut Store, path_str: &str, name: &str) -> Workspace {
+    store.stopped = false;
+    if let Some(existing) = store.workspaces.iter_mut().find(|w| w.path == path_str) {
+        existing.permissions.read = true;
+        return existing.clone();
+    }
+    let ws = Workspace {
+        id: format!("ws-{}", now_ms()),
+        name: name.to_string(),
+        path: path_str.to_string(),
+        permissions: Permissions::read_only(),
+    };
+    store.workspaces.push(ws.clone());
+    ws
+}
+
 #[tauri::command]
 pub fn ws_pick_folder(app: AppHandle) -> Result<Option<Workspace>, String> {
     let Some(path) = rfd::FileDialog::new()
-        .set_title("Pilih folder workspace yang boleh diakses Lokana/Muse")
+        .set_title("Pilih folder workspace yang boleh diakses Lokana")
         .pick_folder()
     else {
         return Ok(None);
     };
     let mut store = load_store(&app);
     let path_str = path.to_string_lossy().to_string();
-    if let Some(existing) = store.workspaces.iter().find(|w| w.path == path_str) {
-        return Ok(Some(existing.clone()));
-    }
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| path_str.clone());
-    let ws = Workspace {
-        id: format!("ws-{}", now_ms()),
-        name,
-        path: path_str,
-        permissions: Permissions::read_only(),
-    };
-    store.workspaces.push(ws.clone());
+    let ws = register_workspace(&mut store, &path_str, &name);
     save_store(&app, &store)?;
-    audit(&app, &ws.name, "pick_folder", &ws.path, "terdaftar read-only");
+    audit(&app, &ws.name, "pick_folder", &ws.path, "terdaftar, izin baca aktif, STOP dibersihkan");
     Ok(Some(ws))
 }
 
@@ -427,6 +454,8 @@ pub struct FileEntry {
     /// .xls/.xlsb file is shown with a clear reason instead of
     /// silently disappearing from the picker (URBAN REP bug).
     pub status: String,
+    /// Last-modified epoch ms (0 if unknown) for newest-first sort.
+    pub modified_ms: u64,
 }
 
 pub fn spreadsheet_support(ext: &str) -> (bool, &'static str) {
@@ -481,10 +510,15 @@ pub fn list_files_in(root: &Path, subdir: &str) -> Result<Vec<FileEntry>, String
             let rel = path.strip_prefix(root).map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| name.clone());
             let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
             let (supported, status) = spreadsheet_support(&ext);
+            let modified_ms = meta.as_ref()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
             out.push(FileEntry {
                 rel, name, is_dir,
                 size: meta.as_ref().map(|m| m.len()).unwrap_or(0),
-                ext, supported, status: status.to_string(),
+                ext, supported, status: status.to_string(), modified_ms,
             });
             if is_dir && depth < MAX_LIST_DEPTH {
                 stack.push((path, depth + 1));
@@ -495,8 +529,10 @@ pub fn list_files_in(root: &Path, subdir: &str) -> Result<Vec<FileEntry>, String
     // Spreadsheets first (the picker is Excel-first), then dirs,
     // then everything else; stable alphabetical by relative path.
     out.sort_by(|a, b| {
-        let rank = |e: &FileEntry| if is_spreadsheet_ext(&e.ext) { 0 } else if e.is_dir { 1 } else { 2 };
-        rank(a).cmp(&rank(b)).then(a.rel.to_lowercase().cmp(&b.rel.to_lowercase()))
+        let rank = |e: &FileEntry| if is_spreadsheet_ext(&e.ext) && !e.is_dir { 0 } else if e.is_dir { 1 } else { 2 };
+        rank(a).cmp(&rank(b))
+            .then(b.modified_ms.cmp(&a.modified_ms))
+            .then(a.rel.to_lowercase().cmp(&b.rel.to_lowercase()))
     });
     let _ = first_error;
     Ok(out)
@@ -894,7 +930,7 @@ pub fn apply_edits_to_file(
     let tmp = parent.join(format!(".lokana-tmp-{}-{base}", now_ms()));
     umya_spreadsheet::writer::xlsx::write(&book, &tmp)
         .map_err(|e| format!("Gagal menulis Excel sementara: {e:?}"))?;
-    std::fs::rename(&tmp, path).map_err(|e| {
+    replace_file(&tmp, path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         format!("Gagal mengganti file Excel (file asli utuh, backup ada): {e}")
     })?;
@@ -1675,5 +1711,52 @@ mod tests {
         assert_eq!(third.rows[1][1].v, "1750000");
         let summary = summarize_workbook_cached(&path).unwrap();
         assert_eq!(summary.sheets[0].numeric_totals.get("Piutang"), Some(&2250000.0));
+    }
+    #[test]
+    fn pick_folder_clears_stop_and_forces_read() {
+        // v0.1.5: STOP persisted from an earlier click must not
+        // block listing after the user picks a folder again.
+        let mut store = Store { stopped: true, ..Default::default() };
+        let ws = register_workspace(&mut store, "C:\\Users\\x\\Documents\\URBAN REP", "URBAN REP");
+        assert!(!store.stopped);
+        assert!(ws.permissions.read);
+        // Re-picking an existing folder with read off re-enables it.
+        store.workspaces[0].permissions.read = false;
+        store.stopped = true;
+        let again = register_workspace(&mut store, "C:\\Users\\x\\Documents\\URBAN REP", "URBAN REP");
+        assert!(!store.stopped && again.permissions.read);
+        assert_eq!(store.workspaces.len(), 1);
+    }
+
+    #[test]
+    fn listing_sorts_spreadsheets_first_with_modified() {
+        let dir = temp_dir("sort-newest");
+        std::fs::write(dir.join("Sales 1-14 & Stock 15 Des MII SFI_check.xlsx"), vec![0u8; 2048]).unwrap();
+        std::fs::write(dir.join("catatan.txt"), b"x").unwrap();
+        std::fs::create_dir_all(dir.join("Template MD (Group Mochan)")).unwrap();
+        let files = list_files_in(&dir, "").unwrap();
+        assert_eq!(files[0].ext, "xlsx");
+        assert!(files[0].modified_ms > 0);
+        assert_eq!(files[0].size, 2048);
+    }
+    #[test]
+    fn store_persists_across_repeated_saves() {
+        // Windows rename-over-existing regression: second and
+        // third saves must actually update workspaces.json.
+        let dir = temp_dir("store-persist");
+        let mut store = Store::default();
+        save_store_at(&dir, &store).unwrap();
+        let ws = register_workspace(&mut store, "C:\\URBAN REP", "URBAN REP");
+        save_store_at(&dir, &store).unwrap();
+        let loaded = load_store_at(&dir);
+        assert_eq!(loaded.workspaces.len(), 1);
+        assert_eq!(loaded.workspaces[0].id, ws.id);
+        assert!(loaded.workspaces[0].permissions.read);
+        store.stopped = true;
+        save_store_at(&dir, &store).unwrap();
+        assert!(load_store_at(&dir).stopped);
+        store.stopped = false;
+        save_store_at(&dir, &store).unwrap();
+        assert!(!load_store_at(&dir).stopped);
     }
 }

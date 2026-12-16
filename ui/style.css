@@ -930,3 +930,39 @@ table.xlGrid tr.xlSpacer td{border:0;padding:0;background:transparent}
 .xlCleanRow code{white-space:pre-wrap;word-break:break-word}.xlCleanKind{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.04em}
 .mcpConsentBox{border:1px solid var(--accent);border-radius:10px;padding:8px;background:var(--raised);color:var(--text)}
 @media (prefers-reduced-motion:reduce){.xlChartBox *{transition:none!important;animation:none!important}}
+
+/* v0.1.5 hotfix: Excel & Workspace panel redesign */
+.drawer.wide.excelDrawer{width:min(980px,calc(100vw - 84px))}
+.excelHead{gap:12px;padding:16px 20px}
+.excelTitle{flex:1;min-width:0}.excelTitle h2{margin:0}.excelTitle p{margin:2px 0 0;color:var(--muted);font-size:12.5px}
+.btnStop{flex:none;padding:0 16px}
+.excelBody{gap:16px;padding:18px 20px 22px}
+.excelKawung{top:6px;right:-30px;opacity:.07}
+.xlCard{border:1px solid var(--border);border-radius:16px;background:var(--raised);padding:16px 18px;display:flex;flex-direction:column;gap:12px;box-shadow:0 8px 24px rgba(0,0,0,.12)}
+.xlCardHead h3{margin:0;font-size:15px}.xlCardHead p{margin:4px 0 0;color:var(--muted);font-size:12.5px;line-height:1.55;max-width:72ch}
+.xlToolbar{gap:10px}.btnLarge{min-height:44px;padding:0 18px;font-weight:700}
+.xlToolbar input[type="search"]{flex:1;min-width:200px;min-height:44px}
+.wsStoppedBanner{display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap;border:1px solid #e5484d;background:rgba(229,72,77,.12);border-radius:12px;padding:14px 16px}
+.wsStoppedBanner[hidden]{display:none}
+.wsStoppedBanner strong{display:block;font-size:14px}.wsStoppedBanner span{color:var(--muted);font-size:12.5px}
+.wsFileCount{font-size:13px;font-weight:600;color:var(--text);min-height:20px}
+.wsEmptyState{border:1px dashed var(--border-strong);border-radius:12px;padding:18px;color:var(--muted);font-size:13px;line-height:1.6;text-align:center}
+.wsCard{border-radius:14px;padding:14px 16px;background:var(--panel)}
+.wsTitleWrap{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.wsTitleWrap b{font-size:14.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wsPath{color:var(--muted);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wsPerms{gap:16px;margin-top:10px;font-size:12.5px}.wsPerms label{min-height:36px}
+.wsFiles{max-height:340px;gap:4px;margin-top:12px}
+.wsFile{min-height:52px;padding:9px 12px;border-radius:10px;border:1px solid transparent}
+.wsFile:hover,.wsFile:focus-visible{border-color:var(--border)}
+.wsFile .excelGlyph{width:30px;height:30px;border-radius:8px;font-size:15px;flex:none}
+.wsFileMain{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.wsFileName{font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wsFileMeta{color:var(--muted);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wsFileOpen{color:#2dd4bf;font-weight:700;font-size:12.5px;flex:none}
+.xlFileName{font-weight:600;color:var(--text)!important;word-break:break-all}
+.ocrDetails summary{cursor:pointer;min-height:44px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.ocrDetails summary span{color:var(--muted);font-size:12.5px}
+.ocrDetails .ocrBox{border:0;padding:4px 0 0;background:transparent;box-shadow:none}
+@media (max-width:900px){.drawer.wide.excelDrawer{width:calc(100vw - 76px)}.excelBody{padding:14px}.xlCard{padding:14px}}
+.wsDiag{font-size:11.5px;color:var(--muted);border:1px dashed var(--border);border-radius:10px;padding:9px 12px;line-height:1.6;word-break:break-all}

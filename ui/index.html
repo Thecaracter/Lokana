@@ -101,7 +101,7 @@
     <span class="kawungAccent" aria-hidden="true"></span>
     <img class="lokanaLogo" src="lokana-mark.png" alt="Lokana" />
     <h1>Lokana</h1>
-    <p class="tagline">Semua dunia chat Papah dalam satu ruang yang ringan, rapi, dan enak dipakai.</p>
+    <p class="tagline">Semua dunia chat dalam satu ruang yang ringan, rapi, dan enak dipakai.</p>
     <div class="featureCards">
       <div class="fCard">
         <div class="fIcon"><svg viewBox="0 0 24 24" width="20" height="20" fill="#38BDF8" aria-hidden="true"><path d="M13 2 4.5 13.5H11L9.8 22l8.7-11.5H12L13 2z"/></svg></div>
@@ -576,7 +576,7 @@
         <button id="agentClearBtn" class="popItem" role="menuitem">Bersihkan riwayat</button>
       </div>
     </div>
-    <p id="agentHint" class="agentHint">Muse bisa membaca layanan aktif dan menyiapkan draft. Kirim, edit, dan hapus selalu menunggu konfirmasi Papah.</p>
+    <p id="agentHint" class="agentHint">Muse bisa membaca layanan aktif dan menyiapkan draft. Kirim, edit, dan hapus selalu menunggu konfirmasi Anda.</p>
     <div class="agentStatusBar">
       <span id="agentStatusDot" class="agentDot"></span>
       <span id="agentStatusText">Menunggu perintah</span>
@@ -588,7 +588,7 @@
       <div class="tokenBar" role="progressbar" aria-label="Pemakaian token hari ini" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="tokenBarFill"></div></div>
       <p id="tokenEstimateText" class="copilotHint">Estimasi tugas: 0 token. Model kecil untuk ringkas/draft, model besar untuk analisis sulit.</p>
       <div class="copilotRow"><span id="mcpStatus">MCP lokal: memuat…</span><button id="mcpToggleBtn" class="compBtn">Aktifkan</button><button id="mcpCopyBtn" class="compBtn">Salin config</button><button id="mcpRotateBtn" class="compBtn">Ganti token</button></div>
-      <p class="copilotHint">MCP baca + draft bebas token. Tool tulis wajib izin eksplisit Papah per panggilan di dialog consent; tanpa izin/timeout tidak dieksekusi. Chat tidak pernah auto-send.</p><div id="mcpConsentBox" class="mcpConsentBox" hidden></div>
+      <p class="copilotHint">MCP baca + draft bebas token. Tool tulis wajib izin eksplisit Anda per panggilan di dialog consent; tanpa izin/timeout tidak dieksekusi. Chat tidak pernah auto-send.</p><div id="mcpConsentBox" class="mcpConsentBox" hidden></div>
     </section>
     <div id="agentList" class="drawerList agentChatList"></div>
     <div id="agentAttachPill" class="agentAttachPill" hidden>
@@ -604,53 +604,67 @@
   </div>
 
 
-  <div id="excelPanel" class="drawer wide" hidden>
-    <div class="drawerHead">
+  <div id="excelPanel" class="drawer wide excelDrawer" hidden>
+    <div class="drawerHead excelHead">
       <span class="excelGlyph big" aria-hidden="true">X</span>
-      <h2>Excel &amp; Workspace</h2>
-      <button id="excelStopBtn" type="button" class="btnDanger" title="Hentikan semua akses workspace">STOP</button>
+      <div class="excelTitle"><h2>Excel &amp; Workspace</h2><p>Folder berizin, file Excel, dan analisis lokal dalam satu panel.</p></div>
+      <button id="excelStopBtn" type="button" class="btnDanger btnStop" title="Hentikan semua akses workspace">STOP</button>
       <button id="excelClose" class="toolBtn" title="Tutup panel" aria-label="Tutup panel Excel"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
     </div>
     <div class="excelBody">
-      <p class="agentHint">Muse hanya bisa melihat folder yang Papah pilih di sini. Default read-only; edit dan delete harus Papah nyalakan. Delete masuk trash, edit Excel selalu backup dulu.</p>
-      <div class="excelRow">
-        <button id="wsPickBtn" type="button" class="btnPrimary">+ Pilih folder berizin</button>
-        <button id="wsRescanBtn" type="button" class="btnGhost">Refresh / rescan</button>
-        <label class="xlChartCtl">Filter <select id="wsFileFilter" aria-label="Filter file workspace"><option value="excel">Excel saja</option><option value="all">Semua file</option><option value="unsupported">Format belum didukung</option></select></label>
-        <span id="wsFileCount" class="setHelp" role="status"></span>
-        <span id="wsStoppedNote" class="setHelp" hidden>STOP aktif — akses workspace dihentikan.</span>
-        <button id="wsResumeBtn" type="button" class="btnGhost" hidden>Lanjutkan akses</button>
-      </div>
-      <div id="wsList" class="wsList"></div>
-      <div class="excelRow">
-        <input id="xlSearch" type="search" placeholder="Cari di sheet…" aria-label="Cari di sheet Excel"/>
-        <button id="xlSummaryBtn" type="button" class="btnGhost" disabled>Ringkasan &amp; analisis kongsi</button>
-        <button id="xlCleaningBtn" type="button" class="btnGhost" disabled>Cleaning</button>
-        <label class="xlChartCtl">Chart <select id="xlChartType" aria-label="Jenis chart Excel"><option value="bar">Batang</option><option value="line">Garis</option><option value="pie">Pie</option></select></label>
-        <button id="xlBackupsBtn" type="button" class="btnGhost" disabled>Backup</button>
-        <button id="xlTrashBtn" type="button" class="btnGhost" disabled>Trash</button>
-      </div>
-      <div id="xlFileName" class="setHelp">Belum ada file Excel dibuka. Klik file .xlsx di daftar workspace.</div>
-      <div id="xlSheetTabs" class="xlSheetTabs" role="tablist" aria-label="Sheet Excel"></div>
-      <div class="xlFormulaBar"><span id="xlCellRef">—</span><input id="xlFormulaInput" type="text" placeholder="Nilai / formula cell terpilih (awali = untuk formula)" aria-label="Nilai atau formula cell terpilih" disabled/></div>
-      <div id="xlGridWrap" class="xlGridWrap"><div class="xlEmpty">Grid Excel akan muncul di sini.</div></div>
-      <div id="xlDiffBox" class="xlDiffBox" hidden></div>
-      <div class="excelRow">
-        <button id="xlPreviewBtn" type="button" class="btnGhost" disabled>Preview diff</button>
-        <button id="xlSaveBtn" type="button" class="btnPrimary" disabled>Simpan edit (backup dulu)</button>
-        <button id="xlDiscardBtn" type="button" class="btnGhost" disabled>Buang edit</button>
-      </div>
-      <div id="xlChartBox" class="xlChartBox" hidden></div>
-      <div id="xlCleaningBox" class="xlCleaningBox" hidden></div>
-      <pre id="xlSummaryOut" class="xlSummaryOut" hidden></pre>
-      <section class="ocrBox" aria-label="OCR lokal invoice dan struk">
-        <div class="excelRow"><strong>OCR lokal</strong><span class="setHelp">Invoice/struk/screenshot diproses di perangkat ini, tidak diunggah.</span>
-        <label>Bahasa <select id="ocrLang" aria-label="Bahasa OCR"><option value="">Otomatis profil Windows</option><option value="id-ID">Indonesia</option><option value="en-US">English</option></select></label>
-        <button id="ocrPickBtn" type="button" class="btnGhost">Pilih gambar &amp; OCR</button>
-        <span id="ocrStatus" class="setHelp" role="status"></span></div>
-        <pre id="ocrOut" class="xlSummaryOut" hidden></pre>
+      <div class="kawungAccent excelKawung" aria-hidden="true"></div>
+      <section class="xlCard xlWorkspaceCard" aria-label="Folder workspace berizin">
+        <div class="xlCardHead"><div><h3>Folder berizin</h3><p>Lokana hanya melihat folder yang Anda pilih. Izin baca aktif otomatis; edit dan hapus harus dinyalakan manual. Edit Excel selalu membuat backup.</p></div></div>
+        <div id="wsStoppedBanner" class="wsStoppedBanner" role="alert" hidden>
+          <div><strong>Akses workspace sedang dihentikan (STOP).</strong><span>File tidak akan dimuat sampai akses dilanjutkan.</span></div>
+          <button id="wsResumeBtn" type="button" class="btnPrimary">Lanjutkan akses &amp; pindai ulang</button>
+        </div>
+        <div class="excelRow xlToolbar">
+          <button id="wsPickBtn" type="button" class="btnPrimary btnLarge">+ Pilih folder berizin</button>
+          <button id="wsRescanBtn" type="button" class="btnGhost btnLarge">Refresh / pindai ulang</button>
+          <input id="wsFileSearch" type="search" placeholder="Cari nama file Excel…" aria-label="Cari nama file di workspace"/>
+          <label class="xlChartCtl">Tampilkan <select id="wsFileFilter" aria-label="Filter file workspace"><option value="excel" selected>Excel saja</option><option value="all">Semua file</option><option value="unsupported">Format belum didukung</option></select></label>
+        </div>
+        <div id="wsFileCount" class="wsFileCount" role="status" aria-live="polite"></div>
+        <div id="wsDiag" class="wsDiag" role="status" aria-label="Diagnostik workspace"></div>
+        <span id="wsStoppedNote" hidden></span>
+        <div id="wsList" class="wsList"></div>
       </section>
-      <div id="xlAuxList" class="wsList"></div>
+      <section class="xlCard" aria-label="Pratinjau Excel">
+        <div class="xlCardHead"><div><h3>Pratinjau &amp; edit Excel</h3><p id="xlFileName" class="xlFileName">Belum ada file dibuka. Klik file Excel pada daftar di atas.</p></div></div>
+        <div class="excelRow">
+          <input id="xlSearch" type="search" placeholder="Cari di sheet…" aria-label="Cari di sheet Excel"/>
+          <button id="xlSummaryBtn" type="button" class="btnGhost" disabled>Ringkasan &amp; analisis kongsi</button>
+          <button id="xlCleaningBtn" type="button" class="btnGhost" disabled>Cleaning</button>
+          <label class="xlChartCtl">Chart <select id="xlChartType" aria-label="Jenis chart Excel"><option value="bar">Batang</option><option value="line">Garis</option><option value="pie">Pie</option></select></label>
+          <button id="xlBackupsBtn" type="button" class="btnGhost" disabled>Backup</button>
+          <button id="xlTrashBtn" type="button" class="btnGhost" disabled>Trash</button>
+        </div>
+        <div id="xlSheetTabs" class="xlSheetTabs" role="tablist" aria-label="Sheet Excel"></div>
+        <div class="xlFormulaBar"><span id="xlCellRef">—</span><input id="xlFormulaInput" type="text" placeholder="Nilai / formula cell terpilih (awali = untuk formula)" aria-label="Nilai atau formula cell terpilih" disabled/></div>
+        <div id="xlGridWrap" class="xlGridWrap"><div class="xlEmpty">Grid Excel akan muncul di sini setelah file dipilih.</div></div>
+        <div id="xlDiffBox" class="xlDiffBox" hidden></div>
+        <div class="excelRow">
+          <button id="xlPreviewBtn" type="button" class="btnGhost" disabled>Preview diff</button>
+          <button id="xlSaveBtn" type="button" class="btnPrimary" disabled>Simpan edit (backup dulu)</button>
+          <button id="xlDiscardBtn" type="button" class="btnGhost" disabled>Buang edit</button>
+        </div>
+        <div id="xlChartBox" class="xlChartBox" hidden></div>
+        <div id="xlCleaningBox" class="xlCleaningBox" hidden></div>
+        <pre id="xlSummaryOut" class="xlSummaryOut" hidden></pre>
+        <div id="xlAuxList" class="wsList"></div>
+      </section>
+      <details class="xlCard ocrDetails">
+        <summary><strong>OCR lokal</strong><span>Invoice, struk, atau screenshot — diproses di perangkat ini.</span></summary>
+        <section class="ocrBox" aria-label="OCR lokal invoice dan struk">
+          <div class="excelRow">
+            <label>Bahasa <select id="ocrLang" aria-label="Bahasa OCR"><option value="">Otomatis profil Windows</option><option value="id-ID">Indonesia</option><option value="en-US">English</option></select></label>
+            <button id="ocrPickBtn" type="button" class="btnGhost">Pilih gambar &amp; OCR</button>
+            <span id="ocrStatus" class="setHelp" role="status"></span>
+          </div>
+          <pre id="ocrOut" class="xlSummaryOut" hidden></pre>
+        </section>
+      </details>
     </div>
   </div>
 
