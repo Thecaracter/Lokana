@@ -97,9 +97,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.1.8");
-assert.equal(tauriConf.version, "0.1.8");
-assert.ok(cargoToml.includes('version = "0.1.8"'));
+assert.equal(pkg.version, "0.1.9");
+assert.equal(tauriConf.version, "0.1.9");
+assert.ok(cargoToml.includes('version = "0.1.9"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -289,7 +289,7 @@ assert.ok(html.includes('role="grid"') && html.includes("tombol panah, Enter, da
 assert.ok(js.includes("lokana.xlView") && js.includes("function xlApplyView") && js.includes("function xlToggleView"));
 assert.ok(js.includes('"hide-files"') && js.includes('"hide-ribbon"') && js.includes('"hide-formula"') && js.includes('"hide-tools"') && js.includes('"hide-status"'));
 assert.ok(js.includes('"xlFocus"') && js.includes('e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "m"'));
-assert.ok(js.includes('e.key === "Escape" && xlView.focus'));
+assert.ok(js.includes('e.key === "Escape" && (xlView.focus'));
 assert.ok(js.includes("function xlSelectCell") && js.includes("xlInRange") && js.includes("ArrowLeft") && js.includes("Enter:") && js.includes("Tab:"));
 assert.ok(js.includes("xlColResize") && js.includes("colWidths") && js.includes("xlStatusUpdate"));
 assert.ok(css.includes(".xlDesktop.hide-files") && css.includes(".xlDesktop.xlFocus") && css.includes(".xlStatusBar{"));
@@ -310,3 +310,31 @@ assert.ok(agentRs.includes("excel_read_range") && agentRs.includes("excel_propos
 assert.ok(mcpRs.includes("excel_read_range") && mcpRs.includes("excel_apply_edit"));
 assert.ok(!html.includes("<iframe") || !html.toLowerCase().includes("excel"), "Excel must not be an uncontrolled iframe");
 console.log("v0.1.8 Excel control proof tests OK");
+
+// v0.1.9 Excel fullscreen: hide Lokana header + sidebar
+for (const v of ["header","sidebar"]) {
+  assert.ok(html.includes('data-xl-view="' + v + '"'), "hide toggle " + v);
+}
+assert.ok(html.includes('id="xlChromeRestore"') && html.includes('id="xlEdgeTop"') && html.includes('id="xlEdgeLeft"'));
+assert.ok(js.includes("header: true, sidebar: true"));
+assert.ok(js.includes('"xlHideHeader"') && js.includes('"xlHideSidebar"'));
+assert.ok(js.includes('"xlPeekHeader"') && js.includes('"xlPeekSidebar"'));
+assert.ok(js.includes('["files","ribbon","formula","tools","status","header","sidebar"]'));
+assert.ok(js.includes("xlView.header = true; xlView.sidebar = true"));
+assert.ok(css.includes("body.excelOpen.xlHideSidebar #sidebar{transform:translateX(-110%)}"));
+assert.ok(css.includes("body.excelOpen.xlHideHeader #topbar{transform:translateY(-110%)}"));
+assert.ok(css.includes("body.excelOpen.xlHideSidebar.xlHideHeader .excelMain{left:0;top:0}"));
+assert.ok(css.includes(".xlChromeRestore{") && css.includes(".xlEdgeTop"));
+assert.ok(existsSync("docs/REVIEW-v0.1.9.md") && existsSync("docs/RELEASE-NOTES-v0.1.9.md"));
+assert.ok(existsSync("docs/preview-excel-fullscreen-v0.1.9.html"));
+console.log("v0.1.9 Excel fullscreen header/sidebar hide tests OK");
+
+// v0.1.9 deep real-Excel COM control
+assert.ok(wsRs.includes("pub fn xl_excel_status") && wsRs.includes("pub fn xl_excel_com_action"));
+for (const a of ["format_bold","number_format","add_sheet","chart","pivot_refresh","calculate_save","ChartObjects","PivotTables","RefreshAll"]) {
+  assert.ok(wsRs.includes(a), "COM action " + a);
+}
+assert.ok(html.includes('id="xlExcelStatusBtn"') && html.includes('id="xlComChartBtn"') && html.includes('id="xlComPivotBtn"'));
+assert.ok(js.includes('invoke("xl_excel_status")') && js.includes('invoke("xl_excel_com_action"'));
+assert.ok(libRs.includes("workspace::xl_excel_status") && libRs.includes("workspace::xl_excel_com_action"));
+console.log("v0.1.9 deep real-Excel COM tests OK");

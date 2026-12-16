@@ -1198,6 +1198,141 @@ $wb.Save()
     Ok(ApplyResult { diff, backup_name })
 }
 
+
+/// v0.1.9 deep real-Excel COM control. Full Excel features live in
+/// Microsoft Excel itself; Lokana detects it, opens the workbook there,
+/// and controls workbook/sheet/range/formula/format/chart/pivot-refresh
+/// through COM Automation with permission, backup (writes), and audit.
+/// The Lokana grid is a controlled companion, not a claim of embedded
+/// full Excel. All user values pass via environment variables.
+#[derive(Serialize)]
+pub struct ExcelComStatus {
+    pub installed: bool,
+    pub version: String,
+    pub detail: String,
+}
+
+fn excel_com_powershell(script: &str, envs: &[(&str, String)]) -> Result<String, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let mut cmd = std::process::Command::new("powershell");
+        cmd.args(["-NoProfile", "-NonInteractive", "-Command", script]);
+        for (k, v) in envs { cmd.env(k, v); }
+        let out = cmd.output().map_err(|e| format!("Gagal menjalankan COM Automation Excel: {e}"))?;
+        if !out.status.success() {
+            return Err(format!("Excel asli/COM gagal: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (script, envs);
+        Err("Microsoft Excel asli lewat COM hanya tersedia di Windows dengan Excel terpasang.".into())
+    }
+}
+
+#[tauri::command]
+pub fn xl_excel_status() -> ExcelComStatus {
+    let script = r#"
+$ErrorActionPreference = 'Stop'
+$excel = New-Object -ComObject Excel.Application
+try { Write-Output $excel.Version } finally { $excel.Quit() }
+"#;
+    match excel_com_powershell(script, &[]) {
+        Ok(v) => ExcelComStatus { installed: true, version: v.clone(),
+            detail: format!("Microsoft Excel asli terdeteksi (versi {v}). Fitur penuh Excel ada di Excel asli; Lokana mengontrolnya lewat COM.") },
+        Err(e) => ExcelComStatus { installed: false, version: String::new(),
+            detail: format!("Microsoft Excel asli tidak terdeteksi: {e} Grid Lokana tetap pendamping terkontrol.") },
+    }
+}
+
+#[tauri::command]
+pub fn xl_excel_com_action(
+    app: AppHandle,
+    id: String,
+    rel: String,
+    sheet: String,
+    range: String,
+    action: String,
+    value: String,
+) -> Result<String, String> {
+    let write = matches!(action.as_str(),
+        "write" | "format_bold" | "format_fill" | "number_format" | "add_sheet" | "chart" | "pivot_refresh" | "calculate_save");
+    if !matches!(action.as_str(),
+        "read" | "write" | "format_bold" | "format_fill" | "number_format" | "add_sheet" | "chart" | "pivot_refresh" | "calculate_save" | "sheets") {
+        return Err("Aksi Excel asli tidak dikenal.".into());
+    }
+    let ws = get_workspace(&app, &id, if write { "edit" } else { "read" })?;
+    let target = resolve_in_root(Path::new(&ws.path), &rel)?;
+    if !target.is_file() { return Err("File tidak ditemukan.".into()); }
+    if sheet.len() > 128 || sheet.chars().any(|c| c.is_control()) { return Err("Nama sheet tidak valid.".into()); }
+    if range.len() > 64 || !range.chars().all(|c| c.is_ascii_alphanumeric() || c == ':' || c == '$') {
+        return Err("Range tidak valid. Contoh: A1 atau A1:D20.".into());
+    }
+    if value.len() > 8000 { return Err("Nilai terlalu panjang.".into()); }
+    let mut backup_name = String::new();
+    if write {
+        let backups = backup_dir(&app, &ws.id)?;
+        std::fs::create_dir_all(&backups).map_err(|e| e.to_string())?;
+        let base = target.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "workbook.xlsx".into());
+        backup_name = format!("{}__{}", now_ms(), base);
+        std::fs::copy(&target, backups.join(&backup_name)).map_err(|e| format!("Gagal membuat backup: {e}"))?;
+    }
+    let script = r#"
+$ErrorActionPreference = 'Stop'
+$excel = New-Object -ComObject Excel.Application
+$excel.Visible = $true
+$excel.DisplayAlerts = $false
+$wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH)
+$action = $env:LOKANA_XL_ACTION
+if ($action -eq 'sheets') {
+  $names = @(); foreach ($s in $wb.Worksheets) { $names += $s.Name }
+  Write-Output ($names -join ', ')
+} else {
+  $ws = $wb.Worksheets.Item($env:LOKANA_XL_SHEET)
+  $range = $ws.Range($env:LOKANA_XL_RANGE)
+  switch ($action) {
+    'read' { Write-Output ([string]$range.Value2) }
+    'write' {
+      if ($env:LOKANA_XL_VALUE.StartsWith('=')) { $range.Formula = $env:LOKANA_XL_VALUE }
+      else { $range.Value2 = $env:LOKANA_XL_VALUE }
+      $wb.Save(); Write-Output 'written'
+    }
+    'format_bold' { $range.Font.Bold = $true; $wb.Save(); Write-Output 'bold' }
+    'format_fill' { $range.Interior.Color = 65535; $wb.Save(); Write-Output 'fill' }
+    'number_format' { $range.NumberFormat = $env:LOKANA_XL_VALUE; $wb.Save(); Write-Output 'number_format' }
+    'add_sheet' {
+      $new = $wb.Worksheets.Add()
+      if ($env:LOKANA_XL_VALUE) { $new.Name = $env:LOKANA_XL_VALUE }
+      $wb.Save(); Write-Output $new.Name
+    }
+    'chart' {
+      $co = $ws.ChartObjects().Add(120, 120, 520, 320)
+      $co.Chart.SetSourceData($range)
+      $co.Chart.ChartType = 51
+      $wb.Save(); Write-Output 'chart'
+    }
+    'pivot_refresh' {
+      foreach ($pt in $ws.PivotTables()) { $pt.RefreshTable() }
+      $wb.RefreshAll(); $wb.Save(); Write-Output 'pivot_refreshed'
+    }
+    'calculate_save' { $excel.Calculate(); $wb.Save(); Write-Output 'calculated' }
+  }
+}
+"#;
+    let out = excel_com_powershell(script, &[
+        ("LOKANA_XL_PATH", target.to_string_lossy().to_string()),
+        ("LOKANA_XL_SHEET", sheet.clone()),
+        ("LOKANA_XL_RANGE", if range.is_empty() { "A1".into() } else { range.clone() }),
+        ("LOKANA_XL_ACTION", action.clone()),
+        ("LOKANA_XL_VALUE", value.clone()),
+    ])?;
+    if write { invalidate_excel_cache(&target); }
+    audit(&app, &ws.name, "excel_com_action", &rel,
+          &format!("action {action} sheet {sheet} range {range} via Excel COM, backup {backup_name}"));
+    Ok(if backup_name.is_empty() { out } else { format!("{out} (backup {backup_name})") })
+}
+
 fn diff_edits(path: &Path, sheet_name: &str, edits: &[CellEdit]) -> Result<Vec<CellDiff>, String> {
     let book = umya_spreadsheet::reader::xlsx::read(path).map_err(|e| format!("Gagal membuka Excel: {e:?}"))?;
     let sheet = book.sheet_by_name(sheet_name).map_err(|_| format!("Sheet '{sheet_name}' tidak ditemukan."))?;

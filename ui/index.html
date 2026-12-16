@@ -612,6 +612,8 @@
       <button type="button" class="xlViewBtn" data-xl-view="formula" aria-pressed="true" title="Sembunyikan/tampilkan formula bar (Alt+3)">👁 Rumus</button>
       <button type="button" class="xlViewBtn" data-xl-view="tools" aria-pressed="true" title="Sembunyikan/tampilkan alat analisis (Alt+4)">👁 Alat</button>
       <button type="button" class="xlViewBtn" data-xl-view="status" aria-pressed="true" title="Sembunyikan/tampilkan status bar (Alt+5)">👁 Status</button>
+      <button type="button" class="xlViewBtn" data-xl-view="header" aria-pressed="true" title="Sembunyikan/tampilkan header Lokana (Alt+6)">👁 Header</button>
+      <button type="button" class="xlViewBtn" data-xl-view="sidebar" aria-pressed="true" title="Sembunyikan/tampilkan sidebar Lokana (Alt+7)">👁 Sidebar</button>
       <button type="button" id="xlFocusBtn" class="xlViewBtn xlFocusBtn" aria-pressed="false" title="Mode Fokus: grid saja (Ctrl+Shift+M, Esc untuk keluar)">⛶ Mode Fokus</button>
     </div>
     <header class="excelTop xlRibbon">
@@ -625,6 +627,9 @@
         <button id="xlSummaryBtn" type="button" class="btnGhost btnLarge" disabled>Analisis</button>
         <button id="xlExternalBtn" type="button" class="btnGhost btnLarge" disabled title="Buka file ini di Microsoft Excel asli">Buka di Excel asli</button>
         <button id="xlComEditBtn" type="button" class="btnGhost btnLarge" disabled title="Tulis kotak terpilih lewat Excel asli (COM), backup dulu">Tulis via Excel asli</button>
+        <button id="xlExcelStatusBtn" type="button" class="btnGhost btnLarge" title="Cek Microsoft Excel asli terpasang">Status Excel asli</button>
+        <button id="xlComChartBtn" type="button" class="btnGhost btnLarge" disabled title="Buat grafik di Excel asli dari range terpilih">Grafik via Excel</button>
+        <button id="xlComPivotBtn" type="button" class="btnGhost btnLarge" disabled title="Refresh pivot di Excel asli">Refresh pivot</button>
         <button id="excelClose" type="button" class="btnGhost btnLarge">Kembali ke chat</button>
       </div>
     </header>
@@ -704,6 +709,10 @@
       <span class="xlZoomCtl"><button type="button" id="xlZoomOut" aria-label="Perkecil grid">−</button><input id="xlZoom" type="range" min="60" max="160" step="10" value="100" aria-label="Zoom grid"/><button type="button" id="xlZoomIn" aria-label="Perbesar grid">+</button><span id="xlZoomLabel">100%</span></span>
     </footer>
   </main>
+
+  <div id="xlEdgeTop" class="xlEdge xlEdgeTop" aria-hidden="true"></div>
+  <div id="xlEdgeLeft" class="xlEdge xlEdgeLeft" aria-hidden="true"></div>
+  <button type="button" id="xlChromeRestore" class="xlChromeRestore" hidden title="Tampilkan header dan sidebar Lokana (Esc)" aria-label="Tampilkan header dan sidebar Lokana">☰ Lokana</button>
 
   <div id="mcpConsentPanel" class="picker" role="alertdialog" aria-modal="true" aria-labelledby="mcpConsentTitle" aria-describedby="mcpConsentBody" hidden>
     <div class="pickerHead"><h2 id="mcpConsentTitle">Izin tool tulis MCP</h2></div>

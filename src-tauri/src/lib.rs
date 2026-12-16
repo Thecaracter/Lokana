@@ -6802,6 +6802,8 @@ pub fn run() {
             workspace::xl_open,
             workspace::xl_open_external,
             workspace::xl_excel_com_edit,
+            workspace::xl_excel_status,
+            workspace::xl_excel_com_action,
             workspace::xl_preview_edit,
             workspace::xl_apply_edit,
             workspace::xl_list_backups,
