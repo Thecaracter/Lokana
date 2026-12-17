@@ -414,6 +414,15 @@ pub mod embed_win {
     ) -> String {
         unsafe {
             let ex = hwnd(excel);
+            // Focus guard (iterasi 2): glue must never steal
+            // focus. Un-maximizing via style strip + SetWindowPos
+            // activated Excel in the CI harness even with
+            // SWP_NOACTIVATE, so remember the foreground window
+            // and hand focus back if glue took it. Explicit
+            // focus() after open/reopen is unaffected (it runs
+            // after glue), and a user click on Excel lands
+            // before a tick, so fg_before is Excel then.
+            let fg_before = GetForegroundWindow().0 as isize;
             let now_ms = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_millis())
@@ -540,19 +549,17 @@ pub mod embed_win {
                 && !ex_changed
                 && !vis_changed;
             if !skip {
-                // Routine re-glue keeps z-order (SWP_NOZORDER);
-                // only a visibility/style transition raises Excel
-                // above the owner webviews (B6).
+                // Always SWP_NOZORDER + SWP_NOACTIVATE: an owned
+                // window stays above its owner (and the owner
+                // webviews) without HWND_TOP, and HWND_TOP on a
+                // style/visibility transition helped activate
+                // Excel on un-maximize in the harness (B6).
                 let mut flags = SWP_NOACTIVATE
+                    | SWP_NOZORDER
                     | if show {
                         SWP_SHOWWINDOW
                     } else {
                         SWP_HIDEWINDOW
-                    }
-                    | if vis_changed || style_changed || ex_changed {
-                        SET_WINDOW_POS_FLAGS(0)
-                    } else {
-                        SWP_NOZORDER
                     };
                 if style_changed || ex_changed {
                     flags |= SWP_FRAMECHANGED;
@@ -591,12 +598,7 @@ pub mod embed_win {
                     attempts = attempt + 1;
                     insets_used = insets;
                     let (wx, wy, ww, wh) = compensated_window_rect(&target, insets);
-                    let insert_after = if flags.contains(SWP_NOZORDER) {
-                        None
-                    } else {
-                        Some(HWND_TOP)
-                    };
-                    let _ = SetWindowPos(ex, insert_after, wx, wy, ww, wh, flags);
+                    let _ = SetWindowPos(ex, None, wx, wy, ww, wh, flags);
                     flags |= SWP_FRAMECHANGED;
                     let Some((after, _)) = visible_bounds(ex) else {
                         break;
@@ -676,6 +678,10 @@ pub mod embed_win {
                     );
                 }
             }
+            let focus_restored = fg_before != 0
+                && fg_before != excel
+                && GetForegroundWindow().0 as isize == excel
+                && SetForegroundWindow(hwnd(fg_before)).as_bool();
             let after = visible_bounds(ex);
             let win_rect = window_rect(ex).unwrap_or_default();
             let inset_line = match measured_insets {
@@ -719,7 +725,7 @@ pub mod embed_win {
                 None => "fit: tidak terbaca".to_string(),
             };
             format!(
-                "Lokana v{} Excel diag seq={} t={} visible={}\npane JS: x={:.0} y={:.0} w={:.0} h={:.0} vw={:.0} vh={:.0} drawer={:.0} scaleJS={:.2}\npane backend logis: x={:.0} y={:.0} w={:.0} h={:.0}\nclient owner: {}x{} origin=({}, {})\nskala fisik: sx={:.3} sy={:.3}\ntarget fisik: x={} y={} w={} h={}\nExcel sesudah (terlihat): {} sumber={}\nExcel GetWindowRect: ({}, {})-({}, {})\n{}\n{}\nstyle Excel: {:#x} exstyle: {:#x} zoomed={} visible={}\n{}",
+                "Lokana v{} Excel diag seq={} t={} visible={}\npane JS: x={:.0} y={:.0} w={:.0} h={:.0} vw={:.0} vh={:.0} drawer={:.0} scaleJS={:.2}\npane backend logis: x={:.0} y={:.0} w={:.0} h={:.0}\nclient owner: {}x{} origin=({}, {})\nskala fisik: sx={:.3} sy={:.3}\ntarget fisik: x={} y={} w={} h={}\nExcel sesudah (terlihat): {} sumber={}\nExcel GetWindowRect: ({}, {})-({}, {})\n{}\n{}\nstyle Excel: {:#x} exstyle: {:#x} zoomed={} visible={} fokus_dikembalikan={}\n{}",
                 env!("CARGO_PKG_VERSION"), seq, now_ms, show,
                 rect.x, rect.y, rect.w, rect.h, rect.vw, rect.vh, rect.drawer_w, rect.scale,
                 target.lx, target.ly, target.lw, target.lh,
@@ -732,7 +738,7 @@ pub mod embed_win {
                 inset_line,
                 fit,
                 get_long(excel, GWL_STYLE), get_long(excel, GWL_EXSTYLE),
-                IsZoomed(ex).as_bool(), IsWindowVisible(ex).as_bool(),
+                IsZoomed(ex).as_bool(), IsWindowVisible(ex).as_bool(), focus_restored,
                 dpi_diag(owner, excel, target.sx),
             )
         }
