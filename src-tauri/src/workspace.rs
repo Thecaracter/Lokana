@@ -1375,9 +1375,9 @@ fn embed_state() -> &'static Mutex<Option<EmbedState>> {
 fn embed_status_of(st: &Option<EmbedState>) -> ExcelEmbedStatus {
     match st {
         Some(s) => ExcelEmbedStatus { embedded: true, visible: s.visible, path: s.path.clone(),
-            detail: "Microsoft Excel asli terbuka di dalam Lokana (fitur penuh Excel, dikontrol Lokana lewat COM).".into() },
+            detail: "Terbuka di dalam Lokana.".into() },
         None => ExcelEmbedStatus { embedded: false, visible: false, path: String::new(),
-            detail: "Excel asli belum ditempel di Lokana. Klik coba lagi.".into() },
+            detail: "Belum ditempel di Lokana. Klik coba lagi.".into() },
     }
 }
 
@@ -1417,10 +1417,20 @@ mod embed_win {
     pub fn glue(excel: isize, owner: isize, rect: EmbedRect, show: bool) {
         unsafe {
             let ex = hwnd(excel);
+            // v0.3.4 root cause: workbook window was forced maximized
+            // and WS_MAXIMIZE survived the strip, so after hide/show
+            // (login popup, service switch) Excel restored its
+            // maximized placement: ribbon clipped above the formula
+            // bar and the green host showed above it. Un-maximize and
+            // strip WS_MAXIMIZE/WS_MINIMIZE so SetWindowPos sticks.
+            if IsZoomed(ex).as_bool() { let _ = ShowWindow(ex, SW_RESTORE); }
             let strip = (WS_CAPTION.0 | WS_THICKFRAME.0 | WS_SYSMENU.0
-                | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0) as isize;
+                | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0
+                | WS_MAXIMIZE.0 | WS_MINIMIZE.0) as isize;
             let cur = get_long(excel, GWL_STYLE);
-            set_long(excel, GWL_STYLE, (cur & !strip) | WS_POPUP.0 as isize);
+            let want = (cur & !strip) | WS_POPUP.0 as isize;
+            let style_changed = want != cur;
+            if style_changed { set_long(excel, GWL_STYLE, want); }
             // Owned window: always above Lokana, hidden/minimized with it.
             set_long(excel, GWLP_HWNDPARENT, owner);
             let mut origin = POINT { x: 0, y: 0 };
@@ -1430,10 +1440,23 @@ mod embed_win {
             let y = origin.y + (rect.y * s).round() as i32;
             let w = ((rect.w * s).round() as i32).max(200);
             let h = ((rect.h * s).round() as i32).max(200);
-            let flags = SWP_FRAMECHANGED | SWP_NOACTIVATE
-                | if show { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
-            let _ = SetWindowPos(ex, Some(HWND_TOP), x, y, w, h, flags);
-            if show { let _ = BringWindowToTop(ex); }
+            // embed_monitor re-glues every 120 ms: skip SetWindowPos
+            // when the rect already matches and only send
+            // SWP_FRAMECHANGED when the style really changed, so
+            // Excel does not recalc its non-client area (ribbon)
+            // on every tick.
+            let mut cur_rect = windows::Win32::Foundation::RECT::default();
+            let have_rect = GetWindowRect(ex, &mut cur_rect).is_ok();
+            let same_rect = have_rect && cur_rect.left == x && cur_rect.top == y
+                && cur_rect.right - cur_rect.left == w
+                && cur_rect.bottom - cur_rect.top == h;
+            if !same_rect || style_changed || IsWindowVisible(ex).as_bool() != show {
+                let mut flags = SWP_NOACTIVATE
+                    | if show { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
+                if style_changed { flags |= SWP_FRAMECHANGED; }
+                let _ = SetWindowPos(ex, Some(HWND_TOP), x, y, w, h, flags);
+            }
+            if show && !same_rect { let _ = BringWindowToTop(ex); }
         }
     }
     pub fn is_visible(raw: isize) -> bool {
@@ -1533,7 +1556,9 @@ $excel.DisplayAlerts = $false
 $wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH, 0, $false, 5, '', '', $true)
 $excel.Visible = $true
 try { $excel.Interactive = $true } catch {}
-try { $wb.Windows.Item(1).WindowState = -4137 } catch {}
+# xlNormal, NOT xlMaximized: a maximized workbook window ignores
+# SetWindowPos and restores offset after hide/show (v0.3.4).
+try { $wb.Windows.Item(1).WindowState = -4143 } catch {}
 Write-Output ("{0}|{1}" -f $excel.Hwnd, $excel.Version)
 "#;
         let out = excel_com_powershell(script, &[

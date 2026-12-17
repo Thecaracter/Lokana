@@ -1090,7 +1090,7 @@ body.excelOpen.xlHideSidebar .xlEdgeLeft{display:block;left:0;top:0;bottom:0;wid
 @media (prefers-reduced-motion:reduce){#sidebar,#topbar{transition:none}}
 
 /* v0.2.0 Excel asli di dalam Lokana; tanpa grid buatan */
-.xlExcelHost{order:3;flex:1;min-height:420px;border-radius:12px;background:#217346;color:#fff;display:flex;align-items:center;justify-content:center;text-align:center}
+.xlExcelHost{order:3;flex:1;min-height:420px;border-radius:12px;background:var(--bg);color:var(--text);display:flex;align-items:center;justify-content:center;text-align:center}
 .xlExcelHost[hidden]{display:none}
 .xlExcelHostMsg{display:flex;flex-direction:column;gap:6px;padding:24px}
 .xlExcelHostMsg strong{font-size:20px}.xlExcelHostMsg span{opacity:.92}
@@ -1270,3 +1270,7 @@ body.excelOpen.xlHideSidebar .xlEdgeLeft{display:block;left:0;top:0;bottom:0;wid
 .apiKeyRow{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 12px 0;font-size:12.5px;color:#94A3B8}
 .apiKeyRow[hidden]{display:none!important}
 .apiKeyRow .btnGhost{border:1px solid #1E3A5F;background:none;color:#F8FAFC;border-radius:999px;padding:6px 12px;cursor:pointer}
+
+/* v0.3.4: host is never a green slab; Excel ribbon top-aligns to pane */
+.excelMain.xlSimple .xlExcelHost{background:var(--bg)}
+.excelMain.xlEmbedded .xlExcelHostMsg{display:none}

@@ -7791,6 +7791,9 @@ async function museLoginHide() {
   // Kembali ke Excel yang sama, tanpa mengganti pane/layanan.
   xlEmbedLastRect = "";
   await xlEmbedSync(false);
+  // Layout may still be settling after the dialog closes; force
+  // re-glue so Excel returns top-aligned, not offset (v0.3.4).
+  [200, 600].forEach(ms => setTimeout(() => { xlEmbedLastRect = ""; xlEmbedSync(false); }, ms));
   el("museLoginBtn")?.focus();
 }
 el("museLoginBtn")?.addEventListener("click", museLoginShow);
@@ -8908,7 +8911,7 @@ async function showExcelMain() {
   excelMainOpen = true;
   excelPanel.hidden = false;
   el("welcome").style.display = "none";
-  el("activeName").textContent = "Excel";
+  el("activeName").innerHTML = '<span class="excelGlyph" aria-hidden="true" title="Excel">X</span>';
   paintExcelMainState(); xlApplyView();
   if (typeof xlEmbedSync === "function") xlEmbedSync(false);
   await invoke("set_services_parked", { parked: true }).catch(() => {});
@@ -9112,12 +9115,12 @@ el("wsFileSearch")?.addEventListener("input", () => {
 });
 
 
-// v0.2.0: Excel asli di dalam Lokana (modul embed di bawah) + COM write
+// v0.2.0: Excel di dalam Lokana (modul embed di bawah) + COM write
 el("xlComEditBtn")?.addEventListener("click", () => {
   if (!xlState.sel) { showToast("Pilih kotak dulu."); return; }
   openConfirm({
-    title: "Tulis lewat Excel asli?",
-    body: "Lokana meminta Microsoft Excel asli menulis " + xlState.sel + " lalu menyimpan. Backup dibuat dulu dan dicatat di audit.",
+    title: "Tulis lewat Excel?",
+    body: "Lokana meminta Microsoft Excel menulis " + xlState.sel + " lalu menyimpan. Backup dibuat dulu dan dicatat di audit.",
     okLabel: "Tulis via Excel",
     returnTo: excelPanel,
     onOk: async () => {
@@ -9125,7 +9128,7 @@ el("xlComEditBtn")?.addEventListener("click", () => {
         id: xlState.wsId, rel: xlState.rel, sheet: xlState.sheet,
         cell: xlState.sel, value: (el("xlFormulaInput") ? el("xlFormulaInput").value : ""),
       });
-      showToast("Excel asli menulis " + xlState.sel + ". Backup: " + res.backup_name);
+      showToast("Excel menulis " + xlState.sel + ". Backup: " + res.backup_name);
       xlOpenFile(xlState.wsId, xlState.rel, xlState.sheet);
     },
   });
@@ -9140,8 +9143,8 @@ el("xlExcelStatusBtn")?.addEventListener("click", async () => {
 function xlComAction(action, label) {
   if (!xlState.rel) { showToast("Buka file dulu."); return; }
   openConfirm({
-    title: label + " lewat Excel asli?",
-    body: "Lokana meminta Microsoft Excel asli menjalankan " + label + " pada " + (xlState.sel || "A1") + ". Backup dibuat dulu dan dicatat di audit. Fitur penuh Excel ada di Excel asli; grid Lokana pendamping terkontrol.",
+    title: label + " lewat Excel?",
+    body: "Lokana meminta Microsoft Excel menjalankan " + label + " pada " + (xlState.sel || "A1") + ". Backup dibuat dulu dan dicatat di audit. Fitur penuh Excel ada di Excel; grid Lokana pendamping terkontrol.",
     okLabel: label,
     returnTo: excelPanel,
     onOk: async () => {
@@ -9151,7 +9154,7 @@ function xlComAction(action, label) {
         id: xlState.wsId, rel: xlState.rel, sheet: xlState.sheet,
         range, action, value: (el("xlFormulaInput") ? el("xlFormulaInput").value : ""),
       });
-      showToast(label + " selesai di Excel asli: " + out);
+      showToast(label + " selesai di Excel: " + out);
       xlOpenFile(xlState.wsId, xlState.rel, xlState.sheet);
     },
   });
@@ -9161,27 +9164,28 @@ el("xlComPivotBtn")?.addEventListener("click", () => xlComAction("pivot_refresh"
 
 
 // ---- v0.2.0 Microsoft Excel ASLI di dalam Lokana ----
-// Tengah: jendela Excel asli ditempel backend pada rect host ini.
+// Tengah: jendela Excel ditempel backend pada rect host ini.
 // Sidebar Muse tetap bisa dibuka; rect Excel menyusut menyisakan
 // ruang drawer Muse. Tidak ada grid buatan; gagal = error + coba lagi.
 window.__xlEmbedded = false;
 let xlEmbedBusy = false;
 let xlEmbedLastRect = "";
 function xlEmbedRect() {
-  const host = el("xlExcelHost");
-  const r = host.getBoundingClientRect();
-  // v0.3.2 full height, no bottom gap: Excel fills the pane to the
-  // very bottom of the window, whatever the host box measured.
+  // v0.3.4 top-align: Excel rect = the pane rect itself, ribbon at
+  // the very top of the pane and grid to the very bottom. Measuring
+  // the host box let welcome/error siblings push the host (and
+  // Excel) down, leaving the green host slab above the formula bar
+  // after login/modal/service switches.
   const panel = el("excelPanel").getBoundingClientRect();
-  let w = Math.max(r.width, panel.right - r.left);
-  const h = Math.max(r.height, panel.bottom - r.top, window.innerHeight - r.top);
+  let w = panel.width;
+  const h = Math.max(panel.height, window.innerHeight - panel.top);
   // Rect Excel mengikuti satu AI controller kanan (agentPanel) saja.
   const agent = el("agentPanel");
   if (agent && !agent.hidden) {
     const a = agent.getBoundingClientRect();
-    if (a.left < r.left + w && a.right > r.left) w = Math.max(320, a.left - r.left);
+    if (a.left < panel.left + w && a.right > panel.left) w = Math.max(320, a.left - panel.left);
   }
-  return { x: r.left, y: r.top, w, h, scale: window.devicePixelRatio || 1 };
+  return { x: panel.left, y: panel.top, w, h, scale: window.devicePixelRatio || 1 };
 }
 function xlEmbedModalOpen() {
   return [...document.querySelectorAll(".picker")].some(n => !n.hidden)
@@ -9209,7 +9213,7 @@ async function xlEmbedOpen(manual) {
   xlEmbedBusy = true;
   const host = el("xlExcelHost");
   host.hidden = false;
-  el("xlEmbedStatus").textContent = "Membuka Microsoft Excel asli di dalam Lokana…";
+  el("xlEmbedStatus").textContent = "Membuka di dalam Lokana…";
   try {
     const st = await invoke("xl_excel_embed_open", {
       id: xlState.wsId, rel: xlState.rel, rect: xlEmbedRect(),
@@ -9229,7 +9233,7 @@ async function xlEmbedOpen(manual) {
     // v0.2.1: persistent, screenshot-able reason + retry; never silent.
     el("xlEmbedErrorText").textContent = String(e);
     el("xlEmbedError").hidden = false;
-    showToast("Excel asli tidak bisa ditempel. Alasan dan tombol coba lagi tampil di atas tabel.");
+    showToast("Excel tidak bisa ditempel. Alasan dan tombol coba lagi tampil di atas tabel.");
   } finally {
     xlEmbedBusy = false;
     xlPaintButtons();
@@ -9274,9 +9278,9 @@ try {
     excelPanel.classList.remove("xlEmbedded");
     el("xlExcelHost").hidden = true;
     xlPaintButtons();
-    el("xlEmbedErrorText").textContent = "Jendela Excel asli tertutup. Klik coba lagi untuk menempel Excel asli lagi.";
+    el("xlEmbedErrorText").textContent = "Jendela Excel tertutup. Klik coba lagi untuk menempel Excel lagi.";
     el("xlEmbedError").hidden = false;
-    showToast("Excel asli ditutup.");
+    showToast("Excel ditutup.");
   });
 } catch (_) {}
 

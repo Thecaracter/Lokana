@@ -97,9 +97,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.3");
-assert.equal(tauriConf.version, "0.3.3");
-assert.ok(cargoToml.includes('version = "0.3.3"'));
+assert.equal(pkg.version, "0.3.4");
+assert.equal(tauriConf.version, "0.3.4");
+assert.ok(cargoToml.includes('version = "0.3.4"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -255,7 +255,7 @@ console.log("multi pick + recent files OK");
 assert.ok(html.includes('id="excelSideBtn"') && html.includes('aria-label="Buka Excel"'));
 assert.ok(html.includes('id="excelPanel" class="excelMain'));
 assert.ok(!html.includes('id="excelPanel" class="drawer'));
-assert.ok(html.includes('Microsoft Excel asli terbuka di dalam Lokana') || html.includes('Microsoft Excel asli'));
+assert.ok(html.includes('id="xlExcelHost"')); // v0.3.4 icon only, no text label
 for (const label of ["Buka file","Pilih folder","Kembali ke chat","Mau membuka file apa?","Tarik file ke sini juga bisa."]) {
   assert.ok(html.includes(label), "simple Excel label missing " + label);
 }
@@ -297,7 +297,7 @@ assert.ok(existsSync("docs/preview-excel-desktop-v0.1.8.html"));
 console.log("v0.1.8 Excel desktop hideable chrome tests OK");
 
 // v0.1.8 control proof: UI + agent/MCP + real Excel COM, not iframe/screenshot
-assert.ok(html.includes("Excel asli") && js.includes("xlEmbedOpen"));
+assert.ok(!html.includes("Excel asli") && js.includes("xlEmbedOpen")); // v0.3.4
 assert.ok(js.includes("xl_excel_com_edit")); // kontrol COM lewat Muse, tombol toolbar dihapus
 assert.ok(js.includes('invoke("xl_excel_embed_open"') && js.includes('invoke("xl_excel_com_edit"'));
 assert.ok(js.includes("function xlSelectCell") && wsRs.includes("pub fn xl_preview_edit") && wsRs.includes("pub fn xl_apply_edit"));
@@ -336,8 +336,8 @@ assert.ok(libRs.includes("workspace::xl_excel_status") && libRs.includes("worksp
 console.log("v0.1.9 deep real-Excel COM tests OK");
 
 // v0.1.9 Excel ASLI di dalam Lokana + sidebar Muse tetap
-assert.ok(html.includes("Excel asli") && js.includes("xlEmbedOpen"));
-assert.ok(html.includes('id="xlExcelHost"') && html.includes("Microsoft Excel asli di dalam Lokana"));
+assert.ok(!html.includes("Excel asli") && js.includes("xlEmbedOpen")); // v0.3.4
+assert.ok(html.includes('id="xlExcelHost"') && html.includes("Microsoft Excel di dalam Lokana"));
 assert.ok(html.includes('id="xlCopilotBtn"') && html.includes("Muse"));
 assert.ok(!html.includes("Pratinjau cadangan") && !html.includes('id="xlGridWrap"'));
 assert.ok(js.includes('invoke("xl_excel_embed_open"') && js.includes('invoke("xl_excel_embed_resize"'));
@@ -387,7 +387,7 @@ console.log("v0.3.1 no left sidebar, one AI controller right tests OK");
 // v0.3.2 Excel full height, chat-first Muse, satu AI saja
 assert.ok(css.includes(".excelMain.xlSimple .xlExcelHost{flex:1 1 auto;height:auto;min-height:0!important"));
 assert.ok(css.includes("grid-template-rows:minmax(0,1fr)!important;align-items:stretch"));
-assert.ok(js.includes("no bottom gap") && js.includes("panel.bottom - r.top") && js.includes("window.innerHeight - r.top"));
+assert.ok(js.includes("window.innerHeight - panel.top")) // v0.3.4 pane rect full height;
 assert.ok(html.includes('id="museAdvanced"') && html.includes("Pengaturan lanjutan") && html.includes('id="agentOpenAdvanced"'));
 assert.ok(/<details id="museAdvanced"[^>]*hidden>/.test(html), "advanced hidden by default");
 const mainPanel = html.slice(html.indexOf('id="agentPanel"'), html.indexOf('id="museAdvanced"'));
@@ -416,7 +416,7 @@ assert.ok(libRs033.includes("WebviewBuilder::new(MUSE_LOGIN_LABEL") && libRs033.
 assert.ok(!libRs033.includes("WebviewWindowBuilder::new(&app, MUSE_LOGIN_LABEL"), "not separate window");
 assert.ok(libRs033.includes("open_muse_login,") && libRs033.includes("close_muse_login,") && libRs033.includes("muse_login_resize,"));
 assert.ok(!cap033.includes("muse-login"), "remote muse.ai gets no Tauri IPC");
-assert.ok(existsSync("docs/REVIEW-v0.3.3.md") && existsSync("docs/RELEASE-NOTES-v0.3.3.md"));
+assert.ok(existsSync("docs/REVIEW-v0.3.4.md") && existsSync("docs/RELEASE-NOTES-v0.3.4.md"));
 console.log("v0.3.3 Muse login popup dialog in Lokana + error/retry tests OK");
 assert.ok(css.includes("#agentPanel .agentStatusBar") && css.includes("#agentPanel .museQuickRow"), "technical UI hidden from main view");
 assert.ok(!css.includes("#agentPanel #museAdvanced{") && html.includes('id="agentOpenAdvanced"') && html.includes("Pengaturan lanjutan"), "advanced hidden not deleted, access via menu");
@@ -434,3 +434,16 @@ console.log("v0.3.3 Muse extension-like panel tests OK");
 assert.ok(html.includes('class="aiModeSwitch"') && html.includes('id="aiModeClaude"') && html.includes('id="aiModeApiKey"'));
 assert.ok(js.includes('localStorage.getItem("lokana.aiMode")') && js.includes("function applyAiMode"));
 console.log("v0.3.3 Muse/API Key switch tests OK");
+
+// v0.3.4 ribbon top-align after login/modal/switch + icon-only label
+assert.ok(wsRs.includes("WindowState = -4143") && !wsRs.includes("WindowState = -4137"), "workbook xlNormal, not maximized");
+assert.ok(wsRs.includes("WS_MAXIMIZE.0") && wsRs.includes("IsZoomed") && wsRs.includes("SW_RESTORE"), "glue un-maximizes Excel");
+assert.ok(wsRs.includes("same_rect") && wsRs.includes("style_changed"), "monitor does not churn frame/rect every tick");
+assert.ok(js.includes("return { x: panel.left, y: panel.top, w, h"), "Excel rect top-aligns to pane, ribbon at pane top");
+assert.ok(js.includes("[200, 600]"), "re-glue after login dialog closes and layout settles");
+assert.ok(!html.includes("Excel asli") && !js.includes("Excel asli"), "no Excel asli text label in chrome");
+assert.ok(!html.includes('<span class="svcName">Excel</span>'), "sidebar Excel is icon only");
+assert.ok(js.includes('excelGlyph') && js.includes('title="Excel"'), "header identity is Excel icon, tooltip allowed");
+assert.ok(css.includes(".excelMain.xlSimple .xlExcelHost{background:var(--bg)}"), "host is not a green slab");
+assert.ok(existsSync("docs/REVIEW-v0.3.4.md") && existsSync("docs/RELEASE-NOTES-v0.3.4.md"));
+console.log("v0.3.4 ribbon top-align + icon-only tests OK");
