@@ -102,6 +102,12 @@ sesudah sama sumber=DWM, inset 0, percobaan=1, fit OK,
 DPI owner=96 excel=96 awareness=PerMonitorV2, monitor
 (0,0)-(1024,768) work (0,0)-(1024,720).
 Unit tests: 112 passed. Harness: 1 passed, ALL PASS.
+CI final head 73d74f7: Test run 50066552319 success, Build run
+50066552360 success (x64/x86/ARM64 + Linux/macOS build-check).
+Manifest exe (B5): dump CI tidak menemukan string
+dpiAware/dpiAwareness di exe (hanya string diag kita) — awareness
+proses produksi dibuktikan baris DPI di Detail teknis di PC
+Papah, bukan manifest.
 
 ## Keputusan B7 (workbook state)
 
