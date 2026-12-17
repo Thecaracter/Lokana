@@ -1342,7 +1342,7 @@ if ($action -eq 'sheets') {
 // jendelanya dibuat borderless, dimiliki (owned) jendela Lokana, dan
 // ditempel persis pada rect pane tengah — mengikuti move/resize/
 // minimize Lokana seperti WhatsApp Web di dalam Lokana. Ini bukan
-// redirect dan bukan grid buatan; grid hanya fallback bila Excel
+// redirect dan bukan grid buatan; tanpa grid buatan bila Excel
 // tidak terpasang/gagal ditempel. Kontrol COM tetap lewat
 // xl_excel_com_action/xl_excel_com_edit (izin, backup, audit).
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -1541,9 +1541,9 @@ Write-Output ("{0}|{1}" -f $excel.Hwnd, $excel.Version)
         ]).map_err(|e| format!("Excel asli gagal dibuka di dalam Lokana ({e}). "))?;
         let hwnd_raw: isize = out.split('|').next().and_then(|v| v.trim().parse().ok())
             .filter(|v| *v != 0)
-            .ok_or("Excel asli tidak memberi handle jendela; grid Lokana tetap fallback.")?;
+            .ok_or("Excel asli tidak memberi handle jendela.")?;
         if !embed_win::alive(hwnd_raw) {
-            return Err("Jendela Excel asli tidak ditemukan setelah dibuka; grid Lokana tetap fallback.".into());
+            return Err("Jendela Excel asli tidak ditemukan setelah dibuka.".into());
         }
         let st = EmbedState {
             excel_hwnd: hwnd_raw, owner_hwnd: owner,
