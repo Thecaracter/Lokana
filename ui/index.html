@@ -577,7 +577,11 @@
         <button id="agentClearBtn" class="popItem" role="menuitem">Bersihkan riwayat</button>
       </div>
     </div>
-    <p id="agentHint" class="agentHint">Muse bisa membaca layanan aktif dan menyiapkan draft. Kirim, edit, dan hapus selalu menunggu konfirmasi Anda.</p>
+    <p id="agentHint" class="agentHint">Muse di sidebar kanan bisa mengontrol Excel asli. Kirim, edit, dan hapus selalu menunggu konfirmasi Anda.</p>
+    <section class="museLoginCard" aria-label="Login Muse">
+      <div><strong>Muse</strong><span id="museLoginStatus">Login resmi di muse.ai, sesi tersimpan di profil Lokana. Lokana tidak menyimpan password.</span></div>
+      <button id="museLoginBtn" type="button" class="btnPrimary">Login Muse</button>
+    </section>
     <div class="agentStatusBar">
       <span id="agentStatusDot" class="agentDot"></span>
       <span id="agentStatusText">Menunggu perintah</span>
@@ -605,105 +609,35 @@
   </div>
 
 
-  <main id="excelPanel" class="excelMain xlDesktop" aria-label="Excel" hidden>
-    <div class="xlViewBar" role="toolbar" aria-label="Tampilan Excel">
-      <button type="button" class="xlViewBtn" data-xl-view="files" aria-pressed="true" title="Sembunyikan/tampilkan daftar file (Alt+1)">👁 File</button>
-      <button type="button" class="xlViewBtn" data-xl-view="ribbon" aria-pressed="true" title="Sembunyikan/tampilkan ribbon (Alt+2)">👁 Ribbon</button>
-      <button type="button" class="xlViewBtn" data-xl-view="formula" aria-pressed="true" title="Sembunyikan/tampilkan formula bar (Alt+3)">👁 Rumus</button>
-      <button type="button" class="xlViewBtn" data-xl-view="tools" aria-pressed="true" title="Sembunyikan/tampilkan alat analisis (Alt+4)">👁 Alat</button>
-      <button type="button" class="xlViewBtn" data-xl-view="status" aria-pressed="true" title="Sembunyikan/tampilkan status bar (Alt+5)">👁 Status</button>
-      <button type="button" class="xlViewBtn" data-xl-view="header" aria-pressed="true" title="Sembunyikan/tampilkan header Lokana (Alt+6)">👁 Header</button>
-      <button type="button" class="xlViewBtn" data-xl-view="sidebar" aria-pressed="true" title="Sembunyikan/tampilkan sidebar Lokana (Alt+7)">👁 Sidebar</button>
-      <button type="button" id="xlFocusBtn" class="xlViewBtn xlFocusBtn" aria-pressed="false" title="Mode Fokus: grid saja (Ctrl+Shift+M, Esc untuk keluar)">⛶ Mode Fokus</button>
-    </div>
-    <header class="excelTop xlRibbon">
-      <div class="excelBrand"><span class="excelGlyph big" aria-hidden="true">X</span><div><h2>Excel</h2><p>Microsoft Excel asli terbuka di tengah Lokana. Muse di sidebar kanan untuk kontrol.</p></div></div>
-      <div class="excelActions" role="toolbar" aria-label="Tindakan Excel">
+  <main id="excelPanel" class="excelMain xlDesktop xlSimple" aria-label="Excel" hidden>
+    <button type="button" id="xlFilesToggle" class="xlFilesToggle" aria-expanded="true" aria-controls="xlFilesPane" title="Buka/tutup sidebar file">☰ File</button>
+    <button type="button" id="xlCopilotBtn" class="xlCopilotToggle" title="Buka/tutup sidebar Muse">Muse</button>
+    <button type="button" id="xlFocusBtn" class="xlFocusToggle" aria-pressed="false" title="Mode Fokus (Ctrl+Shift+M, Esc untuk keluar)">⛶</button>
+    <div class="excelBody xlSimpleBody">
+      <aside class="xlFiles xlSimpleFiles" id="xlFilesPane" aria-label="Sidebar file Excel">
+        <div class="xlSimpleHead"><strong>File</strong><button type="button" id="xlFilesClose" class="toolBtn" aria-label="Tutup sidebar file">×</button></div>
         <button id="wsPickFileBtn" type="button" class="btnPrimary btnLarge">Buka file</button>
         <button id="wsPickBtn" type="button" class="btnGhost btnLarge">Pilih folder</button>
-        <label class="excelSearch"><span class="srOnly">Cari file</span><input id="wsFileSearch" type="search" placeholder="Cari file…" aria-label="Cari file"/></label>
-        <button id="xlSaveBtn" type="button" class="btnPrimary btnLarge" disabled>Simpan</button>
-        <button id="xlBackupsBtn" type="button" class="btnGhost btnLarge" disabled>Backup</button>
-        <button id="xlSummaryBtn" type="button" class="btnGhost btnLarge" disabled>Analisis</button>
-        <button id="xlEmbedBtn" type="button" class="btnPrimary btnLarge" disabled title="Buka Microsoft Excel asli di dalam Lokana">Excel asli di Lokana</button>
-        <button id="xlEmbedDetachBtn" type="button" class="btnGhost btnLarge" disabled title="Lepas Excel jadi jendela normal">Lepas Excel</button>
-        <button id="xlEmbedCloseBtn" type="button" class="btnGhost btnLarge" disabled title="Tutup Excel asli">Tutup Excel</button>
-        <button id="xlCopilotBtn" type="button" class="btnGhost btnLarge" title="Buka sidebar Muse untuk kontrol dan chat">Muse</button>
-        <button id="xlComEditBtn" type="button" class="btnGhost btnLarge" disabled title="Tulis kotak terpilih lewat Excel asli (COM), backup dulu">Tulis via Excel asli</button>
-        <button id="xlExcelStatusBtn" type="button" class="btnGhost btnLarge" title="Cek Microsoft Excel asli terpasang">Status Excel asli</button>
-        <button id="xlComChartBtn" type="button" class="btnGhost btnLarge" disabled title="Buat grafik di Excel asli dari range terpilih">Grafik via Excel</button>
-        <button id="xlComPivotBtn" type="button" class="btnGhost btnLarge" disabled title="Refresh pivot di Excel asli">Refresh pivot</button>
-        <button id="excelClose" type="button" class="btnGhost btnLarge">Kembali ke chat</button>
-      </div>
-    </header>
-    <div id="wsStoppedBanner" class="wsStoppedBanner" role="alert" hidden>
-      <div><strong>Akses file sedang berhenti.</strong><span>File tidak dimuat sampai akses dilanjutkan.</span></div>
-      <button id="wsResumeBtn" type="button" class="btnPrimary">Lanjutkan</button>
-    </div>
-    <div class="excelBody">
-      <aside class="xlFiles" id="xlFilesPane" aria-label="Daftar file">
-        <div class="xlFilesHead"><div><h3>File Anda</h3><p id="wsFileCount" role="status" aria-live="polite">Pilih file atau folder untuk mulai.</p></div>
-        <label class="xlFilter">Jenis <select id="wsFileFilter" aria-label="Jenis file"><option value="all" selected>Semua</option><option value="excel">Excel</option><option value="docs">Dokumen</option><option value="images">Gambar</option><option value="other">Lainnya</option></select></label></div>
+        <p id="wsFileCount" class="xlSimpleCount" role="status" aria-live="polite">Pilih file untuk mulai.</p>
         <div id="xlRecent" class="xlRecent" aria-label="File terakhir dibuka"></div>
-        <div id="wsList" class="wsList"></div>
-        <details class="xlMore">
-          <summary>Cara lain membuka file</summary>
-          <div class="xlMoreBody">
-            <button id="wsRescanBtn" type="button" class="btnGhost">Muat ulang daftar</button>
-            <button id="wsExampleBtn" type="button" class="btnGhost">Lihat contoh</button>
-            <label class="xlPathLabel" for="wsManualPath">Tempel alamat folder/file</label>
-            <div class="excelRow"><input id="wsManualPath" type="text" placeholder="Contoh: D:\Data" aria-label="Alamat folder atau file"/><button id="wsManualBtn" type="button" class="btnGhost">Buka</button></div>
-            <p class="setHelp">Anda juga bisa menarik file ke jendela Lokana.</p>
-          </div>
-        </details>
-        <details class="xlMore xlDetailBox">
-          <summary>Detail teknis</summary>
-          <div class="xlMoreBody">
-            <div id="wsDiag" class="wsDiag" role="status" aria-label="Detail teknis"></div>
-            <button id="excelStopBtn" type="button" class="btnDanger">Berhenti akses file</button>
-            <span id="wsStoppedNote" hidden></span>
-          </div>
-        </details>
+        <div id="wsList" class="wsList xlSimpleList"></div>
+        <details class="xlMore"><summary>Lainnya</summary><div class="xlMoreBody">
+          <button id="wsRescanBtn" type="button" class="btnGhost">Muat ulang</button>
+          <label class="xlPathLabel" for="wsManualPath">Tempel alamat file/folder</label>
+          <div class="excelRow"><input id="wsManualPath" type="text" placeholder="Contoh: D:\Data" aria-label="Alamat folder atau file"/><button id="wsManualBtn" type="button" class="btnGhost">Buka</button></div>
+          <div id="wsDiag" class="wsDiag" role="status" aria-label="Detail teknis"></div>
+          <button id="excelStopBtn" type="button" class="btnDanger">Berhenti akses file</button>
+          <span id="wsStoppedNote" hidden></span>
+        </div></details>
+        <button id="excelClose" type="button" class="btnGhost">Kembali ke chat</button>
       </aside>
-      <section class="xlPreview" aria-label="Isi file Excel">
-        <div class="xlPreviewHead"><div><h3 id="xlFileName">Belum ada file dibuka</h3><p>Klik nama file di kiri, atau buka file baru.</p></div>
-          <label class="excelSearch small"><span class="srOnly">Cari di tabel</span><input id="xlSearch" type="search" placeholder="Cari di tabel…" aria-label="Cari di tabel"/></label>
-        </div>
-        <div id="xlWelcome" class="xlWelcome">
-          <span class="excelGlyph huge" aria-hidden="true">X</span>
-          <h3>Mau membuka file apa?</h3>
-          <p>Pilih file, lalu Microsoft Excel asli terbuka di dalam Lokana. Bila Excel gagal dibuka, pesan error dan tombol coba lagi tampil di sini.</p>
-          <div class="xlWelcomeBtns"><button id="xlEmptyOpen" type="button" class="btnPrimary btnLarge">Buka file Excel</button><button id="xlEmptyFolder" type="button" class="btnGhost btnLarge">Pilih folder</button></div>
-          <p class="xlDropHint">Tarik file ke sini juga bisa.</p>
-        </div>
+      <section class="xlPreview xlSimplePreview" aria-label="Microsoft Excel asli">
+        <div id="wsStoppedBanner" class="wsStoppedBanner" role="alert" hidden><div><strong>Akses file sedang berhenti.</strong></div><button id="wsResumeBtn" type="button" class="btnPrimary">Lanjutkan</button></div>
+        <div id="xlWelcome" class="xlWelcome"><span class="excelGlyph huge" aria-hidden="true">X</span><h3>Mau membuka file apa?</h3><p>Pilih file di kiri. Microsoft Excel asli terbuka di tengah, Muse di kanan.</p><div class="xlWelcomeBtns"><button id="xlEmptyOpen" type="button" class="btnPrimary btnLarge">Buka file Excel</button><button id="xlEmptyFolder" type="button" class="btnGhost btnLarge">Pilih folder</button></div><p class="xlDropHint">Tarik file ke sini juga bisa.</p></div>
         <div id="xlEmbedError" class="xlEmbedError" role="alert" hidden><strong>Excel asli belum muncul di dalam Lokana.</strong><span id="xlEmbedErrorText"></span><button id="xlEmbedRetryBtn" type="button" class="btnPrimary">Coba lagi buka Excel asli</button></div>
-        <div id="xlExcelHost" class="xlExcelHost" aria-label="Microsoft Excel asli di dalam Lokana" hidden><div class="xlExcelHostMsg"><strong>Microsoft Excel asli</strong><span id="xlEmbedStatus">Menyiapkan Excel asli di dalam Lokana…</span></div></div></div>
-        <details class="xlMore xlTools" id="xlToolsPane">
-          <summary>Alat lain</summary>
-          <div class="xlMoreBody">
-            <div class="excelRow">
-              <button id="xlCleaningBtn" type="button" class="btnGhost" disabled>Rapikan data</button>
-              <label class="xlChartCtl">Grafik <select id="xlChartType" aria-label="Jenis grafik"><option value="bar">Batang</option><option value="line">Garis</option><option value="pie">Lingkaran</option></select></label>
-              <button id="xlTrashBtn" type="button" class="btnGhost" disabled>File terhapus</button>
-            </div>
-            <div id="xlChartBox" class="xlChartBox" hidden></div>
-            <div id="xlCleaningBox" class="xlCleaningBox" hidden></div>
-            <pre id="xlSummaryOut" class="xlSummaryOut" hidden></pre>
-            <div id="xlAuxList" class="wsList"></div>
-            <section class="ocrBox" aria-label="Baca tulisan dari gambar">
-              <h4>Baca tulisan dari gambar</h4>
-              <p>Untuk invoice, struk, atau tangkapan layar. Diproses di komputer ini.</p>
-              <div class="excelRow"><label>Bahasa <select id="ocrLang" aria-label="Bahasa"><option value="">Otomatis</option><option value="id-ID">Indonesia</option><option value="en-US">English</option></select></label><button id="ocrPickBtn" type="button" class="btnGhost">Pilih gambar</button><span id="ocrStatus" class="setHelp" role="status"></span></div>
-              <pre id="ocrOut" class="xlSummaryOut" hidden></pre>
-            </section>
-          </div>
-        </details>
+        <div id="xlExcelHost" class="xlExcelHost" aria-label="Microsoft Excel asli di dalam Lokana" hidden><div class="xlExcelHostMsg"><strong>Microsoft Excel asli</strong><span id="xlEmbedStatus">Menyiapkan Excel asli di dalam Lokana…</span></div></div>
       </section>
     </div>
-    <footer class="xlStatusBar" id="xlStatusBar" aria-label="Status Excel">
-      <span id="xlStatusReady">Siap</span><span id="xlStatusSel">Belum ada kotak terpilih</span><span id="xlStatusFile"></span>
-      <span class="xlZoomCtl"><button type="button" id="xlZoomOut" aria-label="Perkecil grid">−</button><input id="xlZoom" type="range" min="60" max="160" step="10" value="100" aria-label="Zoom grid"/><button type="button" id="xlZoomIn" aria-label="Perbesar grid">+</button><span id="xlZoomLabel">100%</span></span>
-    </footer>
   </main>
 
   <div id="xlEdgeTop" class="xlEdge xlEdgeTop" aria-hidden="true"></div>

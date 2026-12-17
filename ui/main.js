@@ -49,6 +49,7 @@ const CATALOG = [
   { id: "blibli",    name: "Blibli",          url: "https://www.blibli.com/",          color: "#0072ff", slug: "blibli" },
   { id: "bukalapak", name: "Bukalapak",       url: "https://www.bukalapak.com/",       color: "#e31e52", slug: "bukalapak" },
   { id: "threads",   name: "Threads",         url: "https://www.threads.net/",         color: "#14171a", slug: "threads" },
+  { id: "muse", name: "Muse", url: "https://muse.ai/", color: "#2563eb", glyph: "chat" },
   { id: "chatgpt",   name: "ChatGPT",         url: "https://chatgpt.com/",             color: "#10a37f", glyph: "chat" },
   { id: "gemini",    name: "Google Gemini",   url: "https://gemini.google.com/",       color: "#8e75b2", slug: "googlegemini" },
   { id: "claude",    name: "Claude",          url: "https://claude.ai/",               color: "#d97757", slug: "claude" },
@@ -7737,6 +7738,29 @@ el("agentBtn").addEventListener("click", () => {
   openAgentDrawer();
 });
 el("agentClose").addEventListener("click", () => { if (drawerState === "museOverPin") showDrawer("inboxPinned", { noAnim: true }); else closeDrawer(); });
+// v0.3.0 Muse login resmi: muse.ai dibuka sebagai layanan Lokana
+// dengan profil persistennya sendiri. Lokana tidak membaca/menyimpan
+// password; login dan verifikasi sepenuhnya di halaman resmi Meta.
+function museService() { return services.find(s => hostOf(s.url) === "muse.ai"); }
+function paintMuseLogin() {
+  const st = el("museLoginStatus"), btn = el("museLoginBtn");
+  if (!st || !btn) return;
+  const svc = museService();
+  st.textContent = svc ? "Layanan Muse sudah ada. Klik untuk login/cek sesi resmi di muse.ai; kembali ke Excel setelah selesai." : "Login resmi di muse.ai, sesi tersimpan di profil Lokana. Lokana tidak menyimpan password.";
+  btn.textContent = svc ? "Buka Muse" : "Login Muse";
+}
+el("museLoginBtn").addEventListener("click", async () => {
+  let svc = museService();
+  if (!svc) {
+    svc = { id: "muse", name: "Muse", url: "https://muse.ai/", icon: "Mu", color: "#2563eb", iconColor: "#ffffff", glyph: "chat" };
+    services.push(svc); store.save(services); render();
+  }
+  paintMuseLogin();
+  await switchTo(svc);
+  showToast("Login di halaman resmi Muse. Setelah selesai, klik Excel lalu buka sidebar Muse.");
+});
+paintMuseLogin();
+
 el("agentMenuBtn").addEventListener("click", (e) => {
   e.stopPropagation();
   const open = agentMenu.hidden;
@@ -8414,21 +8438,12 @@ function xlDiag(extra) {
 function xlEditsArray() { return [...xlState.edits.entries()].map(([cell, value]) => ({ cell, value })); }
 function xlPaintButtons() {
   const hasFile = !!xlState.rel;
-  const hasEdits = xlState.edits.size > 0;
-  el("xlSummaryBtn").disabled = !hasFile;
-  el("xlEmbedBtn").disabled = !hasFile;
-  el("xlEmbedDetachBtn").disabled = !(window.__xlEmbedded);
-  el("xlEmbedCloseBtn").disabled = !(window.__xlEmbedded);
-  el("xlComEditBtn").disabled = !hasFile || !xlState.sel;
-  el("xlComChartBtn").disabled = !hasFile;
-  el("xlComPivotBtn").disabled = !hasFile;
-  el("xlCleaningBtn").disabled = !hasFile;
-  el("xlBackupsBtn").disabled = !xlState.wsId;
-  el("xlTrashBtn").disabled = !xlState.wsId;
-  el("xlSaveBtn").disabled = !hasEdits;
-  el("wsStoppedNote").hidden = !xlState.stopped;
+  const setDisabled = (id, value) => { const n = el(id); if (n) n.disabled = value; };
+  setDisabled("xlEmbedDetachBtn", !window.__xlEmbedded);
+  setDisabled("xlEmbedCloseBtn", !window.__xlEmbedded);
+  const note = el("wsStoppedNote"); if (note) note.hidden = !xlState.stopped;
   const banner = el("wsStoppedBanner"); if (banner) banner.hidden = !xlState.stopped;
-  el("excelStopBtn").disabled = xlState.stopped;
+  setDisabled("excelStopBtn", xlState.stopped);
   const welcome = el("xlWelcome"); if (welcome) welcome.hidden = hasFile;
 }
 async function xlRefreshWorkspaces(autoScan) {
@@ -8453,9 +8468,9 @@ async function xlRefreshWorkspaces(autoScan) {
     const title = document.createElement("b"); title.textContent = ws.name; title.title = ws.path;
     const pathEl = document.createElement("span"); pathEl.className = "wsPath"; pathEl.textContent = ws.path; pathEl.title = ws.path;
     titleWrap.append(title, pathEl);
-    const openBtn = document.createElement("button"); openBtn.type = "button"; openBtn.className = "btnGhost"; openBtn.textContent = "Lihat file";
+    const openBtn = document.createElement("button"); openBtn.type = "button"; openBtn.className = "btnGhost"; openBtn.textContent = "Buka";
     openBtn.addEventListener("click", () => xlListFiles(ws, card));
-    const removeBtn = document.createElement("button"); removeBtn.type = "button"; removeBtn.className = "btnGhost"; removeBtn.textContent = "Cabut izin";
+    const removeBtn = document.createElement("button"); removeBtn.type = "button"; removeBtn.className = "btnGhost"; removeBtn.textContent = "×"; removeBtn.title = "Cabut izin folder";
     removeBtn.addEventListener("click", () => {
       openConfirm({
         title: "Cabut izin workspace?",
@@ -8514,10 +8529,10 @@ async function xlListFiles(ws, card) {
   xlState.files = files || []; xlState.lastError = ""; xlDiag();
   const excel = xlState.files.filter(f => ["xlsx", "xlsm", "xlsb", "xls", "csv", "ods"].includes(f.ext));
   const supported = excel.filter(f => f.supported);
-  count.textContent = xlState.files.length + " file ditemukan · " + supported.length + " Excel siap dibuka.";
+  count.textContent = supported.length + " file Excel siap dibuka.";
   card.querySelectorAll(".wsFiles").forEach(n => n.remove());
   const box = document.createElement("div"); box.className = "wsFiles";
-  const filter = el("wsFileFilter").value;
+  const filter = el("wsFileFilter") ? el("wsFileFilter").value : "excel";
   const query = (el("wsFileSearch") ? el("wsFileSearch").value : "").trim().toLowerCase();
   const shown = xlState.files.filter(f => {
     if (query && !f.rel.toLowerCase().includes(query)) return false;
@@ -8588,9 +8603,9 @@ async function xlOpenFile(wsId, rel, sheet) {
   }
   // Honest skeleton while the workbook parses (v0.1.3).
   try {
-    const preview = await invoke("xl_open", { id: wsId, rel, sheet, search: el("xlSearch").value || null });
+    const preview = await invoke("xl_open", { id: wsId, rel, sheet, search: el("xlSearch") ? el("xlSearch").value || null : null });
     xlState.preview = preview; xlState.sheet = preview.sheet;
-    el("xlFileName").textContent = rel + " · sheet " + preview.sheet + " · " + preview.max_row + " baris × " + preview.max_col + " kolom" + (preview.truncated ? " (preview dipotong, pakai pencarian/range)" : "");
+    if (el("xlFileName")) el("xlFileName").textContent = rel + " · sheet " + preview.sheet + " · " + preview.max_row + " baris × " + preview.max_col + " kolom" + (preview.truncated ? " (preview dipotong, pakai pencarian/range)" : "");
     xlStatusUpdate();
     if (typeof xlEmbedOpen === "function") xlEmbedOpen(false);
   } catch (e) { xlErr(e); }
@@ -8605,7 +8620,7 @@ try { xlView = { ...xlViewDefaults, ...JSON.parse(localStorage.getItem("lokana.x
 function xlViewSave() { try { localStorage.setItem("lokana.xlView", JSON.stringify(xlView)); } catch (_) {} }
 function xlApplyView() {
   const panel = el("excelPanel"); if (!panel) return;
-  panel.classList.toggle("hide-files", !xlView.files);
+  panel.classList.toggle("hide-files", !xlView.files || !!xlView.focus); const ft = el("xlFilesToggle"); if (ft) ft.setAttribute("aria-expanded", xlView.files && !xlView.focus ? "true" : "false");
   panel.classList.toggle("hide-ribbon", !xlView.ribbon);
   panel.classList.toggle("hide-formula", !xlView.formula);
   panel.classList.toggle("hide-tools", !xlView.tools);
@@ -8629,6 +8644,9 @@ function xlApplyView() {
 function xlToggleView(key) { xlView[key] = !xlView[key]; xlViewSave(); xlApplyView(); }
 document.querySelectorAll("[data-xl-view]").forEach(b => b.addEventListener("click", () => xlToggleView(b.dataset.xlView)));
 el("xlFocusBtn").addEventListener("click", () => { xlView.focus = !xlView.focus; xlViewSave(); xlApplyView(); });
+el("xlFilesToggle")?.addEventListener("click", () => xlToggleView("files"));
+el("xlFilesClose")?.addEventListener("click", () => { xlView.files = false; xlViewSave(); xlApplyView(); });
+
 el("xlChromeRestore").addEventListener("click", () => { xlView.header = true; xlView.sidebar = true; xlView.focus = false; xlViewSave(); xlApplyView(); });
 for (const [edgeId, peekClass] of [["xlEdgeTop", "xlPeekHeader"], ["xlEdgeLeft", "xlPeekSidebar"]]) {
   const edge = el(edgeId); if (!edge) continue;
@@ -8639,9 +8657,9 @@ for (const [chromeId, peekClass] of [["topbar", "xlPeekHeader"], ["sidebar", "xl
   const chrome = el(chromeId); if (!chrome) continue;
   chrome.addEventListener("mouseleave", () => document.body.classList.remove(peekClass));
 }
-el("xlZoom").addEventListener("input", () => { xlView.zoom = Number(el("xlZoom").value); xlViewSave(); xlApplyView(); });
-el("xlZoomIn").addEventListener("click", () => { xlView.zoom = Math.min(160, (xlView.zoom || 100) + 10); xlViewSave(); xlApplyView(); });
-el("xlZoomOut").addEventListener("click", () => { xlView.zoom = Math.max(60, (xlView.zoom || 100) - 10); xlViewSave(); xlApplyView(); });
+el("xlZoom")?.addEventListener("input", () => { xlView.zoom = Number(el("xlZoom").value); xlViewSave(); xlApplyView(); });
+el("xlZoomIn")?.addEventListener("click", () => { xlView.zoom = Math.min(160, (xlView.zoom || 100) + 10); xlViewSave(); xlApplyView(); });
+el("xlZoomOut")?.addEventListener("click", () => { xlView.zoom = Math.max(60, (xlView.zoom || 100) - 10); xlViewSave(); xlApplyView(); });
 document.addEventListener("keydown", (e) => {
   if (!excelMainOpen) return;
   if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "m") { e.preventDefault(); xlView.focus = !xlView.focus; xlViewSave(); xlApplyView(); return; }
@@ -8677,8 +8695,8 @@ function xlSelectCell(col, row, extend) {
   xlStatusUpdate();
 }
 xlApplyView();
-el("xlSearch").addEventListener("change", () => { if (xlState.rel) xlOpenFile(xlState.wsId, xlState.rel, xlState.sheet); });
-el("xlSaveBtn").addEventListener("click", () => {
+el("xlSearch")?.addEventListener("change", () => { if (xlState.rel) xlOpenFile(xlState.wsId, xlState.rel, xlState.sheet); });
+el("xlSaveBtn")?.addEventListener("click", () => {
   openConfirm({
     title: "Simpan perubahan?",
     body: xlState.edits.size + " kotak berubah. Backup dibuat dulu sebelum disimpan.",
@@ -8691,7 +8709,7 @@ el("xlSaveBtn").addEventListener("click", () => {
     },
   });
 });
-el("xlSummaryBtn").addEventListener("click", async () => {
+el("xlSummaryBtn")?.addEventListener("click", async () => {
   try {
     const s = await invoke("xl_summary", { id: xlState.wsId, rel: xlState.rel });
     const out = el("xlSummaryOut"); out.hidden = false;
@@ -8706,7 +8724,7 @@ el("xlSummaryBtn").addEventListener("click", async () => {
     xlPaintChart(s.charts || []);
   } catch (e) { xlErr(e); }
 });
-el("xlBackupsBtn").addEventListener("click", async () => {
+el("xlBackupsBtn")?.addEventListener("click", async () => {
   try {
     const backups = await invoke("xl_list_backups", { id: xlState.wsId });
     const box = el("xlAuxList"); box.textContent = "";
@@ -8733,7 +8751,7 @@ el("xlBackupsBtn").addEventListener("click", async () => {
     }
   } catch (e) { xlErr(e); }
 });
-el("xlTrashBtn").addEventListener("click", async () => {
+el("xlTrashBtn")?.addEventListener("click", async () => {
   try {
     const trash = await invoke("ws_list_trash", { id: xlState.wsId });
     const box = el("xlAuxList"); box.textContent = "";
@@ -8743,7 +8761,7 @@ el("xlTrashBtn").addEventListener("click", async () => {
       const name = document.createElement("b"); name.textContent = t.original_rel || t.trash_name;
       const btn = document.createElement("button"); btn.type = "button"; btn.className = "btnGhost"; btn.textContent = "Pulihkan";
       btn.addEventListener("click", async () => {
-        try { await invoke("ws_restore_trash", { id: xlState.wsId, trashName: t.trash_name }); showToast("File dipulihkan dari trash."); el("xlTrashBtn").click(); } catch (e) { xlErr(e); }
+        try { await invoke("ws_restore_trash", { id: xlState.wsId, trashName: t.trash_name }); showToast("File dipulihkan dari trash."); el("xlTrashBtn")?.click(); } catch (e) { xlErr(e); }
       });
       row.append(name, btn); box.appendChild(row);
     }
@@ -8780,7 +8798,7 @@ el("wsPickFileBtn").addEventListener("click", async () => {
     if (picked.length > 1) showToast(picked.length + " file dipilih; file pertama dibuka, sisanya terdaftar di foldernya.");
   } catch (e) { xlErr(e); }
 });
-el("wsExampleBtn").addEventListener("click", async () => {
+el("wsExampleBtn")?.addEventListener("click", async () => {
   try { await xlAddPicked(await invoke("ws_open_example")); } catch (e) { xlErr(e); }
 });
 el("wsManualBtn").addEventListener("click", async () => {
@@ -8854,7 +8872,7 @@ function xlEsc(t) { return String(t).replace(/[&<>"']/g, c => ({"&":"&amp;","<":
 function xlPaintChart(charts) {
   xlCharts = charts || [];
   const box = el("xlChartBox");
-  const type = el("xlChartType").value;
+  const type = (el("xlChartType") ? el("xlChartType").value : "bar");
   const series = xlCharts[0];
   if (!series || !series.points || series.points.length < 2) { box.hidden = true; box.textContent = ""; return; }
   const pts = series.points.slice(0, 12);
@@ -8896,11 +8914,11 @@ function xlPaintChart(charts) {
   box.hidden = false;
   box.innerHTML = `<strong>${xlEsc(series.title || "Chart")} · ${type}</strong><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Chart ${type} ${xlEsc(series.title || "")}: ${pts.map(p => xlEsc(p.label) + " " + p.value).join(", ")}">${svg}</svg><div class="xlChartLegend">${legend}</div>${table}`;
 }
-el("xlChartType").addEventListener("change", () => xlPaintChart(xlCharts));
+el("xlChartType")?.addEventListener("change", () => xlPaintChart(xlCharts));
 
 // ---- v0.1.4 cleaning auto-apply (preview diff, per-change tick, undo) ----
 let xlCleaning = [];
-el("xlCleaningBtn").addEventListener("click", async () => {
+el("xlCleaningBtn")?.addEventListener("click", async () => {
   const box = el("xlCleaningBox");
   box.hidden = false; box.textContent = "Menganalisis cleaning…";
   try {
@@ -8944,7 +8962,7 @@ el("xlCleaningBtn").addEventListener("click", async () => {
 });
 
 // ---- v0.1.4 OCR lokal ----
-el("ocrPickBtn").addEventListener("click", async () => {
+el("ocrPickBtn")?.addEventListener("click", async () => {
   const out = el("ocrOut"), status = el("ocrStatus");
   status.textContent = "Memilih gambar…";
   try {
@@ -8957,7 +8975,7 @@ el("ocrPickBtn").addEventListener("click", async () => {
   } catch (e) { status.textContent = ""; xlErr(e); }
 });
 invoke("ocr_status").then(st => {
-  if (st && st.available === false) el("ocrStatus").textContent = st.note || "OCR tidak tersedia di OS ini.";
+  if (st && st.available === false && el("ocrStatus")) el("ocrStatus").textContent = st.note || "OCR tidak tersedia di OS ini.";
 }).catch(() => {});
 
 // ---- v0.1.4 MCP consent GUI (per-call, deny/timeout = no execute) ----
@@ -9005,8 +9023,8 @@ el("wsRescanBtn").addEventListener("click", async () => {
   const card = cards[xlState.workspaces.findIndex(w => w.id === ws.id)] || cards[0];
   if (card) await xlListFiles(ws, card);
 });
-el("wsFileFilter").addEventListener("change", () => el("wsRescanBtn").click());
-el("wsFileSearch").addEventListener("input", () => {
+el("wsFileFilter")?.addEventListener("change", () => el("wsRescanBtn").click());
+el("wsFileSearch")?.addEventListener("input", () => {
   const ws = xlState.workspaces.find(w => w.id === xlState.wsId) || xlState.workspaces[0];
   const card = ws && document.querySelector('[data-ws-id="' + ws.id + '"]');
   if (ws && card && xlState.files) xlListFiles(ws, card);
@@ -9014,7 +9032,7 @@ el("wsFileSearch").addEventListener("input", () => {
 
 
 // v0.2.0: Excel asli di dalam Lokana (modul embed di bawah) + COM write
-el("xlComEditBtn").addEventListener("click", () => {
+el("xlComEditBtn")?.addEventListener("click", () => {
   if (!xlState.sel) { showToast("Pilih kotak dulu."); return; }
   openConfirm({
     title: "Tulis lewat Excel asli?",
@@ -9034,7 +9052,7 @@ el("xlComEditBtn").addEventListener("click", () => {
 
 
 // v0.1.9 deep real-Excel COM: detect, chart, pivot refresh (consent + backup + audit in backend)
-el("xlExcelStatusBtn").addEventListener("click", async () => {
+el("xlExcelStatusBtn")?.addEventListener("click", async () => {
   try { const s = await invoke("xl_excel_status"); showToast(s.detail); }
   catch (e) { xlErr(e); }
 });
@@ -9057,8 +9075,8 @@ function xlComAction(action, label) {
     },
   });
 }
-el("xlComChartBtn").addEventListener("click", () => xlComAction("chart", "Grafik"));
-el("xlComPivotBtn").addEventListener("click", () => xlComAction("pivot_refresh", "Refresh pivot"));
+el("xlComChartBtn")?.addEventListener("click", () => xlComAction("chart", "Grafik"));
+el("xlComPivotBtn")?.addEventListener("click", () => xlComAction("pivot_refresh", "Refresh pivot"));
 
 
 // ---- v0.2.0 Microsoft Excel ASLI di dalam Lokana ----
@@ -9123,9 +9141,9 @@ async function xlEmbedOpen(manual) {
     xlPaintButtons();
   }
 }
-el("xlEmbedBtn").addEventListener("click", () => xlEmbedOpen(true));
+el("xlEmbedBtn")?.addEventListener("click", () => xlEmbedOpen(true));
 el("xlEmbedRetryBtn").addEventListener("click", () => xlEmbedOpen(true));
-el("xlEmbedDetachBtn").addEventListener("click", async () => {
+el("xlEmbedDetachBtn")?.addEventListener("click", async () => {
   try {
     await invoke("xl_excel_embed_detach");
     window.__xlEmbedded = false;
@@ -9135,7 +9153,7 @@ el("xlEmbedDetachBtn").addEventListener("click", async () => {
   } catch (e) { xlErr(e); }
   xlPaintButtons();
 });
-el("xlEmbedCloseBtn").addEventListener("click", async () => {
+el("xlEmbedCloseBtn")?.addEventListener("click", async () => {
   try {
     await invoke("xl_excel_embed_close");
     showToast("Excel ditutup. Bila ada perubahan, Excel bertanya simpan dulu.");

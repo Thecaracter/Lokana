@@ -1102,3 +1102,22 @@ body.excelOpen.xlHideSidebar .xlEdgeLeft{display:block;left:0;top:0;bottom:0;wid
 /* v0.2.1 persistent embed error, never silent fallback */
 .xlEmbedError{display:flex;flex-direction:column;gap:8px;align-items:flex-start;border:2px solid #f59e0b;background:rgba(245,158,11,.14);border-radius:12px;padding:14px;margin:10px 0}
 .xlEmbedError[hidden]{display:none}
+
+/* v0.3.0 simple Excel: left file sidebar, real Excel centre, Muse right */
+.xlSimpleBody{grid-template-columns:260px minmax(0,1fr)!important;height:100%}
+.xlSimple.hide-files .xlSimpleBody{grid-template-columns:minmax(0,1fr)!important}
+.xlSimple.hide-files .xlSimpleFiles{display:none!important}
+.xlSimpleFiles{display:flex;flex-direction:column;gap:10px;padding:52px 14px 14px;overflow:auto}
+.xlSimpleHead{display:flex;align-items:center;justify-content:space-between;font-size:18px}
+.xlSimpleCount{color:var(--muted,#94a3b8);font-size:13px;margin:0}
+.xlSimpleList .wsCard{border:0;background:transparent;padding:0}
+.xlSimpleList .wsPath,.xlSimpleList .wsPerms{display:none!important}
+.xlSimpleList .wsCardHead{display:flex;align-items:center;gap:6px}
+.xlSimplePreview{padding:0!important;min-width:0}
+.xlSimple .xlExcelHost{height:100%;min-height:0}
+.xlFilesToggle,.xlCopilotToggle,.xlFocusToggle{position:absolute;z-index:30;top:10px;border:1px solid var(--border,#1e3a5f);background:var(--panel,#111827);color:inherit;border-radius:999px;padding:8px 12px;cursor:pointer}
+.xlFilesToggle{left:12px}.xlCopilotToggle{right:64px}.xlFocusToggle{right:12px}
+.xlSimple.xlFocus .xlFilesToggle,.xlSimple.xlFocus .xlCopilotToggle{display:none}
+.museLoginCard{display:flex;gap:12px;align-items:center;justify-content:space-between;margin:10px 14px;padding:12px;border:1px solid var(--border,#1e3a5f);border-radius:14px}
+.museLoginCard span{display:block;color:var(--muted,#94a3b8);font-size:12px;margin-top:3px}
+@media (max-width:980px){.xlSimpleBody{grid-template-columns:220px minmax(0,1fr)!important}}
