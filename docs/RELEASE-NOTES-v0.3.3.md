@@ -22,3 +22,5 @@ The main view is cleaned up: only real Excel, Login Muse, chat, the send input, 
 Excel tidak lagi tembus menimpa YouTube/WA/layanan lain saat pindah layanan.
 
 Excel no longer leaks over YouTube/WhatsApp/other services when switching.
+
+Panel kanan seperti Muse extension: chat bersih, input membulat dengan + dan Kirim.
