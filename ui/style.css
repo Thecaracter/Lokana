@@ -1231,9 +1231,10 @@ body.excelOpen.xlHideSidebar .xlEdgeLeft{display:block;left:0;top:0;bottom:0;wid
 
 /* v0.3.3 bersihkan tampilan utama: hanya Excel, Login Muse, chat,
    input kirim, Buka file. Teknis/token/MCP/API key/izin/analisis/
-   status panjang disembunyikan dari tampilan utama. */
-#agentPanel .museHeadSub,#agentPanel #agentMenuBtn,#agentPanel .agentStatusBar,
-#agentPanel #museAdvanced,#agentPanel .museQuickRow,#agentPanel #agentAttachBtn,
+   status panjang DI-HIDE dari panel utama, BUKAN dihapus: backend
+   tetap berfungsi, akses lewat menu ... -> Pengaturan lanjutan. */
+#agentPanel .museHeadSub,#agentPanel .agentStatusBar,
+#agentPanel .museQuickRow,#agentPanel #agentAttachBtn,
 #agentPanel #agentAttachPill,#xlFocusBtn,.xlMore,#wsFileCount,.xlDropHint,
 #xlEmbedStatus{display:none!important}
 #agentPanel .museLoginCard{justify-content:stretch}

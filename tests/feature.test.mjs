@@ -418,6 +418,7 @@ assert.ok(libRs033.includes("open_muse_login,") && libRs033.includes("close_muse
 assert.ok(!cap033.includes("muse-login"), "remote muse.ai gets no Tauri IPC");
 assert.ok(existsSync("docs/REVIEW-v0.3.3.md") && existsSync("docs/RELEASE-NOTES-v0.3.3.md"));
 console.log("v0.3.3 Muse login popup dialog in Lokana + error/retry tests OK");
-assert.ok(css.includes("#agentPanel .agentStatusBar") && css.includes("#agentPanel .museQuickRow") && css.includes("#agentPanel #museAdvanced"), "technical UI hidden from main view");
+assert.ok(css.includes("#agentPanel .agentStatusBar") && css.includes("#agentPanel .museQuickRow"), "technical UI hidden from main view");
+assert.ok(!css.includes("#agentPanel #museAdvanced{") && html.includes('id="agentOpenAdvanced"') && html.includes("Pengaturan lanjutan"), "advanced hidden not deleted, access via menu");
 assert.ok(js.includes('empty.textContent = "Tanya Muse tentang Excel ini."'));
 console.log("v0.3.3 clean main view tests OK");
