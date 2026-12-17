@@ -119,6 +119,15 @@ jobs:
             $installed = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
             if (-not $installed) { throw "Lokana.exe not found after silent install" }
             Write-Host "Installed OK: $installed"
+            # v0.3.8 veto korektor 2: 6 skill bawaan harus ikut
+            # terinstal (bundle.resources -> skills/<nama>/SKILL.md
+            # di resource_dir = folder instalasi di Windows).
+            $installDir = Split-Path $installed -Parent
+            foreach ($skill in @("excel-master-kongsi","active-context-reader","data-audit","it-scripting-helper","whatsapp-quick-draft","report-formatter")) {
+              $skillPath = Join-Path $installDir "skills\$skill\SKILL.md"
+              if (-not (Test-Path $skillPath)) { throw "bundled skill missing after silent install: $skillPath" }
+              Write-Host "Bundled skill installed OK: $skillPath ($((Get-Item $skillPath).Length) bytes)"
+            }
             # Update simulation: passive reinstall over the existing
             # install (what the in-app updater does), data untouched.
             $proc2 = Start-Process -FilePath $setup.FullName -ArgumentList "/P" -Wait -PassThru

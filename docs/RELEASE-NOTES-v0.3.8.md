@@ -30,7 +30,7 @@
   panel login otomatis tertutup + status refresh. Password
   tidak dibaca/disimpan, tanpa bypass. Toggle Muse | API Key
   tetap: mode terpilih saja yang tampil, backend keduanya tetap.
-- **6 skill baru** di `.agents/skills/`: `excel-master-kongsi`
+- **6 skill baru** (`.agents/skills/`, ikut terinstal di aplikasi): `excel-master-kongsi`
   (penjualan, stok gudang Cikupa/Pangjay, piutang, kas harian,
   VLOOKUP/HLOOKUP, Pivot, SUMIF/SUMIFS, Suggest
   Refill/PO/Tarik/Training; rumus copy-paste separator titik
@@ -38,6 +38,18 @@
   `active-context-reader`, `data-audit`, `it-scripting-helper`,
   `whatsapp-quick-draft`, `report-formatter`. Semua melarang
   menimpa file asli tanpa konfirmasi.
+- **Toggle Muse | API Key menutup login utuh**: beralih ke API
+  Key saat login Muse terbuka kini menutup webview login native
+  beserta badan+baris panel login (sebelumnya hanya kartu DOM
+  yang disembunyikan, webview login tetap melayang).
+- **6 skill ikut terinstal, bukan cuma di repo**: installer
+  membawa keenamnya sebagai bundle resources
+  (`skills/<nama>/SKILL.md`); aplikasi memuatnya dari resource
+  terinstal, menampilkannya di Pengaturan → Agent dengan badge
+  Bawaan + deskripsi, memuat ringkasannya ke system prompt
+  agent, dan agent membaca isi lengkapnya via `read_skill`.
+  CI silent-install membuktikan keenam file ada di folder
+  instalasi.
 - Bukti: harness Windows kini punya skenario ribbon NC 96px
   (strip caption+ribbon di atas client) yang membuktikan tepi
   atas jendela persis tepi atas pane dan strip ribbon di dalam
@@ -76,7 +88,7 @@
   status refreshes. No password is read/stored, no bypass. The
   Muse | API Key toggle remains: only the selected mode shows,
   both backends stay.
-- **6 new skills** in `.agents/skills/`: `excel-master-kongsi`
+- **6 new skills** (`.agents/skills/`, shipped installed in the app): `excel-master-kongsi`
   (sales, Cikupa/Pangjay warehouse stock, receivables, daily
   cash, VLOOKUP/HLOOKUP, Pivot, SUMIF/SUMIFS, Suggest
   Refill/PO/Tarik/Training; copy-paste formulas with the
@@ -85,6 +97,18 @@
   `it-scripting-helper`, `whatsapp-quick-draft`,
   `report-formatter`. All forbid overwriting original files
   without confirmation.
+- **Muse | API Key toggle closes the login whole**: switching
+  to API Key while the Muse login is open now closes the native
+  login webview plus the login body+row (previously only the DOM
+  card was hidden and the login webview stayed floating).
+- **The 6 skills ship installed, not repo-only**: the installer
+  carries all six as bundle resources
+  (`skills/<name>/SKILL.md`); the app loads them from the
+  installed resources, lists them in Settings → Agent with a
+  Built-in badge + description, loads their summaries into the
+  agent system prompt, and the agent reads their full text via
+  `read_skill`. CI silent-install proves all six files land in
+  the install folder.
 - Evidence: the Windows harness now has a 96px ribbon NC
   scenario (caption+ribbon strip above the client) proving the
   window top lands exactly on the pane top with the ribbon

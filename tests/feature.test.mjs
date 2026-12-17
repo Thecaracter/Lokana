@@ -556,3 +556,55 @@ assert.ok(kongsi.includes("=SUMIF($A:$A;$A2;$F:$F)"), "kongsi formulas use semic
 assert.ok(!kongsi.includes("SUMIF($A:$A,$A2"), "no comma-separator formula examples");
 assert.ok(existsSync("docs/REVIEW-v0.3.8.md") && existsSync("docs/RELEASE-NOTES-v0.3.8.md"));
 console.log("v0.3.8 ribbon + sidebar Muse + 6 skills tests OK");
+
+// v0.3.8 iterasi 2 — veto korektor 1: toggle API Key saat login Muse
+// terbuka menutup login UTUH (webview native + body + row), bukan cuma
+// menyembunyikan kartu DOM.
+const applyAiModeStart = js.indexOf("function applyAiMode() {");
+const applyAiModeBody = js.slice(applyAiModeStart, js.indexOf('el("aiModeClaude")?.addEventListener', applyAiModeStart));
+assert.ok(applyAiModeBody.includes("if (museLoginOpen) museLoginHide(false);"),
+  "applyAiMode API Key closes open Muse login webview via museLoginHide");
+assert.ok(applyAiModeBody.includes('el("museLoginBody")') && applyAiModeBody.includes("body.hidden = true"),
+  "applyAiMode API Key hides museLoginBody");
+assert.ok(applyAiModeBody.includes('el("museLoginPanelRow")') && applyAiModeBody.includes("panelRow.hidden = true"),
+  "applyAiMode API Key hides museLoginPanelRow");
+assert.ok(js.includes('invoke("close_muse_login")'),
+  "museLoginHide closes the native login webview in backend");
+
+// v0.3.8 iterasi 2 — veto korektor 2: 6 skill sampai aplikasi terinstal.
+// bundle.resources memetakan tiap .agents/skills/<nama>/SKILL.md ke
+// skills/<nama>/SKILL.md, loader Rust membaca resource_dir/skills,
+// daftar Pengaturan menampilkan badge Bawaan, system prompt memuat
+// ringkasan, read_skill melayani isi lengkapnya.
+const tauriConfVeto2 = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
+const bundleResources = tauriConfVeto2.bundle.resources;
+assert.ok(bundleResources && typeof bundleResources === "object" && !Array.isArray(bundleResources),
+  "tauri.conf bundle.resources is a source->target map");
+const bundledSkills = ["excel-master-kongsi","active-context-reader","data-audit","it-scripting-helper","whatsapp-quick-draft","report-formatter"];
+assert.equal(Object.keys(bundleResources).length, 6, "exactly 6 bundled skill resources");
+for (const skill of bundledSkills) {
+  const src = `../.agents/skills/${skill}/SKILL.md`;
+  assert.equal(bundleResources[src], `skills/${skill}/SKILL.md`,
+    `bundle resource maps ${skill} into installed skills/`);
+  assert.ok(existsSync(`.agents/skills/${skill}/SKILL.md`), `bundled source ${skill} exists`);
+}
+const agentRsVeto2 = readFileSync("src-tauri/src/agent.rs", "utf8");
+assert.ok(agentRsVeto2.includes("BUNDLED_SKILL_NAMES") && bundledSkills.every(n => agentRsVeto2.includes(`"${n}"`)),
+  "Rust loader knows all 6 bundled skill names");
+assert.ok(agentRsVeto2.includes("app.path().resource_dir()") && agentRsVeto2.includes('resource_dir.join("skills")'),
+  "loader reads skills from installed resource_dir/skills");
+assert.ok(agentRsVeto2.includes("load_bundled_skills_from") && agentRsVeto2.includes("parse_skill_frontmatter"),
+  "loader parses bundled SKILL.md frontmatter");
+assert.ok(agentRsVeto2.includes("bundled_skill_summary_block(&load_bundled_skills(app))"),
+  "system prompt includes bundled skill summaries");
+assert.ok(agentRsVeto2.includes("bundled_skill_canonical(fname)") && agentRsVeto2.includes("read_bundled_skill(app, canonical)"),
+  "read_skill serves bundled skill content");
+assert.ok(agentRsVeto2.includes("builtin: true") && agentRsVeto2.includes("Skill bawaan Lokana tidak bisa dihapus"),
+  "agent_list_skills marks builtin, delete refused for builtin");
+assert.ok(js.includes('"Bawaan · "') && js.includes("sk.builtin") && js.includes("sk.description"),
+  "settings skill list shows Bawaan badge + description");
+assert.ok(html.includes("6 skill bawaan") && html.includes("ikut terinstal"),
+  "settings copy states bundled skills ship installed");
+assert.ok(build.includes("Bundled skill installed OK") && build.includes("bundled skill missing after silent install"),
+  "CI silent-install test asserts all 6 bundled skills land in install dir");
+console.log("v0.3.8 iterasi 2 veto tests OK");

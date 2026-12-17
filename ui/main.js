@@ -7632,16 +7632,29 @@ async function refreshAgentSkills() {
     nm.textContent = sk.name;
     const sz = document.createElement("span");
     sz.className = "agentSvcTag";
-    sz.textContent = fmtBytes(sk.size);
-    const del = document.createElement("button");
-    del.type = "button";
-    del.className = "agentSkillDel";
-    del.textContent = "Hapus";
-    del.addEventListener("click", async () => {
-      await invoke("agent_delete_skill", { name: sk.name }).catch(() => {});
-      refreshAgentSkills();
-    });
-    row.append(nm, sz, del);
+    // Skill bawaan ikut terinstal (bundle resources skills/<nama>/SKILL.md,
+    // dimuat backend dari resource_dir) — ditandai Bawaan + deskripsi
+    // frontmatter, dan tidak bisa dihapus dari UI.
+    sz.textContent = (sk.builtin ? "Bawaan · " : "") + fmtBytes(sk.size);
+    if (sk.description) row.title = sk.description;
+    row.append(nm, sz);
+    if (sk.description) {
+      const desc = document.createElement("span");
+      desc.className = "agentSkillDesc";
+      desc.textContent = sk.description;
+      row.appendChild(desc);
+    }
+    if (!sk.builtin) {
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "agentSkillDel";
+      del.textContent = "Hapus";
+      del.addEventListener("click", async () => {
+        await invoke("agent_delete_skill", { name: sk.name }).catch(() => {});
+        refreshAgentSkills();
+      });
+      row.appendChild(del);
+    }
     box.appendChild(row);
   }
 }
@@ -7839,6 +7852,19 @@ function applyAiMode() {
   if (login) login.style.display = Muse ? "" : "none";
   const row = el("apiKeyRow");
   if (row) row.hidden = Muse;
+  if (!Muse) {
+    // Veto korektor iterasi 2: beralih ke API Key saat login Muse
+    // terbuka harus menutup login UTUH — webview native (bukan DOM,
+    // tidak ikut hilang saat kartu disembunyikan) + body + row.
+    // museLoginHide memanggil close_muse_login di backend dan
+    // menyembunyikan body/row; sembunyikan eksplisit juga di sini
+    // supaya tidak ada sisa terlihat walau state sudah tertutup.
+    if (museLoginOpen) museLoginHide(false);
+    const body = el("museLoginBody");
+    if (body) body.hidden = true;
+    const panelRow = el("museLoginPanelRow");
+    if (panelRow) panelRow.hidden = true;
+  }
   if (Muse) { const adv = el("museAdvanced"); if (adv) { adv.hidden = true; adv.open = false; } }
   localStorage.setItem("lokana.aiMode", aiMode);
 }

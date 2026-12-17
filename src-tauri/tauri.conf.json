@@ -23,6 +23,14 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "resources": {
+      "../.agents/skills/excel-master-kongsi/SKILL.md": "skills/excel-master-kongsi/SKILL.md",
+      "../.agents/skills/active-context-reader/SKILL.md": "skills/active-context-reader/SKILL.md",
+      "../.agents/skills/data-audit/SKILL.md": "skills/data-audit/SKILL.md",
+      "../.agents/skills/it-scripting-helper/SKILL.md": "skills/it-scripting-helper/SKILL.md",
+      "../.agents/skills/whatsapp-quick-draft/SKILL.md": "skills/whatsapp-quick-draft/SKILL.md",
+      "../.agents/skills/report-formatter/SKILL.md": "skills/report-formatter/SKILL.md"
+    },
     "windows": {
       "nsis": {
         "installerIcon": "icons/icon.ico"

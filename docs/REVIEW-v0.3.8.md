@@ -119,6 +119,41 @@ Release notes bilingual `docs/RELEASE-NOTES-v0.3.8.md`.
 - Installer belum Authenticode-signed; ARM64 belum run-test
   hardware asli; nama Lokana belum clearance trademark.
 
+## Iterasi 2 — dua veto korektor (head a32b762 diveto)
+1. **Toggle API Key saat login terbuka**: sebelumnya `applyAiMode`
+   mode API Key hanya menyembunyikan kartu login DOM; webview native
+   login + `#museLoginBody` + `#museLoginPanelRow` tetap terbuka
+   melayang. Sekarang `applyAiMode` mode API Key memanggil
+   `museLoginHide(false)` bila login terbuka (backend
+   `close_muse_login` menutup webview native) dan menyembunyikan
+   body+row secara eksplisit. Feature test mengunci isi
+   `applyAiMode` (slice fungsi): museLoginHide + body.hidden +
+   panelRow.hidden.
+2. **6 skill sampai aplikasi terinstal** (klaim repo-only TIDAK
+   diturunkan — justru dibuktikan): `tauri.conf.json`
+   `bundle.resources` memetakan eksplisit keenam
+   `../.agents/skills/<nama>/SKILL.md` →
+   `skills/<nama>/SKILL.md` di installer. Loader Rust
+   (`BUNDLED_SKILL_NAMES`, `load_bundled_skills_from`,
+   `parse_skill_frontmatter`) membaca dari
+   `app.path().resource_dir()/skills` (fallback folder repo hanya
+   untuk dev). Pemakaian nyata di aplikasi: daftar Pengaturan →
+   Agent menampilkan keenamnya dengan badge **Bawaan** +
+   deskripsi frontmatter dan tanpa tombol Hapus (backend menolak
+   hapus skill bawaan); system prompt agent memuat ringkasan
+   nama+deskripsi keenamnya; tool `list_skills` mencantumkannya
+   dan `read_skill filename="<nama>"` (juga `<nama>.md` /
+   `<nama>/SKILL.md`) melayani isi lengkap dari resource
+   terinstal. Bukti: feature test memvalidasi peta
+   bundle.resources persis 6 + sumber ada + wiring loader/prompt/
+   read_skill/UI; unit test Rust memuat keenamnya dari layout
+   tiruan resource terinstal `skills/<nama>/SKILL.md` dan
+   memeriksa ringkasan system prompt; CI silent-install
+   (x64+x86) assert keenam file ada di folder instalasi sesudah
+   install senyap (`Bundled skill installed OK: …`), gagal bila
+   satu saja hilang.
+
 ## Koreksi antar-worker
-- Menunggu review 5 pass korektor + sign-off tertulis sebelum
-  merge/tag/release.
+- Iterasi 1 diveto korektor (2 syarat di atas); iterasi 2
+  mengerjakan keduanya. Menunggu sign-off tertulis korektor
+  sebelum merge/tag/release.
