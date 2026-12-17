@@ -16,6 +16,7 @@
     </div>
     <button id="parkedBtn" title="Layanan nonaktif" aria-label="Buka layanan nonaktif" aria-haspopup="dialog" hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8"/><path d="M3 3h18v5H3z"/><path d="M10 12h4"/></svg><span id="parkedCount" class="parkedCount" aria-hidden="true"></span></button>
     <button id="excelSideBtn" class="svc excelSideBtn" title="Excel" aria-label="Buka Excel" aria-pressed="false"><span class="excelGlyph" aria-hidden="true">X</span></button>
+    <button id="museSideBtn" class="svc museSideBtn" title="Muse — buka/tutup panel AI kanan" aria-label="Buka atau tutup panel Muse" aria-pressed="false"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M12 2l1.9 6.1L20 10l-6.1 1.9L12 18l-1.9-6.1L4 10l6.1-1.9L12 2z"/><path d="M19 15l.9 2.6L22.5 18.5l-2.6.9L19 22l-.9-2.6-2.6-.9 2.6-.9L19 15z"/></svg></button>
     <button id="addBtn" title="Tambah layanan" aria-label="Tambah layanan">+</button>
     <button id="lockBtn" title="Kunci aplikasi" aria-label="Kunci aplikasi"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></button>
     <button id="settingsBtn" title="Pengaturan" aria-label="Pengaturan"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
@@ -585,7 +586,9 @@
       <button id="aiModeApiKey" type="button" role="tab" aria-selected="false">API Key</button>
     </div>
     <section id="apiKeyRow" class="apiKeyRow" hidden><span>Chat agent API key</span><button id="apiKeySettingsBtn" type="button" class="btnGhost">Pengaturan</button></section>
-    <section class="museLoginCard"><div><strong>Muse</strong><span id="museLoginStatus">Login resmi muse.ai lewat popup.</span></div><button id="museLoginBtn" type="button" class="btnPrimary">Login Muse</button></section>
+    <section class="museLoginCard"><div><strong>Muse</strong><span id="museLoginStatus">Login resmi muse.ai di panel ini — sesi tersimpan, otomatis tertutup setelah login.</span></div><button id="museLoginBtn" type="button" class="btnPrimary">Login Muse</button></section>
+    <div id="museLoginBody" class="museLoginBody" hidden></div>
+    <div id="museLoginPanelRow" class="museLoginPanelRow" hidden><span id="museLoginDialogStatus">Membuka login Muse…</span><span><button id="museLoginRetry" type="button" class="btnGhost" hidden>Coba lagi</button><button id="museLoginClose" type="button" class="btnGhost">Tutup</button></span></div>
     <div class="agentStatusBar">
       <span id="agentStatusDot" class="agentDot"></span>
       <span id="agentStatusText">Menunggu perintah</span>
@@ -651,14 +654,6 @@
   <button type="button" id="xlChromeRestore" class="xlChromeRestore" hidden title="Tampilkan header dan sidebar Lokana (Esc)" aria-label="Tampilkan header dan sidebar Lokana">☰ Lokana</button>
 
 
-  <div id="museLoginDialog" class="picker museLoginDialog" role="dialog" aria-modal="true" aria-labelledby="museLoginTitle" hidden>
-    <div class="pickerHead museLoginHead"><div><h2 id="museLoginTitle">Login Muse</h2><span>muse.ai resmi — login langsung ke Meta, Lokana tidak menyimpan password.</span></div>
-      <button id="museLoginClose" type="button" class="toolBtn" aria-label="Tutup popup login Muse" title="Tutup">✕</button></div>
-    <div id="museLoginBody" class="museLoginBody"></div>
-    <div class="pickerFoot museLoginFoot"><span id="museLoginDialogStatus">Membuka popup login Muse…</span>
-      <span><button id="museLoginRetry" type="button" class="btnGhost" hidden>Coba lagi</button>
-      <button id="museLoginDone" type="button" class="btnPrimary">Selesai / Tutup</button></span></div>
-  </div>
   <div id="mcpConsentPanel" class="picker" role="alertdialog" aria-modal="true" aria-labelledby="mcpConsentTitle" aria-describedby="mcpConsentBody" hidden>
     <div class="pickerHead"><h2 id="mcpConsentTitle">Izin tool tulis MCP</h2></div>
     <p id="mcpConsentBody" class="confirmBody"></p>

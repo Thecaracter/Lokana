@@ -1273,6 +1273,11 @@ function paintDrawer() {
   const showCopilot = vis && (drawerState === "muse" || drawerState === "museOverPin");
   agentPanel.hidden = !showCopilot;
   el("agentBtn").setAttribute("aria-expanded", showCopilot ? "true" : "false");
+  // v0.3.8 ikon Muse sidebar kiri = toggle side-panel kanan.
+  el("museSideBtn")?.setAttribute("aria-pressed", showCopilot ? "true" : "false");
+  // Panel ditutup saat login terbuka: webview login ikut tutup,
+  // tidak yatim melayang di atas pane.
+  if (!showCopilot && window.__museLoginOpen) window.__museLoginHide?.();
   if (!showInbox) hideInboxMenu();
   if (!showDl) hideDlMenu();
   inboxPanel.hidden = !showInbox;
@@ -1490,7 +1495,7 @@ document.addEventListener("click", (e) => {
   // outside press.
   if (drawerState === "closed") return;
   if (path.includes(inboxPanel) || path.includes(dlPanel) || path.includes(agentPanel)) return;
-  if (path.includes(el("inboxBtn")) || path.includes(el("dlBtn")) || path.includes(el("agentBtn"))) return;
+  if (path.includes(el("inboxBtn")) || path.includes(el("dlBtn")) || path.includes(el("agentBtn")) || path.includes(el("museSideBtn"))) return;
   if (path.some(n => n && n.id === "sidebar")) {
     if (drawerState === "downloadsOverPin") showDrawer("inboxPinned", { noAnim: true });
     return;
@@ -7737,23 +7742,35 @@ async function openAgentDrawer() {
   agentInput.focus();
 }
 
-el("agentBtn").addEventListener("click", () => {
-  if (!agentPanel.hidden) { drawerOutsidePress(); if (drawerState === "muse") closeDrawer(); return; }
+function toggleMuseSidePanel() {
+  if (!agentPanel.hidden) {
+    if (museLoginOpen) museLoginHide();
+    drawerOutsidePress();
+    if (drawerState === "muse") closeDrawer();
+    return;
+  }
   openAgentDrawer();
-});
+}
+el("agentBtn").addEventListener("click", toggleMuseSidePanel);
+// v0.3.8: ikon Muse di sidebar kiri (sejajar WA/YouTube/Excel)
+// men-toggle side-panel kanan gaya ekstensi; Excel refit lewat
+// syncDrawerStrip di showDrawer/closeDrawer.
+el("museSideBtn")?.addEventListener("click", toggleMuseSidePanel);
 el("agentClose").addEventListener("click", () => { if (drawerState === "museOverPin") showDrawer("inboxPinned", { noAnim: true }); else closeDrawer(); });
 // v0.3.0 sidebar Muse BARU khusus Excel. Sidebar layanan lama tidak
 // diubah dan Muse tidak ditambah sebagai layanan. Login resmi dibuka
 // sebagai popup muse.ai; Lokana tidak membaca/menyimpan password.
 function paintMuseLogin() {
   const st = el("museLoginStatus");
-  if (st) st.textContent = "Login resmi muse.ai lewat popup.";
+  if (st) st.textContent = "Login resmi muse.ai di panel ini — sesi tersimpan, otomatis tertutup setelah login.";
 }
-// v0.3.3 popup dialog Login Muse melayang di dalam Lokana.
-// Dialog modal di atas Excel/panel Muse; selama terbuka Excel
-// tertempel disembunyikan (xlEmbedModalOpen melihat .picker/scrim),
-// tutup dialog mengembalikan Excel di pane yang sama. Bukan jendela
-// terpisah dan bukan halaman layanan penuh.
+// v0.3.8 login Muse gaya ekstensi: TIDAK ada modal tengah dan
+// tidak ada tombol Selesai/Tutup. Webview muse.ai resmi dibuka
+// DI DALAM side-panel kanan (profil persisten di backend, sesi
+// tetap login), Excel tetap terlihat dan refit ke pane tersisa.
+// Backend mendeteksi navigasi selesai login (auth -> muse.ai)
+// dan mengirim event muse-login-done: panel login otomatis
+// tertutup + status refresh. Password tidak dibaca/disimpan.
 let museLoginOpen = false;
 function museLoginRect() {
   const r = el("museLoginBody").getBoundingClientRect();
@@ -7762,51 +7779,53 @@ function museLoginRect() {
 async function museLoginShow() {
   const st = el("museLoginStatus");
   const dst = el("museLoginDialogStatus");
+  if (agentPanel.hidden) await openAgentDrawer();
+  aiMode = "Muse"; applyAiMode();
   el("museLoginRetry").hidden = true;
-  el("scrim").hidden = false;
-  el("museLoginDialog").hidden = false;
-  museLoginOpen = true;
-  await invoke("set_services_parked", { parked: true }).catch(() => {});
-  // Sembunyikan Excel tertempel dulu agar dialog benar-benar di atas.
-  await xlEmbedHideNow();
+  el("museLoginBody").hidden = false;
+  el("museLoginPanelRow").hidden = false;
+  museLoginOpen = true; window.__museLoginOpen = true;
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-  if (dst) dst.textContent = "Membuka popup login Muse…";
+  if (dst) dst.textContent = "Membuka login Muse di panel ini…";
   try {
     const msg = await invoke("open_muse_login", { rect: museLoginRect() });
-    if (dst) dst.textContent = msg || "Login langsung ke Meta di popup ini, lalu klik Selesai / Tutup.";
-    if (st) st.textContent = "Popup login Muse terbuka di dalam Lokana.";
+    if (dst) dst.textContent = msg || "Login langsung ke Meta di panel ini; otomatis tertutup setelah berhasil.";
+    if (st) st.textContent = "Login Muse terbuka di panel kanan.";
+    xlEmbedSync(false);
   } catch (e) {
-    const detail = "Popup Muse gagal dibuka: " + e + " Klik Coba lagi.";
+    const detail = "Login Muse gagal dibuka: " + e + " Klik Coba lagi.";
     if (dst) dst.textContent = detail;
-    if (st) { st.textContent = detail; st.style.display = "block"; st.parentElement.style.display = "block"; }
+    if (st) st.textContent = detail;
     el("museLoginRetry").hidden = false;
     showToast(detail);
   }
 }
-async function museLoginHide() {
+async function museLoginHide(auto) {
   if (!museLoginOpen) return;
-  museLoginOpen = false;
+  museLoginOpen = false; window.__museLoginOpen = false;
   try { await invoke("close_muse_login"); } catch (_) {}
-  el("museLoginDialog").hidden = true;
-  el("scrim").hidden = true;
-  if (!excelMainOpen) await invoke("set_services_parked", { parked: false }).catch(() => {});
-  // Kembali ke Excel yang sama, tanpa mengganti pane/layanan.
+  el("museLoginBody").hidden = true;
+  el("museLoginPanelRow").hidden = true;
+  const st = el("museLoginStatus");
+  if (st) st.textContent = auto
+    ? "Sudah login Muse — sesi tersimpan di panel ini."
+    : "Login resmi muse.ai di panel ini — sesi tersimpan, otomatis tertutup setelah login.";
+  if (auto) showToast("Login Muse berhasil — sesi tersimpan.");
+  // Refresh: Excel refit ke pane yang sama, panel tetap terbuka.
   await xlEmbedSync(false);
-  // Layout may still be settling after the dialog closes; force
-  // re-glue so Excel returns top-aligned, not offset (v0.3.4).
   [200, 600].forEach(ms => setTimeout(() => xlEmbedSync(false), ms));
   el("museLoginBtn")?.focus();
 }
 el("museLoginBtn")?.addEventListener("click", museLoginShow);
-el("museLoginClose")?.addEventListener("click", museLoginHide);
-el("museLoginDone")?.addEventListener("click", museLoginHide);
+el("museLoginClose")?.addEventListener("click", () => museLoginHide(false));
 el("museLoginRetry")?.addEventListener("click", museLoginShow);
-el("scrim")?.addEventListener("click", () => { if (museLoginOpen) museLoginHide(); });
+window.__museLoginHide = () => museLoginHide(false);
+window.__TAURI__.event.listen("muse-login-done", () => { museLoginHide(true); });
 window.addEventListener("resize", () => {
   if (museLoginOpen) invoke("muse_login_resize", { rect: museLoginRect() }).catch(() => {});
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && museLoginOpen) museLoginHide();
+  if (e.key === "Escape" && museLoginOpen) museLoginHide(false);
 });
 paintMuseLogin();
 // Switch Muse | API Key (tersimpan): mode terpilih saja yang
@@ -9271,7 +9290,7 @@ function xlEmbedSync(forceHide) {
   xlEmbedEnqueue(async () => {
     if (xlEmbedQueuedSync === queued) xlEmbedQueuedSync = null;
     try {
-      const visible = !queued.forceHide && excelMainOpen && !excelPanel.hidden && !xlEmbedModalOpen() && !linkPopupOpen && !museLoginOpen;
+      const visible = !queued.forceHide && excelMainOpen && !excelPanel.hidden && !xlEmbedModalOpen() && !linkPopupOpen; // v0.3.8 login Muse di side-panel: Excel tetap tampil + refit
       if (!visible) { if (window.__xlEmbedded || queued.forceHide) await xlEmbedHideInvoke(); return; }
       if (!window.__xlEmbedded) return;
       await invoke("xl_excel_embed_resize", { rect: xlEmbedRect(), visible });
@@ -9295,7 +9314,7 @@ async function xlEmbedOpen(manual) {
       id: xlState.wsId, rel: xlState.rel, rect: xlEmbedRect(),
     });
     window.__xlEmbedded = !!st.embedded;
-    if (!excelMainOpen || xlEmbedModalOpen() || linkPopupOpen || museLoginOpen) await xlEmbedHideNow();
+    if (!excelMainOpen || xlEmbedModalOpen() || linkPopupOpen) await xlEmbedHideNow();
     if (window.__xlEmbedded) el("xlEmbedError").hidden = true;
     excelPanel.classList.toggle("xlEmbedded", window.__xlEmbedded);
     el("xlEmbedStatus").textContent = st.detail;
@@ -9374,7 +9393,7 @@ try {
   try{ const w=Number(localStorage.getItem("lokana.agentW")); if(w>=260) panel.style.width=xlPanelClamp(w)+"px"; }catch(_){}
   let drag=null;
   handle.addEventListener("pointerdown",e=>{drag={x:e.clientX,w:panel.getBoundingClientRect().width};handle.setPointerCapture(e.pointerId);e.preventDefault();});
-  handle.addEventListener("pointermove",e=>{if(!drag)return;panel.style.width=xlPanelClamp(drag.w-(e.clientX-drag.x))+"px";if(typeof xlEmbedSync==="function")xlEmbedSync(false);});
+  handle.addEventListener("pointermove",e=>{if(!drag)return;panel.style.width=xlPanelClamp(drag.w-(e.clientX-drag.x))+"px";if(typeof xlEmbedSync==="function")xlEmbedSync(false);if(window.__museLoginOpen)invoke("muse_login_resize",{rect:museLoginRect()}).catch(()=>{});});
   handle.addEventListener("pointerup",()=>{if(!drag)return;drag=null;try{localStorage.setItem("lokana.agentW",String(Math.round(panel.getBoundingClientRect().width)));}catch(_){} if(typeof xlEmbedSync==="function")xlEmbedSync(false);});
   window.addEventListener("resize",()=>{const w=panel.getBoundingClientRect().width;if(w>xlPanelMaxW())panel.style.width=xlPanelClamp(w)+"px";if(typeof xlEmbedSync==="function")xlEmbedSync(false);});
 })();

@@ -4583,25 +4583,46 @@ async fn open_link_popup(
 }
 
 
-/// v0.3.3: Login Muse sebagai popup dialog melayang DI DALAM
-/// Lokana (bukan jendela terpisah, bukan halaman layanan penuh).
-/// Akar "popup tidak muncul" v0.3.2: tombol memakai
-/// open_link_popup, child webview di rect pane tengah yang sama
-/// dengan Excel owned window; embed_monitor menempel Excel ulang
-/// HWND_TOP + BringWindowToTop tiap 120 ms sehingga popup tertutup.
-/// Perbaikan: UI membuka dialog modal (scrim + kartu melayang);
-/// selama dialog terbuka xlEmbedModalOpen menyembunyikan Excel
-/// tertempel, dan webview login ini ditempatkan persis di badan
-/// dialog. Tutup dialog -> webview ditutup, Excel tampil lagi di
-/// pane yang sama, tanpa mengganti pane/layanan. Tanpa capability
-/// IPC untuk label ini (capabilities hanya "main"); password tidak
-/// dibaca/disimpan, login resmi langsung ke Meta.
+/// v0.3.8: Login Muse gaya ekstensi di SIDE-PANEL kanan.
+/// Modal tengah + tombol Selesai/Tutup v0.3.3 dihapus: webview
+/// muse.ai resmi ditempatkan persis di badan panel Muse
+/// (rect dari UI), profil persisten profiles/muse-login sehingga
+/// sesi tetap login antar-restart. Auto-tutup: on_navigation
+/// mencatat kunjungan halaman auth/login, lalu navigasi kembali
+/// ke muse.ai non-auth = login selesai -> event muse-login-done
+/// ke UI yang menutup webview + refresh status/Excel refit.
+/// Tanpa capability IPC untuk label ini (capabilities hanya
+/// "main"); password tidak dibaca/disimpan, login resmi langsung
+/// ke Meta, tanpa bypass.
 const MUSE_LOGIN_LABEL: &str = "muse-login";
 #[derive(serde::Deserialize)]
 struct MuseLoginRect { x: f64, y: f64, w: f64, h: f64 }
 fn muse_login_bounds(r: &MuseLoginRect) -> (LogicalPosition<f64>, LogicalSize<f64>) {
+    // Panel drag minimum 260px: badan login ~232px, jadi floor
+    // lama 320px meluber keluar panel. Floor 200x320 saja.
     (LogicalPosition::new(r.x.max(0.0), r.y.max(0.0)),
-     LogicalSize::new(r.w.max(320.0), r.h.max(320.0)))
+     LogicalSize::new(r.w.max(200.0), r.h.max(320.0)))
+}
+/// True bila URL adalah halaman auth/login (alur masuk Meta).
+fn muse_login_is_auth_url(url: &tauri::Url) -> bool {
+    let host = url.host_str().unwrap_or("");
+    let path = url.path().to_ascii_lowercase();
+    host.contains("facebook.com")
+        || host.contains("meta.com") && path.contains("auth")
+        || path.contains("login")
+        || path.contains("signin")
+        || path.contains("sign-in")
+        || path.contains("oauth")
+        || path.contains("/auth")
+}
+/// Login selesai: pernah ke halaman auth, kini kembali ke
+/// muse.ai halaman non-auth (chat/home). Navigasi awal ke
+/// muse.ai sebelum auth BUKAN selesai (sesi lama tetap bisa
+/// ditutup manual dari panel).
+fn muse_login_is_done(visited_auth: bool, url: &tauri::Url) -> bool {
+    visited_auth
+        && url.host_str() == Some("muse.ai")
+        && !muse_login_is_auth_url(url)
 }
 #[tauri::command]
 async fn open_muse_login(
@@ -4617,29 +4638,42 @@ async fn open_muse_login(
         let _ = wv.navigate(url);
         set_bounds_logical(&wv, pos, size);
         let _ = wv.show();
-        wv.set_focus().map_err(|e| format!("Popup login Muse gagal difokuskan: {e}"))?;
-        return Ok("Popup login Muse terbuka di dalam Lokana.".into());
+        wv.set_focus().map_err(|e| format!("Login Muse gagal difokuskan: {e}"))?;
+        return Ok("Login langsung ke Meta di panel ini; otomatis tertutup setelah berhasil.".into());
     }
+    // Profil persisten: sesi login tersimpan antar-restart.
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?
         .join("profiles").join("muse-login");
     std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
     let app_for_links = app.clone();
+    let app_for_nav = app.clone();
+    let visited_auth = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let builder = WebviewBuilder::new(MUSE_LOGIN_LABEL, WebviewUrl::External(url))
         .data_directory(data_dir)
         .disable_drag_drop_handler()
         // window.open/target=_blank dari alur login tetap di dalam
-        // popup dialog yang sama, bukan jendela terpisah.
+        // panel yang sama, bukan jendela terpisah.
         .on_new_window(move |u, _features| {
             if let Some(wv) = app_for_links.get_webview(MUSE_LOGIN_LABEL) {
                 let _ = wv.navigate(u);
             }
             NewWindowResponse::Deny
+        })
+        .on_navigation(move |u| {
+            use std::sync::atomic::Ordering;
+            if muse_login_is_auth_url(u) {
+                visited_auth.store(true, Ordering::SeqCst);
+            } else if muse_login_is_done(visited_auth.load(Ordering::SeqCst), u) {
+                visited_auth.store(false, Ordering::SeqCst);
+                let _ = app_for_nav.emit_to(UI_LABEL, "muse-login-done", ());
+            }
+            true
         });
     let wv = window.add_child(builder, pos, size)
-        .map_err(|e| format!("Popup login Muse gagal dibuat: {e}"))?;
+        .map_err(|e| format!("Login Muse gagal dibuat: {e}"))?;
     let _ = wv.show();
-    wv.set_focus().map_err(|e| format!("Popup login Muse gagal difokuskan: {e}"))?;
-    Ok("Popup login Muse terbuka di dalam Lokana. Login langsung ke Meta.".into())
+    wv.set_focus().map_err(|e| format!("Login Muse gagal difokuskan: {e}"))?;
+    Ok("Login langsung ke Meta di panel ini; otomatis tertutup setelah berhasil.".into())
 }
 #[tauri::command]
 fn muse_login_resize(app: tauri::AppHandle, rect: MuseLoginRect) {
@@ -6985,10 +7019,27 @@ mod tests {
     use super::{
         clamp_split_ratio, companion_rect, grid_rects, crash_action, layout_order, load_tick,
         load_transition, main_pane_size, modal_park_active, pane_rect_for, parse_unread,
-        split_pane_widths, unresponsive_should_mark, valid_id, valid_url, CrashAction,
+        muse_login_is_auth_url, muse_login_is_done, split_pane_widths,
+        unresponsive_should_mark, valid_id, valid_url, CrashAction,
         LoadEvent, LoadPhase, LoadState, LogicalPosition, LogicalSize, PaneRect, PARK_POS,
     };
     use std::collections::{HashMap, HashSet};
+
+    #[test]
+    fn muse_login_done_only_after_auth() {
+        // v0.3.8 auto-tutup login side-panel: selesai hanya bila
+        // pernah ke auth lalu kembali ke muse.ai non-auth.
+        let home = tauri::Url::parse("https://muse.ai/").unwrap();
+        let login = tauri::Url::parse("https://muse.ai/login").unwrap();
+        let fb = tauri::Url::parse("https://www.facebook.com/login/").unwrap();
+        assert!(muse_login_is_auth_url(&login));
+        assert!(muse_login_is_auth_url(&fb));
+        assert!(!muse_login_is_auth_url(&home));
+        assert!(!muse_login_is_done(false, &home), "navigasi awal bukan selesai");
+        assert!(muse_login_is_done(true, &home), "auth -> muse.ai = selesai");
+        assert!(!muse_login_is_done(true, &login), "masih di login");
+        assert!(!muse_login_is_done(true, &fb), "masih di auth Meta");
+    }
 
     #[test]
     fn unread_from_titles() {

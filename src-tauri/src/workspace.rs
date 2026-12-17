@@ -1431,11 +1431,20 @@ try { $excel.Interactive = $true } catch {}
 # the frame instead of filling the pane.
 try { $excel.WindowState = -4143 } catch {}
 try { $wb.Windows.Item(1).WindowState = -4137 } catch {}
+# v0.3.8 ribbon: a minimized/auto-hidden ribbon persisted in the
+# Excel profile shows only tabs (or nothing) above the Name Box.
+# GetPressedMso('MinimizeRibbon') is the state probe; ExecuteMso
+# TOGGLES, so only execute when pressed/minimized. Also leave
+# full-screen view. All best-effort for older Excel versions.
+try { $excel.DisplayFullScreen = $false } catch {}
+$ribbonMin = try { [bool]$excel.CommandBars.GetPressedMso('MinimizeRibbon') } catch { '?' }
+if ($ribbonMin -eq $true) { try { $excel.CommandBars.ExecuteMso('MinimizeRibbon') } catch {} }
+$ribbonAfter = try { [bool]$excel.CommandBars.GetPressedMso('MinimizeRibbon') } catch { '?' }
 $appState = try { $excel.WindowState } catch { '?' }
 $wbState = try { $wb.Windows.Item(1).WindowState } catch { '?' }
 $winCount = try { $excel.Windows.Count } catch { '?' }
 $wbCount = try { $excel.Workbooks.Count } catch { '?' }
-Write-Output ("{0}|{1}|appWindowState={2} wbWindowState={3} windows={4} workbooks={5}" -f $excel.Hwnd, $excel.Version, $appState, $wbState, $winCount, $wbCount)
+Write-Output ("{0}|{1}|appWindowState={2} wbWindowState={3} windows={4} workbooks={5} ribbonMinimized={6}->{7}" -f $excel.Hwnd, $excel.Version, $appState, $wbState, $winCount, $wbCount, $ribbonMin, $ribbonAfter)
 "#;
     let out = excel_com_powershell(script, &[
         ("LOKANA_XL_PATH", target.to_string_lossy().to_string()),

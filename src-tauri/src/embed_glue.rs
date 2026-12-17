@@ -1,4 +1,19 @@
-// Lokana v0.3.7: rect glue for the real Microsoft Excel window.
+// Lokana v0.3.8: rect glue for the real Microsoft Excel window.
+//
+// v0.3.8 RIBBON FIX (Papah's PC: menu/ribbon hilang terpotong,
+// langsung Name Box): Office draws caption + ribbon tabs + ribbon
+// body in the NON-CLIENT area above the client rect (the client
+// top is the Name Box / formula bar). v0.3.7 visible_bounds
+// intersected DWM bounds with the client rect and compensated
+// the resulting TOP inset, which pushed the whole Excel window
+// UP by that inset so the client top sat flush on the pane and
+// the caption/ribbon strip landed above the pane, hidden under
+// Lokana's topbar. Fix: visible bounds are the DWM extended
+// frame bounds ONLY (every visible pixel incl. ribbon), the
+// client rect is diagnostics-only (client_top_inset), and
+// compensation NEVER touches the top inset
+// (compensation_insets forces t=0) so the window top always
+// lands exactly on the pane top with the full ribbon inside.
 //
 // This module is the ONE production path that positions the glued
 // Excel window, extracted from workspace.rs so the Windows CI
@@ -146,12 +161,25 @@ pub fn frame_insets(
     }
 }
 
+/// Insets that may be compensated by overshooting the window
+/// rect: left/right/bottom invisible resize border only. The
+/// TOP inset is forced to 0 (v0.3.8): Excel's caption+ribbon
+/// live in the non-client strip above the client rect, so
+/// compensating a top inset pushes the ribbon above the pane
+/// (menu terpotong, langsung Name Box). Window top must land
+/// exactly on the pane top.
+pub fn compensation_insets(insets: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
+    (insets.0, 0, insets.2, insets.3)
+}
+
 /// Window rect to pass to SetWindowPos so the VISIBLE bounds land
-/// exactly on the target, given the frame insets.
+/// exactly on the target, given the frame insets. Top inset is
+/// never compensated (see compensation_insets).
 pub fn compensated_window_rect(
     target: &PaneTarget,
     insets: (i32, i32, i32, i32),
 ) -> (i32, i32, i32, i32) {
+    let insets = compensation_insets(insets);
     (
         target.x - insets.0,
         target.y - insets.1,
@@ -206,21 +234,19 @@ pub mod embed_win {
         get_long(raw, GWL_EXSTYLE)
     }
 
-    /// Effective visible content bounds plus its source, for
-    /// diagnostics (B9): intersection of the DWM extended frame
-    /// bounds and the client rect in screen coordinates.
-    /// - DWM bounds exclude the invisible resize border a framed
-    ///   Excel carries (GetWindowRect overstates it -> pane gaps).
-    /// - The client rect excludes any non-client inset Excel
-    ///   keeps after the frame strip (custom WM_NCCALCSIZE): the
-    ///   ribbon/grid live in the client area, so client inset
-    ///   from the DWM bounds is a visible gap too. Compensation
-    ///   then overshoots the window rect by that inset (the NC
-    ///   strip overlaps neighbouring chrome, exactly like the
-    ///   invisible-border compensation already did) so the
-    ///   CONTENT lands flush on the pane.
-    /// Source: "DWM", "client", "DWM+client", or
-    /// "GetWindowRect-fallback".
+    /// Effective visible bounds plus its source, for diagnostics
+    /// (B9): the DWM extended frame bounds ONLY (v0.3.8).
+    /// - DWM bounds are every visible pixel of the window,
+    ///   including Excel's caption + ribbon tabs + ribbon body,
+    ///   and exclude only the invisible resize border
+    ///   (GetWindowRect overstates it -> pane gaps).
+    /// - The client rect must NOT be intersected in: Office's
+    ///   client top is the Name Box / formula bar, BELOW the
+    ///   ribbon, so the v0.3.7 DWM+client intersection treated
+    ///   the ribbon strip as an inset to compensate and pushed
+    ///   it above the pane (ribbon hilang terpotong). The client
+    ///   rect is reported separately via client_top_inset.
+    /// Source: "DWM" or "GetWindowRect-fallback".
     pub fn visible_bounds(ex: HWND) -> Option<(RECT, &'static str)> {
         unsafe {
             let mut dwm_r = RECT::default();
@@ -230,61 +256,32 @@ pub mod embed_win {
                 &mut dwm_r as *mut _ as *mut std::ffi::c_void,
                 std::mem::size_of::<RECT>() as u32,
             );
-            let have_dwm = dwm.is_ok() && dwm_r.right > dwm_r.left && dwm_r.bottom > dwm_r.top;
-            // Client rect in screen coordinates.
-            let mut client = RECT::default();
-            let mut origin = POINT { x: 0, y: 0 };
-            let have_client = GetClientRect(ex, &mut client).is_ok()
-                && client.right > client.left
-                && client.bottom > client.top
-                && ClientToScreen(ex, &mut origin).as_bool();
-            let client_r = RECT {
-                left: origin.x,
-                top: origin.y,
-                right: origin.x + (client.right - client.left),
-                bottom: origin.y + (client.bottom - client.top),
-            };
-            match (have_dwm, have_client) {
-                (true, true) => {
-                    let r = RECT {
-                        left: dwm_r.left.max(client_r.left),
-                        top: dwm_r.top.max(client_r.top),
-                        right: dwm_r.right.min(client_r.right),
-                        bottom: dwm_r.bottom.min(client_r.bottom),
-                    };
-                    if r.right <= r.left || r.bottom <= r.top {
-                        // Stale client/DWM pair (mid frame recalc):
-                        // trust DWM, the next tick re-measures.
-                        return Some((dwm_r, "DWM"));
-                    }
-                    let src = if r.left == dwm_r.left
-                        && r.top == dwm_r.top
-                        && r.right == dwm_r.right
-                        && r.bottom == dwm_r.bottom
-                    {
-                        "DWM"
-                    } else if r.left == client_r.left
-                        && r.top == client_r.top
-                        && r.right == client_r.right
-                        && r.bottom == client_r.bottom
-                    {
-                        "client"
-                    } else {
-                        "DWM+client"
-                    };
-                    Some((r, src))
-                }
-                (true, false) => Some((dwm_r, "DWM")),
-                (false, true) => Some((client_r, "client")),
-                (false, false) => {
-                    let mut r = RECT::default();
-                    if GetWindowRect(ex, &mut r).is_ok() {
-                        Some((r, "GetWindowRect-fallback"))
-                    } else {
-                        None
-                    }
-                }
+            if dwm.is_ok() && dwm_r.right > dwm_r.left && dwm_r.bottom > dwm_r.top {
+                return Some((dwm_r, "DWM"));
             }
+            let mut r = RECT::default();
+            if GetWindowRect(ex, &mut r).is_ok() {
+                Some((r, "GetWindowRect-fallback"))
+            } else {
+                None
+            }
+        }
+    }
+
+    /// Diagnostics only (v0.3.8): how far the client top (Name
+    /// Box / formula bar in Excel) sits below the window top —
+    /// i.e. the caption+ribbon strip height. A healthy glued
+    /// Excel reports roughly the caption+tabs+ribbon height
+    /// here while the window top stays flush on the pane top;
+    /// this inset is NEVER compensated (compensation_insets).
+    pub fn client_top_inset(ex: HWND) -> Option<i32> {
+        unsafe {
+            let mut origin = POINT { x: 0, y: 0 };
+            if !ClientToScreen(ex, &mut origin).as_bool() {
+                return None;
+            }
+            let win = window_rect(ex)?;
+            Some(origin.y - win.top)
         }
     }
 
@@ -763,7 +760,7 @@ pub mod embed_win {
                 None => "fit: tidak terbaca".to_string(),
             };
             format!(
-                "Lokana v{} Excel diag seq={} t={} visible={}\npane JS: x={:.0} y={:.0} w={:.0} h={:.0} vw={:.0} vh={:.0} drawer={:.0} scaleJS={:.2}\npane backend logis: x={:.0} y={:.0} w={:.0} h={:.0}\nclient owner: {}x{} origin=({}, {})\nskala fisik: sx={:.3} sy={:.3}\ntarget fisik: x={} y={} w={} h={}\nExcel sesudah (terlihat): {} sumber={}\nExcel GetWindowRect: ({}, {})-({}, {})\n{}\n{}\nstyle Excel: {:#x} exstyle: {:#x} zoomed={} visible={} fokus_dikembalikan={}\n{}",
+                "Lokana v{} Excel diag seq={} t={} visible={}\npane JS: x={:.0} y={:.0} w={:.0} h={:.0} vw={:.0} vh={:.0} drawer={:.0} scaleJS={:.2}\npane backend logis: x={:.0} y={:.0} w={:.0} h={:.0}\nclient owner: {}x{} origin=({}, {})\nskala fisik: sx={:.3} sy={:.3}\ntarget fisik: x={} y={} w={} h={}\nExcel sesudah (terlihat): {} sumber={}\nExcel GetWindowRect: ({}, {})-({}, {})\n{}\n{}\n{}\nstyle Excel: {:#x} exstyle: {:#x} zoomed={} visible={} fokus_dikembalikan={}\n{}",
                 env!("CARGO_PKG_VERSION"), seq, now_ms, show,
                 rect.x, rect.y, rect.w, rect.h, rect.vw, rect.vh, rect.drawer_w, rect.scale,
                 target.lx, target.ly, target.lw, target.lh,
@@ -774,6 +771,10 @@ pub mod embed_win {
                 after.map(|(_, src)| src).unwrap_or("-"),
                 win_rect.left, win_rect.top, win_rect.right, win_rect.bottom,
                 inset_line,
+                format!(
+                    "client_top_inset={} (caption+ribbon Excel di NC atas client/Name Box; inset atas TIDAK dikompensasi, tepi atas jendela persis tepi atas pane agar File/Home/Insert/Page Layout/Formulas/Data/Review/View utuh)",
+                    client_top_inset(ex).map(|v| v.to_string()).unwrap_or_else(|| "?".into())
+                ),
                 fit,
                 get_long(excel, GWL_STYLE), get_long(excel, GWL_EXSTYLE),
                 IsZoomed(ex).as_bool(), IsWindowVisible(ex).as_bool(), focus_restored,
@@ -1148,6 +1149,27 @@ mod tests {
         assert_eq!(wy, t.y);
         assert_eq!(wx + ww - 7, t.x + t.w);
         assert_eq!(wy + wh - 7, t.y + t.h);
+    }
+
+    #[test]
+    fn top_inset_never_compensated_ribbon_stays_in_pane() {
+        // v0.3.8 regression (ribbon hilang terpotong, langsung
+        // Name Box): a ribbon-height top inset (caption+tabs+
+        // ribbon body above the client rect) must NOT push the
+        // window above the pane. Window top == pane top exactly,
+        // for any measured top inset.
+        use super::compensation_insets;
+        assert_eq!(compensation_insets((8, 96, 8, 8)), (8, 0, 8, 8));
+        assert_eq!(compensation_insets((0, 31, 0, 0)), (0, 0, 0, 0));
+        let t = pane_target(&rect(1536.0, 864.0, 380.0), 0, 0, 1920, 1080);
+        for top_inset in [0, 6, 31, 62, 96, 140] {
+            let (wx, wy, ww, wh) =
+                compensated_window_rect(&t, (7, top_inset, 7, 7));
+            assert_eq!(wy, t.y, "window top flush pane top, inset {top_inset}");
+            assert_eq!(wy + wh - 7, t.y + t.h);
+            assert_eq!(wx + 7, t.x);
+            assert_eq!(wx + ww - 7, t.x + t.w);
+        }
     }
 
     #[test]
