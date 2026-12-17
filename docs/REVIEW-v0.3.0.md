@@ -25,3 +25,8 @@
 ## Batasan
 - Belum terkonfirmasi di PC Pak sampai update v0.3.0 dicoba dengan Excel dan akun Muse aslinya.
 - Installer belum Authenticode-signed; ARM64 belum run-test hardware asli; nama Lokana belum clearance merek/domain.
+
+## Sidebar style foundation
+- Referensi Pak: rail ikon hitam sempit + panel terang bersih, item aktif putih membulat.
+- Tiga opsi disiapkan dan bisa dipilih di Lainnya → Gaya sidebar, tersimpan: 1 Dribbble Light (default fondasi), 2 Lokana Dark, 3 Icon Rail.
+- Library kandidat dievaluasi: CoreUI Sidebar MIT narrow/hover/dark, Bootstrap Offcanvas, Web Awesome Page/Drawer, zesdk Tauri vanilla. Belum menambah dependency; fondasi vanilla agar pilihan Pak tidak terkunci library.

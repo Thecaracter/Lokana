@@ -1121,3 +1121,18 @@ body.excelOpen.xlHideSidebar .xlEdgeLeft{display:block;left:0;top:0;bottom:0;wid
 .museLoginCard{display:flex;gap:12px;align-items:center;justify-content:space-between;margin:10px 14px;padding:12px;border:1px solid var(--border,#1e3a5f);border-radius:14px}
 .museLoginCard span{display:block;color:var(--muted,#94a3b8);font-size:12px;margin-top:3px}
 @media (max-width:980px){.xlSimpleBody{grid-template-columns:220px minmax(0,1fr)!important}}
+
+/* v0.3.0 sidebar style foundation: Dribbble Light / Lokana Dark / Icon Rail.
+   Vanilla CSS, no new dependency. Candidates evaluated: CoreUI Sidebar
+   (MIT, narrow/hover/dark), Bootstrap Offcanvas, Web Awesome Page/Drawer,
+   zesdk Tauri vanilla patterns. Final style can be chosen in Lainnya. */
+.xlSimple[data-sidebar-style="dribbble"] .xlSimpleFiles{background:#f8fafc;color:#111827;border-right:1px solid #e5e7eb}
+.xlSimple[data-sidebar-style="dribbble"] .xlSimpleFiles .btnGhost{background:#fff;color:#111827;border-color:#e5e7eb}
+.xlSimple[data-sidebar-style="dribbble"] .xlRecentBtn,.xlSimple[data-sidebar-style="dribbble"] .wsFile{background:#fff!important;color:#111827!important;border-radius:14px}
+.xlSimple[data-sidebar-style="dark"] .xlSimpleFiles{background:#0b1020;color:#f8fafc}
+.xlSimple[data-sidebar-style="rail"] .xlSimpleBody{grid-template-columns:76px minmax(0,1fr)!important}
+.xlSimple[data-sidebar-style="rail"] .xlSimpleFiles{padding:52px 8px 12px;align-items:stretch}
+.xlSimple[data-sidebar-style="rail"] .xlSimpleHead strong,.xlSimple[data-sidebar-style="rail"] .xlSimpleCount,.xlSimple[data-sidebar-style="rail"] .xlRecent,.xlSimple[data-sidebar-style="rail"] .xlMore{display:none!important}
+.xlSimple[data-sidebar-style="rail"] .xlSimpleFiles .btnLarge{font-size:0;padding:14px 6px;border-radius:16px}
+.xlSimple[data-sidebar-style="rail"] #wsPickFileBtn::after{content:"＋";font-size:20px}
+.xlSimple[data-sidebar-style="rail"] #wsPickBtn::after{content:"▣";font-size:18px}

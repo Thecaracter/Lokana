@@ -8614,13 +8614,13 @@ async function xlOpenFile(wsId, rel, sheet) {
 
 let XL_ROW_H = 26;
 // v0.1.8 hideable Excel chrome + focus mode + zoom (persisted)
-const xlViewDefaults = { files: true, ribbon: true, formula: true, tools: true, status: true, header: true, sidebar: true, focus: false, zoom: 100, colWidths: {} };
+const xlViewDefaults = { sidebarStyle: "dribbble", files: true, ribbon: true, formula: true, tools: true, status: true, header: true, sidebar: true, focus: false, zoom: 100, colWidths: {} };
 let xlView = { ...xlViewDefaults };
 try { xlView = { ...xlViewDefaults, ...JSON.parse(localStorage.getItem("lokana.xlView") || "{}") }; } catch (_) {}
 function xlViewSave() { try { localStorage.setItem("lokana.xlView", JSON.stringify(xlView)); } catch (_) {} }
 function xlApplyView() {
   const panel = el("excelPanel"); if (!panel) return;
-  panel.classList.toggle("hide-files", !xlView.files || !!xlView.focus); const ft = el("xlFilesToggle"); if (ft) ft.setAttribute("aria-expanded", xlView.files && !xlView.focus ? "true" : "false");
+  panel.dataset.sidebarStyle = xlView.sidebarStyle || "dribbble"; const ss = el("xlSidebarStyle"); if (ss) ss.value = panel.dataset.sidebarStyle; panel.classList.toggle("hide-files", !xlView.files || !!xlView.focus); const ft = el("xlFilesToggle"); if (ft) ft.setAttribute("aria-expanded", xlView.files && !xlView.focus ? "true" : "false");
   panel.classList.toggle("hide-ribbon", !xlView.ribbon);
   panel.classList.toggle("hide-formula", !xlView.formula);
   panel.classList.toggle("hide-tools", !xlView.tools);
@@ -8646,6 +8646,7 @@ document.querySelectorAll("[data-xl-view]").forEach(b => b.addEventListener("cli
 el("xlFocusBtn").addEventListener("click", () => { xlView.focus = !xlView.focus; xlViewSave(); xlApplyView(); });
 el("xlFilesToggle")?.addEventListener("click", () => xlToggleView("files"));
 el("xlFilesClose")?.addEventListener("click", () => { xlView.files = false; xlViewSave(); xlApplyView(); });
+el("xlSidebarStyle")?.addEventListener("change", () => { xlView.sidebarStyle = el("xlSidebarStyle").value; xlViewSave(); xlApplyView(); });
 
 el("xlChromeRestore").addEventListener("click", () => { xlView.header = true; xlView.sidebar = true; xlView.focus = false; xlViewSave(); xlApplyView(); });
 for (const [edgeId, peekClass] of [["xlEdgeTop", "xlPeekHeader"], ["xlEdgeLeft", "xlPeekSidebar"]]) {

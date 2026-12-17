@@ -375,4 +375,6 @@ assert.ok(js.includes('xlToggleView("files")') && css.includes('.xlSimple.hide-f
 assert.ok(css.includes('.museLoginCard{'));
 assert.ok(existsSync("docs/REVIEW-v0.3.0.md") && existsSync("docs/RELEASE-NOTES-v0.3.0.md"));
 assert.ok(existsSync("docs/preview-excel-simple-v0.3.0.html"));
+assert.ok(html.includes('id="xlSidebarStyle"') && html.includes('Dribbble Light') && html.includes('Lokana Dark') && html.includes('Icon Rail'));
+assert.ok(css.includes('[data-sidebar-style="dribbble"]') && css.includes('[data-sidebar-style="rail"]'));
 console.log("v0.3.0 simple Excel + Muse login sidebar tests OK");
