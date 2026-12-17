@@ -544,7 +544,7 @@ assert.ok(html.includes('id="aiModeClaude"') && html.includes('id="aiModeApiKey"
 for (const skill of ["excel-master-kongsi","active-context-reader","data-audit","it-scripting-helper","whatsapp-quick-draft","report-formatter"]) {
   const p = `.agents/skills/${skill}/SKILL.md`;
   assert.ok(existsSync(p), `skill ${skill} exists`);
-  const body = readFileSync(p, "utf8");
+  const body = readFileSync(p, "utf8").replace(/\r\n/g, "\n"); // Windows checkout CRLF
   assert.ok(body.startsWith("---\nname: " + skill + "\ndescription:"), `skill ${skill} frontmatter`);
   assert.ok(body.includes("tanpa konfirmasi"), `skill ${skill} no-overwrite rule`);
 }
