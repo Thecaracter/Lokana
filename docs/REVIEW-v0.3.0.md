@@ -10,7 +10,7 @@
 
 ## Login Muse — riset dan batas jujur
 - Jalur resmi Muse web adalah muse.ai dengan akun Meta; tidak ada API login pihak ketiga untuk menanam sesi Muse ke aplikasi lain.
-- Lokana menambahkan layanan Muse resmi `https://muse.ai/` dengan profil webview persistennya sendiri. Tombol **Login Muse** di sidebar kanan membuka halaman resmi itu di dalam Lokana; user login/verifikasi langsung ke Meta.
+- Lokana menambahkan popup resmi `https://muse.ai/`. Sidebar layanan lama tidak diubah dan Muse tidak ditambah sebagai layanan. Tombol **Login Muse** di sidebar kanan baru khusus Excel membuka popup resmi itu; user login/verifikasi langsung ke Meta.
 - Lokana tidak membaca, meminta, atau menyimpan password Muse. Sesi/cookie berada di profil layanan Muse Lokana.
 - Batasan: halaman login resmi dibuka sebagai layanan Lokana penuh, bukan iframe sempit di drawer, karena webview native Lokana dan keamanan login Meta tidak cocok dipaksa ke iframe. Setelah login, kembali ke Excel dan buka sidebar Muse untuk chat/kontrol.
 - Kontrol Excel tidak bergantung pada sesi web Muse: agent/MCP Lokana memakai COM/backend dengan izin, backup, audit, consent.
@@ -30,3 +30,5 @@
 - Referensi Pak: rail ikon hitam sempit + panel terang bersih, item aktif putih membulat.
 - Tiga opsi disiapkan dan bisa dipilih di Lainnya → Gaya sidebar, tersimpan: 1 Dribbble Light (default fondasi), 2 Lokana Dark, 3 Icon Rail.
 - Library kandidat dievaluasi: CoreUI Sidebar MIT narrow/hover/dark, Bootstrap Offcanvas, Web Awesome Page/Drawer, zesdk Tauri vanilla. Belum menambah dependency; fondasi vanilla agar pilihan Pak tidak terkunci library.
+
+- Koreksi Pak: sidebar layanan lama tidak diutak-atik; yang dibuat sidebar baru khusus Excel (kiri file, kanan Muse) / popup login, palette Navy/Ink/Sky/Teal/Cloud, referensi Dribbble rail ikon + panel bersih.

@@ -578,10 +578,6 @@
       </div>
     </div>
     <p id="agentHint" class="agentHint">Muse di sidebar kanan bisa mengontrol Excel asli. Kirim, edit, dan hapus selalu menunggu konfirmasi Anda.</p>
-    <section class="museLoginCard" aria-label="Login Muse">
-      <div><strong>Muse</strong><span id="museLoginStatus">Login resmi di muse.ai, sesi tersimpan di profil Lokana. Lokana tidak menyimpan password.</span></div>
-      <button id="museLoginBtn" type="button" class="btnPrimary">Login Muse</button>
-    </section>
     <div class="agentStatusBar">
       <span id="agentStatusDot" class="agentDot"></span>
       <span id="agentStatusText">Menunggu perintah</span>
@@ -639,6 +635,13 @@
         <div id="xlEmbedError" class="xlEmbedError" role="alert" hidden><strong>Excel asli belum muncul di dalam Lokana.</strong><span id="xlEmbedErrorText"></span><button id="xlEmbedRetryBtn" type="button" class="btnPrimary">Coba lagi buka Excel asli</button></div>
         <div id="xlExcelHost" class="xlExcelHost" aria-label="Microsoft Excel asli di dalam Lokana" hidden><div class="xlExcelHostMsg"><strong>Microsoft Excel asli</strong><span id="xlEmbedStatus">Menyiapkan Excel asli di dalam Lokana…</span></div></div>
       </section>
+      <aside id="xlMuseSidebar" class="xlMuseSidebar" aria-label="Sidebar Muse khusus Excel" hidden>
+        <div class="xlMuseHead"><span class="xlMuseMark">M</span><div><strong>Muse</strong><span>Login &amp; kontrol Excel</span></div><button type="button" id="xlMuseClose" class="toolBtn" aria-label="Tutup sidebar Muse">×</button></div>
+        <section class="museLoginCard"><div><strong>Akun Muse</strong><span id="museLoginStatus">Login resmi muse.ai lewat popup. Lokana tidak menyimpan password.</span></div><button id="museLoginBtn" type="button" class="btnPrimary">Login Muse</button></section>
+        <button id="xlMuseChatBtn" type="button" class="btnPrimary btnLarge">Chat &amp; kontrol Excel</button>
+        <button id="xlMuseAnalyzeBtn" type="button" class="btnGhost btnLarge">Analisis file ini</button>
+        <p class="xlMuseHint">Muse mengontrol Excel asli via COM/agent/MCP. Edit selalu izin, backup, audit, dan konfirmasi.</p>
+      </aside>
     </div>
   </main>
 

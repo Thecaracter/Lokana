@@ -370,7 +370,7 @@ console.log("v0.2.1 grid buatan dihapus, Excel asli + sidebar Muse tests OK");
 assert.ok(!html.includes('class="xlViewBar"') && !html.includes('class="excelTop'));
 assert.ok(!html.includes('File Anda') && html.includes('id="xlFilesToggle"') && html.includes('id="xlFilesClose"'));
 assert.ok(html.includes('id="museLoginBtn"') && html.includes('Login Muse') && js.includes('https://muse.ai/'));
-assert.ok(js.includes('Lokana tidak membaca/menyimpan') && js.includes('paintMuseLogin'));
+assert.ok(js.includes("Lokana tidak membaca/menyimpan") && js.includes("open_link_popup") && html.includes('id="xlMuseSidebar"'));
 assert.ok(js.includes('xlToggleView("files")') && css.includes('.xlSimple.hide-files .xlSimpleFiles{display:none'));
 assert.ok(css.includes('.museLoginCard{'));
 assert.ok(existsSync("docs/REVIEW-v0.3.0.md") && existsSync("docs/RELEASE-NOTES-v0.3.0.md"));

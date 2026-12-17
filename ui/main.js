@@ -49,7 +49,6 @@ const CATALOG = [
   { id: "blibli",    name: "Blibli",          url: "https://www.blibli.com/",          color: "#0072ff", slug: "blibli" },
   { id: "bukalapak", name: "Bukalapak",       url: "https://www.bukalapak.com/",       color: "#e31e52", slug: "bukalapak" },
   { id: "threads",   name: "Threads",         url: "https://www.threads.net/",         color: "#14171a", slug: "threads" },
-  { id: "muse", name: "Muse", url: "https://muse.ai/", color: "#2563eb", glyph: "chat" },
   { id: "chatgpt",   name: "ChatGPT",         url: "https://chatgpt.com/",             color: "#10a37f", glyph: "chat" },
   { id: "gemini",    name: "Google Gemini",   url: "https://gemini.google.com/",       color: "#8e75b2", slug: "googlegemini" },
   { id: "claude",    name: "Claude",          url: "https://claude.ai/",               color: "#d97757", slug: "claude" },
@@ -7738,26 +7737,22 @@ el("agentBtn").addEventListener("click", () => {
   openAgentDrawer();
 });
 el("agentClose").addEventListener("click", () => { if (drawerState === "museOverPin") showDrawer("inboxPinned", { noAnim: true }); else closeDrawer(); });
-// v0.3.0 Muse login resmi: muse.ai dibuka sebagai layanan Lokana
-// dengan profil persistennya sendiri. Lokana tidak membaca/menyimpan
-// password; login dan verifikasi sepenuhnya di halaman resmi Meta.
-function museService() { return services.find(s => hostOf(s.url) === "muse.ai"); }
+// v0.3.0 sidebar Muse BARU khusus Excel. Sidebar layanan lama tidak
+// diubah dan Muse tidak ditambah sebagai layanan. Login resmi dibuka
+// sebagai popup muse.ai; Lokana tidak membaca/menyimpan password.
 function paintMuseLogin() {
-  const st = el("museLoginStatus"), btn = el("museLoginBtn");
-  if (!st || !btn) return;
-  const svc = museService();
-  st.textContent = svc ? "Layanan Muse sudah ada. Klik untuk login/cek sesi resmi di muse.ai; kembali ke Excel setelah selesai." : "Login resmi di muse.ai, sesi tersimpan di profil Lokana. Lokana tidak menyimpan password.";
-  btn.textContent = svc ? "Buka Muse" : "Login Muse";
+  const st = el("museLoginStatus");
+  if (st) st.textContent = "Login resmi muse.ai lewat popup. Lokana tidak menyimpan password.";
 }
-el("museLoginBtn").addEventListener("click", async () => {
-  let svc = museService();
-  if (!svc) {
-    svc = { id: "muse", name: "Muse", url: "https://muse.ai/", icon: "Mu", color: "#2563eb", iconColor: "#ffffff", glyph: "chat" };
-    services.push(svc); store.save(services); render();
-  }
-  paintMuseLogin();
-  await switchTo(svc);
-  showToast("Login di halaman resmi Muse. Setelah selesai, klik Excel lalu buka sidebar Muse.");
+el("museLoginBtn")?.addEventListener("click", async () => {
+  currentLink = "https://muse.ai/";
+  el("linkUrlText").textContent = currentLink;
+  el("linkUrlText").title = currentLink;
+  linkBar.hidden = false;
+  linkPopupOpen = true;
+  paintLoadBars();
+  try { await invoke("open_link_popup", { url: currentLink, source: null }); }
+  catch (e) { showToast("Popup Muse gagal dibuka: " + e); }
 });
 paintMuseLogin();
 
@@ -8614,13 +8609,13 @@ async function xlOpenFile(wsId, rel, sheet) {
 
 let XL_ROW_H = 26;
 // v0.1.8 hideable Excel chrome + focus mode + zoom (persisted)
-const xlViewDefaults = { sidebarStyle: "dribbble", files: true, ribbon: true, formula: true, tools: true, status: true, header: true, sidebar: true, focus: false, zoom: 100, colWidths: {} };
+const xlViewDefaults = { sidebarStyle: "dribbble", muse: true, files: true, ribbon: true, formula: true, tools: true, status: true, header: true, sidebar: true, focus: false, zoom: 100, colWidths: {} };
 let xlView = { ...xlViewDefaults };
 try { xlView = { ...xlViewDefaults, ...JSON.parse(localStorage.getItem("lokana.xlView") || "{}") }; } catch (_) {}
 function xlViewSave() { try { localStorage.setItem("lokana.xlView", JSON.stringify(xlView)); } catch (_) {} }
 function xlApplyView() {
   const panel = el("excelPanel"); if (!panel) return;
-  panel.dataset.sidebarStyle = xlView.sidebarStyle || "dribbble"; const ss = el("xlSidebarStyle"); if (ss) ss.value = panel.dataset.sidebarStyle; panel.classList.toggle("hide-files", !xlView.files || !!xlView.focus); const ft = el("xlFilesToggle"); if (ft) ft.setAttribute("aria-expanded", xlView.files && !xlView.focus ? "true" : "false");
+  panel.dataset.sidebarStyle = xlView.sidebarStyle || "dribbble"; panel.classList.toggle("hide-muse", !xlView.muse || !!xlView.focus); const ms = el("xlMuseSidebar"); if (ms) ms.hidden = !xlView.muse || !!xlView.focus; const ss = el("xlSidebarStyle"); if (ss) ss.value = panel.dataset.sidebarStyle; panel.classList.toggle("hide-files", !xlView.files || !!xlView.focus); const ft = el("xlFilesToggle"); if (ft) ft.setAttribute("aria-expanded", xlView.files && !xlView.focus ? "true" : "false");
   panel.classList.toggle("hide-ribbon", !xlView.ribbon);
   panel.classList.toggle("hide-formula", !xlView.formula);
   panel.classList.toggle("hide-tools", !xlView.tools);
@@ -9161,9 +9156,15 @@ el("xlEmbedCloseBtn")?.addEventListener("click", async () => {
   } catch (e) { xlErr(e); }
 });
 el("xlCopilotBtn").addEventListener("click", () => {
-  // Sidebar Muse tetap ada di samping Excel asli; rect menyusut.
-  el("agentBtn").click();
+  xlView.muse = !xlView.muse; xlViewSave(); xlApplyView();
   setTimeout(() => xlEmbedSync(false), 180);
+});
+el("xlMuseClose")?.addEventListener("click", () => { xlView.muse = false; xlViewSave(); xlApplyView(); });
+el("xlMuseChatBtn")?.addEventListener("click", () => openAgentDrawer());
+el("xlMuseAnalyzeBtn")?.addEventListener("click", async () => {
+  await openAgentDrawer();
+  el("agentInput").value = "Analisis file Excel yang sedang terbuka dan beri ringkasan.";
+  el("agentInput").focus();
 });
 window.addEventListener("resize", () => xlEmbedSync(false));
 if (window.ResizeObserver) {
