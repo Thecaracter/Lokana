@@ -1279,3 +1279,8 @@ body.excelOpen.xlHideSidebar .xlEdgeLeft{display:block;left:0;top:0;bottom:0;wid
    strip reservation must not shrink it while Muse is hidden.
    xlEmbedRect shrinks Excel to the visible Muse panel only. */
 body.drawerOccupied .excelMain{right:0}
+
+/* v0.3.6: Muse panel width = Rust drawer_width (380) so WA pane,
+   Excel pane and the visible panel edge all agree. Drag-resize
+   still overrides inline; Excel follows the real drawer edge. */
+#agentPanel{width:min(380px,calc(100vw - 108px))}

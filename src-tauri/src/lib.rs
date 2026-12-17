@@ -6887,6 +6887,7 @@ pub fn run() {
             workspace::xl_excel_embed_detach,
             workspace::xl_excel_embed_close,
             workspace::xl_excel_embed_status,
+            workspace::xl_excel_embed_diag,
             workspace::xl_preview_edit,
             workspace::xl_apply_edit,
             workspace::xl_list_backups,

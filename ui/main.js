@@ -8489,6 +8489,11 @@ async function applyConfigFromRust() {
 const xlState = { workspaces: [], stopped: false, wsId: null, rel: null, sheet: null, preview: null, edits: new Map(), sel: null };
 function xlColName(c) { let s = ""; while (c > 0) { s = String.fromCharCode(65 + ((c - 1) % 26)) + s; c = Math.floor((c - 1) / 26); } return s || "A"; }
 function xlErr(e) { const msg = typeof e === "string" ? e : (e && e.message) || String(e); xlState.lastError = msg; xlDiag(); showToast("Gagal: " + msg); }
+let xlEmbedDiagText = "";
+async function xlEmbedDiagRefresh() {
+  try { xlEmbedDiagText = await invoke("xl_excel_embed_diag"); } catch (_) {}
+  xlDiag();
+}
 function xlDiag(extra) {
   const d = el("wsDiag"); if (!d) return;
   const ws = xlState.workspaces.find(w => w.id === xlState.wsId) || xlState.workspaces[0];
@@ -8506,6 +8511,7 @@ function xlDiag(extra) {
   if (r && r.errors && r.errors.length) lines.push("Error/alasan: " + r.errors.join(" | "));
   if (r && r.rejected && r.rejected.length) lines.push("Ditolak: " + r.rejected.slice(0, 8).join(" | "));
   if (xlState.lastError) lines.push("Error terakhir: " + xlState.lastError);
+  if (xlEmbedDiagText) lines.push(xlEmbedDiagText);
   if (extra) lines.push(extra);
   d.textContent = lines.join("\n");
 }
@@ -8724,7 +8730,7 @@ function xlFilePopupToggle(show) {
   const pop = el("xlFilePopup"); if (!pop) return;
   pop.hidden = show === undefined ? !pop.hidden : !show;
   el("xlOpenFileBtn")?.setAttribute("aria-expanded", pop.hidden ? "false" : "true");
-  if (!pop.hidden) { xlRecentRender(); xlRefreshWorkspaces(false); el("wsPickFileBtn")?.focus(); }
+  if (!pop.hidden) { xlRecentRender(); xlRefreshWorkspaces(false); el("wsPickFileBtn")?.focus(); if (typeof xlEmbedDiagRefresh === "function") xlEmbedDiagRefresh(); }
   if (typeof xlEmbedSync === "function") requestAnimationFrame(() => xlEmbedSync(false));
 }
 el("xlOpenFileBtn")?.addEventListener("click", () => xlFilePopupToggle());
@@ -9186,17 +9192,29 @@ function xlEmbedRect() {
   // always fits the remaining pane, no gap, no offset.
   let w = window.innerWidth - panel.left;
   const h = window.innerHeight - panel.top;
-  // Rect Excel mengikuti satu AI controller kanan (agentPanel) saja.
-  const agent = el("agentPanel");
-  if (agent && !agent.hidden) {
-    const a = agent.getBoundingClientRect();
-    if (a.left < panel.left + w && a.right > panel.left) w = Math.max(320, a.left - panel.left);
+  // v0.3.6: occupied right strip = ANY visible drawer (Muse,
+  // notifikasi, unduhan), measured at its real left edge (drag
+  // width included). Backend recomputes the pane from this strip
+  // exactly like the WA service pane; x/y/w/h here are diagnostics.
+  let drawer_w = 0;
+  for (const id of ["agentPanel", "inboxPanel", "dlPanel"]) {
+    const d = el(id);
+    if (d && !d.hidden) {
+      const r = d.getBoundingClientRect();
+      if (r.width > 0 && r.left < window.innerWidth) {
+        drawer_w = Math.max(drawer_w, window.innerWidth - r.left);
+      }
+    }
   }
-  return { x: panel.left, y: panel.top, w, h, scale: window.devicePixelRatio || 1, vw: window.innerWidth, vh: window.innerHeight };
+  if (drawer_w > 0) w = Math.max(320, window.innerWidth - drawer_w - panel.left);
+  return { x: panel.left, y: panel.top, w, h, scale: window.devicePixelRatio || 1, vw: window.innerWidth, vh: window.innerHeight,
+    drawer_w, hide_sidebar: document.body.classList.contains("xlHideSidebar"),
+    hide_header: document.body.classList.contains("xlHideHeader") };
 }
 function xlEmbedModalOpen() {
   return [...document.querySelectorAll(".picker")].some(n => !n.hidden)
-    || !el("scrim").hidden;
+    || !el("scrim").hidden
+    || !(el("xlFilePopup")?.hidden ?? true);
 }
 async function xlEmbedHideNow() {
   // Hide langsung ke backend, tanpa dedupe dan tanpa bergantung
@@ -9232,6 +9250,7 @@ async function xlEmbedOpen(manual) {
     el("xlEmbedStatus").textContent = st.detail;
     xlEmbedLastRect = "";
     xlEmbedSync(false);
+    xlEmbedDiagRefresh();
     if (manual) showToast(st.detail);
   } catch (e) {
     window.__xlEmbedded = false;

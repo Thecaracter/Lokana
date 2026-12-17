@@ -97,9 +97,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.5");
-assert.equal(tauriConf.version, "0.3.5");
-assert.ok(cargoToml.includes('version = "0.3.5"'));
+assert.equal(pkg.version, "0.3.6");
+assert.equal(tauriConf.version, "0.3.6");
+assert.ok(cargoToml.includes('version = "0.3.6"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -343,7 +343,7 @@ assert.ok(!html.includes("Pratinjau cadangan") && !html.includes('id="xlGridWrap
 assert.ok(js.includes('invoke("xl_excel_embed_open"') && js.includes('invoke("xl_excel_embed_resize"'));
 assert.ok(js.includes('invoke("xl_excel_embed_detach"') && js.includes('invoke("xl_excel_embed_close"'));
 assert.ok(js.includes("function xlEmbedOpen") && js.includes("function xlEmbedSync") && js.includes("xlEmbedRect"));
-assert.ok(js.includes("agentPanel") && js.includes("Rect Excel mengikuti satu AI controller kanan"));
+assert.ok(js.includes("agentPanel") && js.includes("occupied right strip = ANY visible drawer"));
 assert.ok(js.includes("xl-excel-embed-closed") && !js.includes("xlPaintGrid"));
 assert.ok(wsRs.includes("pub fn xl_excel_embed_open") && wsRs.includes("GWLP_HWNDPARENT"));
 assert.ok(wsRs.includes("WS_CAPTION") && wsRs.includes("embed_monitor") && wsRs.includes("$excel.Hwnd"));
@@ -373,7 +373,7 @@ assert.ok(html.includes('id="xlOpenFileBtn"') && html.includes('id="xlFilePopup"
 assert.ok((html.match(/id="agentPanel"/g)||[]).length===1 && (html.match(/id="museLoginBtn"/g)||[]).length===1);
 assert.ok(html.includes('<h2>Muse</h2>') && html.includes('id="xlMuseAnalyzeBtn"'));
 assert.ok(js.includes("function xlFilePopupToggle") && js.includes("openAgentDrawer") && js.includes('open_muse_login'));
-assert.ok(js.includes("Rect Excel mengikuti satu AI controller kanan"));
+assert.ok(js.includes("occupied right strip = ANY visible drawer"));
 assert.ok(css.includes(".xlSimpleBody{grid-template-columns:minmax(0,1fr)!important"));
 assert.ok(css.includes("#16324F") && css.includes("#0B1020") && css.includes("#38BDF8"));
 assert.ok(existsSync("docs/REVIEW-v0.3.1.md") && existsSync("docs/RELEASE-NOTES-v0.3.1.md"));
@@ -436,7 +436,7 @@ assert.ok(js.includes('localStorage.getItem("lokana.aiMode")') && js.includes("f
 console.log("v0.3.3 Muse/API Key switch tests OK");
 
 // v0.3.4 ribbon top-align after login/modal/switch + icon-only label
-assert.ok(wsRs.includes("WindowState = -4143") && !wsRs.includes("WindowState = -4137"), "workbook xlNormal, not maximized");
+assert.ok(wsRs.includes("$excel.WindowState = -4143"), "application xlNormal, workbook fills frame");
 assert.ok(wsRs.includes("WS_MAXIMIZE.0") && wsRs.includes("IsZoomed") && wsRs.includes("SW_RESTORE"), "glue un-maximizes Excel");
 assert.ok(wsRs.includes("same_rect") && wsRs.includes("style_changed"), "monitor does not churn frame/rect every tick");
 assert.ok(js.includes("return { x: panel.left, y: panel.top, w, h"), "Excel rect top-aligns to pane, ribbon at pane top");
@@ -462,3 +462,17 @@ assert.ok(js.includes("Excel rect = WA service pane rect exactly"), "Excel fits 
 assert.ok(js.includes("panel Muse open/closed -> Excel refits remaining pane"), "drawer open/close refits Excel");
 assert.ok(js.includes('handle.addEventListener("pointermove"') && js.includes("xlEmbedSync(false)"), "drag-resize refits Excel");
 console.log("v0.3.5 panel open/closed/drag refit tests OK");
+
+// v0.3.6 Excel fit persis pane WA + diagnostics rect
+assert.ok(wsRs.includes("$excel.WindowState = -4143"), "application window xlNormal");
+assert.ok(wsRs.includes("$wb.Windows.Item(1).WindowState = -4137"), "workbook fills Excel frame");
+assert.ok(wsRs.includes("DWMWA_EXTENDED_FRAME_BOUNDS") && wsRs.includes("visible_bounds"), "DWM visible bounds compensation");
+assert.ok(wsRs.includes("rect.drawer_w") && wsRs.includes("authoritative pane"), "backend computes WA pane minus drawer strip");
+assert.ok(wsRs.includes("xl_excel_embed_diag") && wsRs.includes("Excel sesudah"), "screenshot-able rect diagnostics");
+assert.ok(js.includes('"agentPanel", "inboxPanel", "dlPanel"'), "any visible drawer shrinks Excel");
+assert.ok(js.includes("drawer_w") && js.includes("hide_sidebar"), "drawer strip + hide flags sent to backend");
+assert.ok(js.includes('el("xlFilePopup")?.hidden'), "file popup hides Excel, Detail teknis reachable");
+assert.ok(js.includes("xlEmbedDiagRefresh") && js.includes("xlEmbedDiagText"), "diag shown in Detail teknis");
+assert.ok(css.includes("#agentPanel{width:min(380px,calc(100vw - 108px))}"), "panel width = Rust drawer_width");
+assert.ok(existsSync("docs/REVIEW-v0.3.6.md") && existsSync("docs/RELEASE-NOTES-v0.3.6.md"));
+console.log("v0.3.6 Excel WA-pane fit + diagnostics tests OK");

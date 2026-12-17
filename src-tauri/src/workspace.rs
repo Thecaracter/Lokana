@@ -1347,7 +1347,13 @@ if ($action -eq 'sheets') {
 // xl_excel_com_action/xl_excel_com_edit (izin, backup, audit).
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct EmbedRect { pub x: f64, pub y: f64, pub w: f64, pub h: f64, pub scale: f64,
-    #[serde(default)] pub vw: f64, #[serde(default)] pub vh: f64 }
+    #[serde(default)] pub vw: f64, #[serde(default)] pub vh: f64,
+    // v0.3.6: backend computes the pane itself (same geometry as the
+    // WA service pane: sidebar 76, topbar 44, minus the occupied
+    // right drawer strip). JS x/y/w/h are kept only for diagnostics.
+    #[serde(default)] pub drawer_w: f64,
+    #[serde(default)] pub hide_sidebar: bool,
+    #[serde(default)] pub hide_header: bool }
 
 #[derive(Serialize, Clone)]
 pub struct ExcelEmbedStatus {
@@ -1366,6 +1372,7 @@ struct EmbedState {
     rect: EmbedRect,
     visible: bool,
     path: String,
+    diag: String,
 }
 
 fn embed_state() -> &'static Mutex<Option<EmbedState>> {
@@ -1413,17 +1420,31 @@ mod embed_win {
     pub fn style(raw: isize) -> isize { get_long(raw, GWL_STYLE) }
     pub fn ex_style(raw: isize) -> isize { get_long(raw, GWL_EXSTYLE) }
 
+    /// Visible bounds (DWM extended frame), falling back to the
+    /// window rect. A borderless Excel can still carry an invisible
+    /// resize border: GetWindowRect then overstates the visible
+    /// window and the pane shows gaps even when the rect "matches".
+    fn visible_bounds(ex: HWND) -> Option<windows::Win32::Foundation::RECT> {
+        unsafe {
+            let mut r = windows::Win32::Foundation::RECT::default();
+            let dwm = windows::Win32::Graphics::Dwm::DwmGetWindowAttribute(
+                ex,
+                windows::Win32::Graphics::Dwm::DWMWA_EXTENDED_FRAME_BOUNDS,
+                &mut r as *mut _ as *mut std::ffi::c_void,
+                std::mem::size_of::<windows::Win32::Foundation::RECT>() as u32,
+            );
+            if dwm.is_ok() && r.right > r.left && r.bottom > r.top { return Some(r); }
+            if GetWindowRect(ex, &mut r).is_ok() { return Some(r); }
+            None
+        }
+    }
+
     /// Strip caption/border, own the Excel window by Lokana, and glue
-    /// it to the pane rect (CSS px relative to the Lokana client area).
-    pub fn glue(excel: isize, owner: isize, rect: EmbedRect, show: bool) {
+    /// it to the WA service pane rect. Returns screenshot-able
+    /// diagnostics (Detail teknis) proving every step of the path.
+    pub fn glue(excel: isize, owner: isize, rect: EmbedRect, show: bool) -> String {
         unsafe {
             let ex = hwnd(excel);
-            // v0.3.4 root cause: workbook window was forced maximized
-            // and WS_MAXIMIZE survived the strip, so after hide/show
-            // (login popup, service switch) Excel restored its
-            // maximized placement: ribbon clipped above the formula
-            // bar and the green host showed above it. Un-maximize and
-            // strip WS_MAXIMIZE/WS_MINIMIZE so SetWindowPos sticks.
             if IsZoomed(ex).as_bool() { let _ = ShowWindow(ex, SW_RESTORE); }
             let strip = (WS_CAPTION.0 | WS_THICKFRAME.0 | WS_SYSMENU.0
                 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0
@@ -1432,14 +1453,9 @@ mod embed_win {
             let want = (cur & !strip) | WS_POPUP.0 as isize;
             let style_changed = want != cur;
             if style_changed { set_long(excel, GWL_STYLE, want); }
-            // Owned window: always above Lokana, hidden/minimized with it.
             set_long(excel, GWLP_HWNDPARENT, owner);
             let mut origin = POINT { x: 0, y: 0 };
             let _ = ClientToScreen(hwnd(owner), &mut origin);
-            // v0.3.5 DPI-proof mapping: devicePixelRatio reported 1
-            // on a 125% display, so Excel landed at ~80% of the pane
-            // with dark gaps right and below. Map CSS px to physical
-            // px from the owner client area vs the JS viewport size.
             let mut client = windows::Win32::Foundation::RECT::default();
             let have_client = GetClientRect(hwnd(owner), &mut client).is_ok()
                 && client.right > client.left && client.bottom > client.top;
@@ -1450,35 +1466,63 @@ mod embed_win {
             let sy = if have_client && rect.vh > 0.0 {
                 (client.bottom - client.top) as f64 / rect.vh
             } else { fallback };
-            let x = origin.x + (rect.x * sx).round() as i32;
-            let y = origin.y + (rect.y * sy).round() as i32;
-            let w = ((rect.w * sx).round() as i32).max(200);
-            let h = ((rect.h * sy).round() as i32).max(200);
-            // embed_monitor re-glues every 120 ms: skip SetWindowPos
-            // when the rect already matches and only send
-            // SWP_FRAMECHANGED when the style really changed, so
-            // Excel does not recalc its non-client area (ribbon)
-            // on every tick.
-            let mut cur_rect = windows::Win32::Foundation::RECT::default();
-            let have_rect = GetWindowRect(ex, &mut cur_rect).is_ok();
-            let same_rect = have_rect && cur_rect.left == x && cur_rect.top == y
-                && cur_rect.right - cur_rect.left == w
-                && cur_rect.bottom - cur_rect.top == h;
+            // v0.3.6 authoritative pane: exactly the WA service pane
+            // (lib.rs service_bounds: x=SIDEBAR_W 76, y=TOPBAR_H 44,
+            // to window right/bottom) minus the occupied drawer
+            // strip. JS-measured panel.left/top/w/h no longer decide
+            // the rect, so transforms/transitions/panel state in the
+            // DOM cannot leave Excel smaller than the pane.
+            let lx = if rect.hide_sidebar { 0.0 } else { 76.0 };
+            let ly = if rect.hide_header { 0.0 } else { 44.0 };
+            let lw = if rect.vw > 0.0 { (rect.vw - lx - rect.drawer_w).max(200.0) } else { rect.w };
+            let lh = if rect.vh > 0.0 { (rect.vh - ly).max(200.0) } else { rect.h };
+            let x = origin.x + (lx * sx).round() as i32;
+            let y = origin.y + (ly * sy).round() as i32;
+            let w = ((lw * sx).round() as i32).max(200);
+            let h = ((lh * sy).round() as i32).max(200);
+            let bounds = visible_bounds(ex);
+            let same_rect = bounds.map(|b| b.left == x && b.top == y
+                && b.right - b.left == w && b.bottom - b.top == h).unwrap_or(false);
             if !same_rect || style_changed || IsWindowVisible(ex).as_bool() != show {
                 let mut flags = SWP_NOACTIVATE
                     | if show { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
                 if style_changed { flags |= SWP_FRAMECHANGED; }
-                let _ = SetWindowPos(ex, Some(HWND_TOP), x, y, w, h, flags);
-                // Excel xlNormal can clamp to its stored size on the
-                // first move; verify and force once with frame change.
-                let mut after = windows::Win32::Foundation::RECT::default();
-                if show && GetWindowRect(ex, &mut after).is_ok()
-                    && (after.right - after.left != w || after.bottom - after.top != h) {
-                    let _ = SetWindowPos(ex, Some(HWND_TOP), x, y, w, h,
-                        SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED);
+                // Set, measure the VISIBLE bounds, compensate any
+                // invisible border / xlNormal clamp, repeat. Excel
+                // must end with visible bounds == pane target.
+                let (mut wx, mut wy, mut ww, mut wh) = (x, y, w, h);
+                for _ in 0..3 {
+                    let _ = SetWindowPos(ex, Some(HWND_TOP), wx, wy, ww, wh, flags);
+                    flags |= SWP_FRAMECHANGED;
+                    let Some(after) = visible_bounds(ex) else { break };
+                    if after.left == x && after.top == y
+                        && after.right - after.left == w
+                        && after.bottom - after.top == h { break; }
+                    if after.right - after.left != w || after.bottom - after.top != h
+                        || after.left != x || after.top != y {
+                        wx += x - after.left;
+                        wy += y - after.top;
+                        ww += w - (after.right - after.left);
+                        wh += h - (after.bottom - after.top);
+                    }
                 }
             }
             if show && !same_rect { let _ = BringWindowToTop(ex); }
+            let after = visible_bounds(ex);
+            let mut win_rect = windows::Win32::Foundation::RECT::default();
+            let _ = GetWindowRect(ex, &mut win_rect);
+            format!(
+                "Lokana v{} Excel diag\npane JS: x={:.0} y={:.0} w={:.0} h={:.0} vw={:.0} vh={:.0} drawer={:.0} scaleJS={:.2}\npane backend logis: x={:.0} y={:.0} w={:.0} h={:.0}\nclient owner: {}x{} origin=({}, {})\nskala fisik: sx={:.3} sy={:.3}\ntarget fisik: x={} y={} w={} h={}\nExcel sesudah (terlihat): {}\nExcel GetWindowRect: ({}, {})-({}, {})\nstyle Excel: {:#x} zoomed={} visible={}",
+                env!("CARGO_PKG_VERSION"),
+                rect.x, rect.y, rect.w, rect.h, rect.vw, rect.vh, rect.drawer_w, rect.scale,
+                lx, ly, lw, lh,
+                client.right - client.left, client.bottom - client.top, origin.x, origin.y,
+                sx, sy, x, y, w, h,
+                after.map(|b| format!("x={} y={} w={} h={}", b.left, b.top, b.right - b.left, b.bottom - b.top))
+                    .unwrap_or_else(|| "-".into()),
+                win_rect.left, win_rect.top, win_rect.right, win_rect.bottom,
+                get_long(excel, GWL_STYLE), IsZoomed(ex).as_bool(), IsWindowVisible(ex).as_bool(),
+            )
         }
     }
     pub fn is_visible(raw: isize) -> bool {
@@ -1519,7 +1563,10 @@ fn embed_monitor(app: AppHandle, excel_hwnd: isize) {
                 return;
             }
             if st.visible && embed_win::owner_usable(st.owner_hwnd) {
-                embed_win::glue(st.excel_hwnd, st.owner_hwnd, st.rect, true);
+                let diag = embed_win::glue(st.excel_hwnd, st.owner_hwnd, st.rect, true);
+                if let Some(cur) = embed_state().lock().unwrap().as_mut() {
+                    if cur.excel_hwnd == st.excel_hwnd { cur.diag = diag; }
+                }
             } else {
                 embed_win::show(st.excel_hwnd, false);
             }
@@ -1551,7 +1598,8 @@ pub fn xl_excel_embed_open(
                     st.rect = rect; st.visible = true;
                     let (e, o, r) = (st.excel_hwnd, st.owner_hwnd, st.rect);
                     drop(guard);
-                    embed_win::glue(e, o, r, true);
+                    let diag = embed_win::glue(e, o, r, true);
+                    if let Some(cur) = embed_state().lock().unwrap().as_mut() { cur.diag = diag; }
                     embed_win::focus(e);
                     return Ok(embed_status_of(&embed_state().lock().unwrap().clone()));
                 }
@@ -1578,9 +1626,12 @@ $excel.DisplayAlerts = $false
 $wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH, 0, $false, 5, '', '', $true)
 $excel.Visible = $true
 try { $excel.Interactive = $true } catch {}
-# xlNormal, NOT xlMaximized: a maximized workbook window ignores
-# SetWindowPos and restores offset after hide/show (v0.3.4).
-try { $wb.Windows.Item(1).WindowState = -4143 } catch {}
+# v0.3.6: APPLICATION window xlNormal (SetWindowPos must stick),
+# WORKBOOK window xlMaximized so it fills the Excel frame. v0.3.4
+# set the workbook xlNormal, leaving it at its stored size inside
+# the frame instead of filling the pane.
+try { $excel.WindowState = -4143 } catch {}
+try { $wb.Windows.Item(1).WindowState = -4137 } catch {}
 Write-Output ("{0}|{1}" -f $excel.Hwnd, $excel.Version)
 "#;
         let out = excel_com_powershell(script, &[
@@ -1592,18 +1643,18 @@ Write-Output ("{0}|{1}" -f $excel.Hwnd, $excel.Version)
         if !embed_win::alive(hwnd_raw) {
             return Err("Jendela Excel asli tidak ditemukan setelah dibuka.".into());
         }
-        let st = EmbedState {
+        let mut st = EmbedState {
             excel_hwnd: hwnd_raw, owner_hwnd: owner,
             orig_style: embed_win::style(hwnd_raw),
             orig_ex_style: embed_win::ex_style(hwnd_raw),
-            rect, visible: true, path: target.to_string_lossy().to_string(),
+            rect, visible: true, path: target.to_string_lossy().to_string(), diag: String::new(),
         };
         // v0.2.1: prove the Excel window survives and is visible after
         // glue; retry, and fail loudly with the exact reason instead of
         // silently falling back to the Lokana grid.
         let mut verified = false;
         for _ in 0..6 {
-            embed_win::glue(st.excel_hwnd, st.owner_hwnd, st.rect, true);
+            st.diag = embed_win::glue(st.excel_hwnd, st.owner_hwnd, st.rect, true);
             std::thread::sleep(std::time::Duration::from_millis(250));
             if embed_win::alive(st.excel_hwnd) && embed_win::is_visible(st.excel_hwnd) {
                 verified = true; break;
@@ -1629,7 +1680,7 @@ pub fn xl_excel_embed_resize(rect: EmbedRect, visible: bool) -> ExcelEmbedStatus
         #[cfg(target_os = "windows")]
         {
             if visible && embed_win::owner_usable(st.owner_hwnd) {
-                embed_win::glue(st.excel_hwnd, st.owner_hwnd, st.rect, true);
+                st.diag = embed_win::glue(st.excel_hwnd, st.owner_hwnd, st.rect, true);
             } else {
                 embed_win::show(st.excel_hwnd, false);
             }
@@ -1687,6 +1738,17 @@ pub fn xl_excel_embed_status() -> ExcelEmbedStatus {
     embed_status_of(&None)
 }
 
+/// Screenshot-able rect diagnostics for Detail teknis (v0.3.6).
+#[tauri::command]
+pub fn xl_excel_embed_diag() -> String {
+    let guard = embed_state().lock().unwrap();
+    match &*guard {
+        Some(st) if !st.diag.is_empty() => st.diag.clone(),
+        Some(_) => format!("Lokana v{} Excel diag: belum ada pengukuran rect.", env!("CARGO_PKG_VERSION")),
+        None => format!("Lokana v{} Excel diag: Excel belum ditempel.", env!("CARGO_PKG_VERSION")),
+    }
+}
+
 #[cfg(test)]
 mod embed_tests {
     use super::*;
@@ -1697,7 +1759,7 @@ mod embed_tests {
     }
     #[test]
     fn embed_rect_roundtrip() {
-        let r = EmbedRect { x: 10.0, y: 20.0, w: 800.0, h: 600.0, scale: 1.25, vw: 1536.0, vh: 864.0 };
+        let r = EmbedRect { x: 10.0, y: 20.0, w: 800.0, h: 600.0, scale: 1.25, vw: 1536.0, vh: 864.0, drawer_w: 380.0, hide_sidebar: false, hide_header: false };
         let j = serde_json::to_string(&r).unwrap();
         let back: EmbedRect = serde_json::from_str(&j).unwrap();
         assert_eq!(back.w, 800.0);
