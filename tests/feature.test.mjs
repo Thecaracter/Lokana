@@ -399,18 +399,22 @@ assert.ok(existsSync("docs/REVIEW-v0.3.2.md") && existsSync("docs/RELEASE-NOTES-
 assert.ok(existsSync("docs/preview-excel-muse-v0.3.2.html"));
 console.log("v0.3.2 full-height Excel + chat-first one Muse tests OK");
 
-// v0.3.3 Login Muse popup di depan Excel (akar: child webview tertutup Excel owned)
+// v0.3.3 popup dialog Login Muse melayang di dalam Lokana
 const libRs033 = readFileSync("src-tauri/src/lib.rs", "utf8");
 const cap033 = readFileSync("src-tauri/capabilities/default.json", "utf8");
-assert.ok(js.includes('invoke("open_muse_login")'), "button uses dedicated login command");
-const museHandler = js.slice(js.indexOf('el("museLoginBtn")'), js.indexOf('paintMuseLogin();', js.indexOf('el("museLoginBtn")')));
-assert.ok(!museHandler.includes('invoke("open_link_popup"'), "login must not reuse covered child popup");
-assert.ok(museHandler.includes("Klik Login Muse untuk coba lagi") && museHandler.includes("btn.disabled = false"), "error state + retry");
+assert.ok(html.includes('id="museLoginDialog"') && html.includes('class="picker museLoginDialog"') && html.includes('role="dialog" aria-modal="true"'), "floating dialog in Lokana");
+assert.ok(html.includes('id="museLoginBody"') && html.includes('id="museLoginClose"') && html.includes('id="museLoginDone"') && html.includes('id="museLoginRetry"'));
+assert.ok(css.includes(".museLoginDialog{") && css.includes("z-index:40"));
+assert.ok(js.includes('invoke("open_muse_login", { rect: museLoginRect() })'), "dialog body rect to backend");
+assert.ok(js.includes("museLoginHide") && js.includes('invoke("close_muse_login")') && js.includes("xlEmbedSync(false)"), "close returns to same Excel");
+assert.ok(js.includes("xlEmbedSync(true)") && js.includes('set_services_parked'), "Excel/services behind dialog");
+const museHandler = js.slice(js.indexOf("// v0.3.3 popup dialog"), js.indexOf("paintMuseLogin();", js.indexOf("// v0.3.3 popup dialog")));
+assert.ok(!museHandler.includes('invoke("open_link_popup"'), "not covered child popup route");
+assert.ok(museHandler.includes("Klik Coba lagi") || museHandler.includes("Coba lagi"), "error + retry");
 assert.ok(libRs033.includes('const MUSE_LOGIN_LABEL: &str = "muse-login"'));
-assert.ok(libRs033.includes("WebviewWindowBuilder::new(&app, MUSE_LOGIN_LABEL"));
-assert.ok(libRs033.includes(".always_on_top(true)") && libRs033.includes("set_always_on_top(true)") && libRs033.includes("set_focus()"));
-assert.ok(libRs033.includes("get_webview_window(MUSE_LOGIN_LABEL)"), "existing popup refocused, no duplicate label");
-assert.ok(libRs033.includes("open_muse_login,"), "command registered");
-assert.ok(!cap033.includes("muse-login"), "remote muse.ai window gets no Tauri IPC capability");
+assert.ok(libRs033.includes("WebviewBuilder::new(MUSE_LOGIN_LABEL") && libRs033.includes("window.add_child(builder, pos, size)"), "in-app dialog webview, not separate window");
+assert.ok(!libRs033.includes("WebviewWindowBuilder::new(&app, MUSE_LOGIN_LABEL"), "not separate window");
+assert.ok(libRs033.includes("open_muse_login,") && libRs033.includes("close_muse_login,") && libRs033.includes("muse_login_resize,"));
+assert.ok(!cap033.includes("muse-login"), "remote muse.ai gets no Tauri IPC");
 assert.ok(existsSync("docs/REVIEW-v0.3.3.md") && existsSync("docs/RELEASE-NOTES-v0.3.3.md"));
-console.log("v0.3.3 Muse login popup in front of Excel + error/retry tests OK");
+console.log("v0.3.3 Muse login popup dialog in Lokana + error/retry tests OK");

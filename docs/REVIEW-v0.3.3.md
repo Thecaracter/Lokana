@@ -1,41 +1,42 @@
-# Review v0.3.3 — Popup Login Muse tidak muncul
+# Review v0.3.3 — Popup dialog Login Muse di dalam Lokana
 
-Foto/laporan Pak v0.3.2: klik Login Muse, popup tidak muncul.
+Laporan Pak v0.3.2: klik Login Muse, popup tidak muncul. Koreksi
+berikutnya: yang terbuka bukan popup dialog sebagaimana dimaksud.
 
 ## Akar masalah
-Tombol memakai `open_link_popup`: child webview di dalam jendela
-utama pada `popup_bounds` di atas pane tengah — rect yang sama
-dengan jendela Excel asli. Excel adalah owned borderless window
-(selalu di atas Lokana) dan `embed_monitor` menempelnya ulang
-dengan `HWND_TOP` + `BringWindowToTop` tiap 120 ms. Popup sebenarnya
-dibuat, tetapi langsung tertutup Excel (link bar juga). Bukan command
-tidak terdaftar dan bukan label duplikat.
+Tombol memakai `open_link_popup`: child webview di rect pane
+tengah yang sama dengan Excel owned window. `embed_monitor`
+menempel Excel ulang `HWND_TOP` + `BringWindowToTop` tiap 120 ms,
+jadi popup tertutup Excel. Bukan command tidak terdaftar.
 
-## Perbaikan
-- Command baru `open_muse_login`: jendela top-level terpisah
-  `muse-login`, `https://muse.ai/`, 1100x820, center,
-  always-on-top (di atas band non-topmost Excel), fokus.
-- Klik lagi saat popup sudah ada: unminimize + show + fokus,
-  tidak membuat label duplikat.
-- Profil webview sendiri `profiles/muse-login` agar sesi login
-  persisten di Lokana.
-- Keamanan: capability hanya untuk jendela `main`; jendela remote
-  muse.ai tidak mendapat IPC Tauri. Password tidak dibaca,
-  diminta, atau disimpan; tidak ada bypass login/permissions.
-- Error tampil jelas di status panel + toast, tombol aktif lagi
-  untuk retry; status sukses menyebut popup di depan Excel.
+## Perbaikan: popup dialog melayang di dalam Lokana
+- Dialog modal `museLoginDialog` (scrim + kartu melayang, header
+  Login Muse, tombol ✕, footer Selesai/Tutup) di atas Excel/panel
+  Muse. Bukan jendela terpisah, bukan halaman layanan penuh.
+- Webview resmi `https://muse.ai/` ditempatkan persis di badan
+  dialog (`open_muse_login {rect}`, `muse_login_resize` saat resize).
+- Selama dialog terbuka layanan di-park dan Excel tertempel
+  disembunyikan (`xlEmbedModalOpen` melihat `.picker`/scrim), agar
+  dialog benar-benar di atas. Tutup (✕/Selesai/Esc/klik scrim)
+  menutup webview, mengembalikan Excel di pane yang sama tanpa
+  mengganti pane/layanan.
+- `window.open` dari alur login diarahkan tetap di popup yang sama.
+- Error tampil jelas di dialog + status panel, tombol Coba lagi.
+- Keamanan: capability IPC hanya jendela `main`; webview remote
+  muse.ai tanpa IPC. Password tidak dibaca/disimpan, tanpa bypass.
 
 ## Review 5 pass
-1. Jalur tombol → JS → command terdaftar → jendela terpisah.
-2. Z-order: always-on-top vs Excel owned/HWND_TOP/BringWindowToTop.
-3. Duplikat label: existing window difokuskan ulang.
-4. Keamanan: tanpa capability IPC untuk remote, tanpa password.
-5. Error/retry + feature test v0.3.3, node --check, CI hijau.
+1. Jalur tombol → dialog → command terdaftar → webview di badan dialog.
+2. Z-order: Excel disembunyikan selama modal, layanan di-park.
+3. Tutup/Esc/scrim mengembalikan Excel pane sama.
+4. Keamanan: tanpa IPC remote, tanpa password, login resmi.
+5. Error/retry/resize + feature test v0.3.3, CI hijau.
 
 ## Batasan jujur
-- Belum terkonfirmasi di PC Pak; CI tidak punya Excel berlisensi
-  untuk uji z-order nyata melawan Excel tertempel.
-- Login tetap halaman resmi muse.ai; kontrol Excel lewat backend
-  Lokana (COM/agent/MCP + izin/backup/audit/consent), bukan sesi web.
+- Belum terkonfirmasi di PC Pak; CI tanpa Excel berlisensi untuk
+  uji z-order nyata. Selama dialog login terbuka Excel tersembunyi
+  di belakang scrim (kembali persis saat dialog ditutup).
+- Kontrol Excel lewat backend Lokana (COM/agent/MCP + izin/backup/
+  audit/consent), bukan sesi web Muse.
 - Installer belum Authenticode-signed; ARM64 belum run-test asli;
   nama Lokana belum clearance trademark/domain/legal.

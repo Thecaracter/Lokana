@@ -645,6 +645,15 @@
   <div id="xlEdgeLeft" class="xlEdge xlEdgeLeft" aria-hidden="true"></div>
   <button type="button" id="xlChromeRestore" class="xlChromeRestore" hidden title="Tampilkan header dan sidebar Lokana (Esc)" aria-label="Tampilkan header dan sidebar Lokana">☰ Lokana</button>
 
+
+  <div id="museLoginDialog" class="picker museLoginDialog" role="dialog" aria-modal="true" aria-labelledby="museLoginTitle" hidden>
+    <div class="pickerHead museLoginHead"><div><h2 id="museLoginTitle">Login Muse</h2><span>muse.ai resmi — login langsung ke Meta, Lokana tidak menyimpan password.</span></div>
+      <button id="museLoginClose" type="button" class="toolBtn" aria-label="Tutup popup login Muse" title="Tutup">✕</button></div>
+    <div id="museLoginBody" class="museLoginBody"></div>
+    <div class="pickerFoot museLoginFoot"><span id="museLoginDialogStatus">Membuka popup login Muse…</span>
+      <span><button id="museLoginRetry" type="button" class="btnGhost" hidden>Coba lagi</button>
+      <button id="museLoginDone" type="button" class="btnPrimary">Selesai / Tutup</button></span></div>
+  </div>
   <div id="mcpConsentPanel" class="picker" role="alertdialog" aria-modal="true" aria-labelledby="mcpConsentTitle" aria-describedby="mcpConsentBody" hidden>
     <div class="pickerHead"><h2 id="mcpConsentTitle">Izin tool tulis MCP</h2></div>
     <p id="mcpConsentBody" class="confirmBody"></p>
