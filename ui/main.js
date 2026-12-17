@@ -8590,6 +8590,7 @@ async function xlOpenFile(wsId, rel, sheet) {
     localStorage.setItem("lokana.xlRecent", JSON.stringify(items.slice(0, 12)));
     xlRecentRender();
   } catch (_) {}
+  el("xlFilePopup") && (el("xlFilePopup").hidden = true);
   xlState.wsId = wsId; xlState.rel = rel; xlState.edits.clear(); xlState.sel = null; xlPaintButtons();
   // v0.2.1: auto-embed real Excel immediately, no extra click, and do
   // not wait for the fallback preview parse first.
@@ -8609,13 +8610,13 @@ async function xlOpenFile(wsId, rel, sheet) {
 
 let XL_ROW_H = 26;
 // v0.1.8 hideable Excel chrome + focus mode + zoom (persisted)
-const xlViewDefaults = { sidebarStyle: "dribbble", muse: true, files: true, ribbon: true, formula: true, tools: true, status: true, header: true, sidebar: true, focus: false, zoom: 100, colWidths: {} };
+const xlViewDefaults = { muse: true, ribbon: true, formula: true, tools: true, status: true, header: true, sidebar: true, focus: false, zoom: 100, colWidths: {} };
 let xlView = { ...xlViewDefaults };
 try { xlView = { ...xlViewDefaults, ...JSON.parse(localStorage.getItem("lokana.xlView") || "{}") }; } catch (_) {}
 function xlViewSave() { try { localStorage.setItem("lokana.xlView", JSON.stringify(xlView)); } catch (_) {} }
 function xlApplyView() {
   const panel = el("excelPanel"); if (!panel) return;
-  panel.dataset.sidebarStyle = xlView.sidebarStyle || "dribbble"; panel.classList.toggle("hide-muse", !xlView.muse || !!xlView.focus); const ms = el("xlMuseSidebar"); if (ms) ms.hidden = !xlView.muse || !!xlView.focus; const ss = el("xlSidebarStyle"); if (ss) ss.value = panel.dataset.sidebarStyle; panel.classList.toggle("hide-files", !xlView.files || !!xlView.focus); const ft = el("xlFilesToggle"); if (ft) ft.setAttribute("aria-expanded", xlView.files && !xlView.focus ? "true" : "false");
+  panel.classList.toggle("hide-muse", !xlView.muse || !!xlView.focus);
   panel.classList.toggle("hide-ribbon", !xlView.ribbon);
   panel.classList.toggle("hide-formula", !xlView.formula);
   panel.classList.toggle("hide-tools", !xlView.tools);
@@ -8639,9 +8640,16 @@ function xlApplyView() {
 function xlToggleView(key) { xlView[key] = !xlView[key]; xlViewSave(); xlApplyView(); }
 document.querySelectorAll("[data-xl-view]").forEach(b => b.addEventListener("click", () => xlToggleView(b.dataset.xlView)));
 el("xlFocusBtn").addEventListener("click", () => { xlView.focus = !xlView.focus; xlViewSave(); xlApplyView(); });
-el("xlFilesToggle")?.addEventListener("click", () => xlToggleView("files"));
-el("xlFilesClose")?.addEventListener("click", () => { xlView.files = false; xlViewSave(); xlApplyView(); });
-el("xlSidebarStyle")?.addEventListener("change", () => { xlView.sidebarStyle = el("xlSidebarStyle").value; xlViewSave(); xlApplyView(); });
+// v0.3.1: no left file sidebar. Small button opens a file popup only.
+function xlFilePopupToggle(show) {
+  const pop = el("xlFilePopup"); if (!pop) return;
+  pop.hidden = show === undefined ? !pop.hidden : !show;
+  el("xlOpenFileBtn")?.setAttribute("aria-expanded", pop.hidden ? "false" : "true");
+  if (!pop.hidden) { xlRecentRender(); xlRefreshWorkspaces(false); el("wsPickFileBtn")?.focus(); }
+  if (typeof xlEmbedSync === "function") requestAnimationFrame(() => xlEmbedSync(false));
+}
+el("xlOpenFileBtn")?.addEventListener("click", () => xlFilePopupToggle());
+el("xlFilePopupClose")?.addEventListener("click", () => xlFilePopupToggle(false));
 
 el("xlChromeRestore").addEventListener("click", () => { xlView.header = true; xlView.sidebar = true; xlView.focus = false; xlViewSave(); xlApplyView(); });
 for (const [edgeId, peekClass] of [["xlEdgeTop", "xlPeekHeader"], ["xlEdgeLeft", "xlPeekSidebar"]]) {
@@ -8662,7 +8670,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && (xlView.focus || !xlView.header || !xlView.sidebar)) { xlView.focus = false; xlView.header = true; xlView.sidebar = true; xlViewSave(); xlApplyView(); return; }
   if (e.altKey && ["1","2","3","4","5","6","7"].includes(e.key)) {
     e.preventDefault();
-    xlToggleView(["files","ribbon","formula","tools","status","header","sidebar"][Number(e.key) - 1]);
+    xlToggleView(["muse","ribbon","formula","tools","status","header","sidebar"][Number(e.key) - 1]);
   }
 });
 function xlRefParts(ref) { const m = /^([A-Z]+)(\d+)$/.exec(ref || ""); return m ? { col: m[1].split("").reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0), row: Number(m[2]) } : null; }
@@ -8832,7 +8840,8 @@ async function showExcelMain() {
   await invoke("set_services_parked", { parked: true }).catch(() => {});
   xlRecentRender();
   xlRefreshWorkspaces(true);
-  const first = el("wsPickFileBtn"); if (first) first.focus();
+  if (xlView.muse && agentPanel.hidden) openAgentDrawer();
+  const first = el("xlOpenFileBtn"); if (first) first.focus();
 }
 async function hideExcelMain(restoreService = true) {
   if (!excelMainOpen) return;
@@ -9086,7 +9095,7 @@ function xlEmbedRect() {
   const host = el("xlExcelHost");
   const r = host.getBoundingClientRect();
   let w = r.width;
-  // Sisakan ruang sidebar Muse (agentPanel) bila terbuka di kanan.
+  // Rect Excel mengikuti satu AI controller kanan (agentPanel) saja.
   const agent = el("agentPanel");
   if (agent && !agent.hidden) {
     const a = agent.getBoundingClientRect();
@@ -9155,12 +9164,11 @@ el("xlEmbedCloseBtn")?.addEventListener("click", async () => {
     showToast("Excel ditutup. Bila ada perubahan, Excel bertanya simpan dulu.");
   } catch (e) { xlErr(e); }
 });
-el("xlCopilotBtn").addEventListener("click", () => {
-  xlView.muse = !xlView.muse; xlViewSave(); xlApplyView();
+el("xlCopilotBtn").addEventListener("click", async () => {
+  xlView.muse = agentPanel.hidden; xlViewSave(); xlApplyView();
+  if (xlView.muse) await openAgentDrawer(); else await closeDrawer();
   setTimeout(() => xlEmbedSync(false), 180);
 });
-el("xlMuseClose")?.addEventListener("click", () => { xlView.muse = false; xlViewSave(); xlApplyView(); });
-el("xlMuseChatBtn")?.addEventListener("click", () => openAgentDrawer());
 el("xlMuseAnalyzeBtn")?.addEventListener("click", async () => {
   await openAgentDrawer();
   el("agentInput").value = "Analisis file Excel yang sedang terbuka dan beri ringkasan.";
@@ -9182,3 +9190,15 @@ try {
     showToast("Excel asli ditutup.");
   });
 } catch (_) {}
+
+// v0.3.1 responsive AI controller: drag-resize right panel, persisted,
+// Excel rect follows via xlEmbedSync. Collapse via Muse toggle/agentClose.
+(function(){
+  const panel=el("agentPanel"), handle=el("agentResize"); if(!panel||!handle) return;
+  try{ const w=Number(localStorage.getItem("lokana.agentW")); if(w>=260&&w<=640) panel.style.width=w+"px"; }catch(_){}
+  let drag=null;
+  handle.addEventListener("pointerdown",e=>{drag={x:e.clientX,w:panel.getBoundingClientRect().width};handle.setPointerCapture(e.pointerId);e.preventDefault();});
+  handle.addEventListener("pointermove",e=>{if(!drag)return;const max=Math.max(260,window.innerWidth-220);const w=Math.max(260,Math.min(max,drag.w-(e.clientX-drag.x)));panel.style.width=w+"px";if(typeof xlEmbedSync==="function")xlEmbedSync(false);});
+  handle.addEventListener("pointerup",()=>{if(!drag)return;drag=null;try{localStorage.setItem("lokana.agentW",String(Math.round(panel.getBoundingClientRect().width)));}catch(_){} if(typeof xlEmbedSync==="function")xlEmbedSync(false);});
+  window.addEventListener("resize",()=>{const max=Math.max(260,window.innerWidth-160);if(panel.getBoundingClientRect().width>max)panel.style.width=max+"px";if(typeof xlEmbedSync==="function")xlEmbedSync(false);});
+})();

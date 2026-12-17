@@ -567,8 +567,9 @@
   </div>
 
   <div id="agentPanel" class="drawer" hidden>
+    <div id="agentResize" class="agentResize" role="separator" aria-orientation="vertical" aria-label="Ubah lebar AI controller" title="Tarik untuk mengubah lebar"></div>
     <div class="drawerHead">
-      <h2>Muse · Agent</h2>
+      <h2>Muse · AI Controller</h2>
       <button id="agentMenuBtn" class="toolBtn" title="Opsi agent" aria-label="Opsi agent" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button>
       <button id="agentClose" class="toolBtn" title="Tutup panel" aria-label="Tutup panel agent"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       <div id="agentMenu" class="popMenu" hidden role="menu" aria-label="Opsi agent">
@@ -577,7 +578,9 @@
         <button id="agentClearBtn" class="popItem" role="menuitem">Bersihkan riwayat</button>
       </div>
     </div>
-    <p id="agentHint" class="agentHint">Muse di sidebar kanan bisa mengontrol Excel asli. Kirim, edit, dan hapus selalu menunggu konfirmasi Anda.</p>
+    <p id="agentHint" class="agentHint">AI controller di kanan mengontrol Excel asli. Kirim, edit, dan hapus selalu menunggu konfirmasi Anda.</p>
+    <section class="museLoginCard"><div><strong>Akun Muse</strong><span id="museLoginStatus">Login resmi muse.ai lewat popup. Lokana tidak menyimpan password.</span></div><button id="museLoginBtn" type="button" class="btnPrimary">Login Muse</button></section>
+    <button id="xlMuseAnalyzeBtn" type="button" class="btnGhost xlAnalyzeBtn">Analisis file Excel ini</button>
     <div class="agentStatusBar">
       <span id="agentStatusDot" class="agentDot"></span>
       <span id="agentStatusText">Menunggu perintah</span>
@@ -606,20 +609,18 @@
 
 
   <main id="excelPanel" class="excelMain xlDesktop xlSimple" aria-label="Excel" hidden>
-    <button type="button" id="xlFilesToggle" class="xlFilesToggle" aria-expanded="true" aria-controls="xlFilesPane" title="Buka/tutup sidebar file">☰ File</button>
-    <button type="button" id="xlCopilotBtn" class="xlCopilotToggle" title="Buka/tutup sidebar Muse">Muse</button>
+    <button type="button" id="xlOpenFileBtn" class="xlOpenFileBtn" aria-haspopup="dialog" aria-expanded="false" title="Buka file Excel">＋ Buka file</button>
+    <button type="button" id="xlCopilotBtn" class="xlCopilotToggle" title="Buka/tutup AI controller Muse">Muse</button>
     <button type="button" id="xlFocusBtn" class="xlFocusToggle" aria-pressed="false" title="Mode Fokus (Ctrl+Shift+M, Esc untuk keluar)">⛶</button>
     <div class="excelBody xlSimpleBody">
-      <aside class="xlFiles xlSimpleFiles" id="xlFilesPane" aria-label="Sidebar file Excel">
-        <div class="xlSimpleHead"><strong>File</strong><button type="button" id="xlFilesClose" class="toolBtn" aria-label="Tutup sidebar file">×</button></div>
+      <div class="xlFilePopup" id="xlFilePopup" role="dialog" aria-label="Buka file Excel" hidden>
+        <div class="xlSimpleHead"><strong>Buka file</strong><button type="button" id="xlFilePopupClose" class="toolBtn" aria-label="Tutup popup file">×</button></div>
         <button id="wsPickFileBtn" type="button" class="btnPrimary btnLarge">Buka file</button>
         <button id="wsPickBtn" type="button" class="btnGhost btnLarge">Pilih folder</button>
         <p id="wsFileCount" class="xlSimpleCount" role="status" aria-live="polite">Pilih file untuk mulai.</p>
         <div id="xlRecent" class="xlRecent" aria-label="File terakhir dibuka"></div>
         <div id="wsList" class="wsList xlSimpleList"></div>
         <details class="xlMore"><summary>Lainnya</summary><div class="xlMoreBody">
-          <label class="xlPathLabel" for="xlSidebarStyle">Gaya sidebar</label>
-          <select id="xlSidebarStyle" aria-label="Gaya sidebar"><option value="dribbble">1 · Dribbble Light</option><option value="dark">2 · Lokana Dark</option><option value="rail">3 · Icon Rail</option></select>
           <button id="wsRescanBtn" type="button" class="btnGhost">Muat ulang</button>
           <label class="xlPathLabel" for="wsManualPath">Tempel alamat file/folder</label>
           <div class="excelRow"><input id="wsManualPath" type="text" placeholder="Contoh: D:\Data" aria-label="Alamat folder atau file"/><button id="wsManualBtn" type="button" class="btnGhost">Buka</button></div>
@@ -628,20 +629,13 @@
           <span id="wsStoppedNote" hidden></span>
         </div></details>
         <button id="excelClose" type="button" class="btnGhost">Kembali ke chat</button>
-      </aside>
+      </div>
       <section class="xlPreview xlSimplePreview" aria-label="Microsoft Excel asli">
         <div id="wsStoppedBanner" class="wsStoppedBanner" role="alert" hidden><div><strong>Akses file sedang berhenti.</strong></div><button id="wsResumeBtn" type="button" class="btnPrimary">Lanjutkan</button></div>
-        <div id="xlWelcome" class="xlWelcome"><span class="excelGlyph huge" aria-hidden="true">X</span><h3>Mau membuka file apa?</h3><p>Pilih file di kiri. Microsoft Excel asli terbuka di tengah, Muse di kanan.</p><div class="xlWelcomeBtns"><button id="xlEmptyOpen" type="button" class="btnPrimary btnLarge">Buka file Excel</button><button id="xlEmptyFolder" type="button" class="btnGhost btnLarge">Pilih folder</button></div><p class="xlDropHint">Tarik file ke sini juga bisa.</p></div>
+        <div id="xlWelcome" class="xlWelcome"><span class="excelGlyph huge" aria-hidden="true">X</span><h3>Mau membuka file apa?</h3><p>Klik Buka file. Microsoft Excel asli terbuka di tengah, AI controller Muse di kanan.</p><div class="xlWelcomeBtns"><button id="xlEmptyOpen" type="button" class="btnPrimary btnLarge">Buka file Excel</button><button id="xlEmptyFolder" type="button" class="btnGhost btnLarge">Pilih folder</button></div><p class="xlDropHint">Tarik file ke sini juga bisa.</p></div>
         <div id="xlEmbedError" class="xlEmbedError" role="alert" hidden><strong>Excel asli belum muncul di dalam Lokana.</strong><span id="xlEmbedErrorText"></span><button id="xlEmbedRetryBtn" type="button" class="btnPrimary">Coba lagi buka Excel asli</button></div>
         <div id="xlExcelHost" class="xlExcelHost" aria-label="Microsoft Excel asli di dalam Lokana" hidden><div class="xlExcelHostMsg"><strong>Microsoft Excel asli</strong><span id="xlEmbedStatus">Menyiapkan Excel asli di dalam Lokana…</span></div></div>
       </section>
-      <aside id="xlMuseSidebar" class="xlMuseSidebar" aria-label="Sidebar Muse khusus Excel" hidden>
-        <div class="xlMuseHead"><span class="xlMuseMark">M</span><div><strong>Muse</strong><span>Login &amp; kontrol Excel</span></div><button type="button" id="xlMuseClose" class="toolBtn" aria-label="Tutup sidebar Muse">×</button></div>
-        <section class="museLoginCard"><div><strong>Akun Muse</strong><span id="museLoginStatus">Login resmi muse.ai lewat popup. Lokana tidak menyimpan password.</span></div><button id="museLoginBtn" type="button" class="btnPrimary">Login Muse</button></section>
-        <button id="xlMuseChatBtn" type="button" class="btnPrimary btnLarge">Chat &amp; kontrol Excel</button>
-        <button id="xlMuseAnalyzeBtn" type="button" class="btnGhost btnLarge">Analisis file ini</button>
-        <p class="xlMuseHint">Muse mengontrol Excel asli via COM/agent/MCP. Edit selalu izin, backup, audit, dan konfirmasi.</p>
-      </aside>
     </div>
   </main>
 
