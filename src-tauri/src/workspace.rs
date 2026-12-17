@@ -1349,6 +1349,14 @@ if ($action -eq 'sheets') {
 // redirect dan bukan grid buatan; tanpa grid buatan bila Excel
 // tidak terpasang/gagal ditempel. Kontrol COM tetap lewat
 // xl_excel_com_action/xl_excel_com_edit (izin, backup, audit).
+#[derive(Serialize, Clone)]
+pub struct ExcelEmbedStatus {
+    pub embedded: bool,
+    pub visible: bool,
+    pub path: String,
+    pub detail: String,
+}
+
 fn embed_state() -> &'static Mutex<Option<EmbedState>> {
     static STATE: OnceLock<Mutex<Option<EmbedState>>> = OnceLock::new();
     STATE.get_or_init(|| Mutex::new(None))
