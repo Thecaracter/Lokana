@@ -1646,7 +1646,7 @@ mod embed_tests {
     #[test]
     fn embed_status_fallback_is_honest() {
         let s = embed_status_of(&None);
-        assert!(!s.embedded && s.detail.contains("fallback"));
+        assert!(!s.embedded && s.detail.contains("coba lagi"));
     }
     #[test]
     fn embed_rect_roundtrip() {
