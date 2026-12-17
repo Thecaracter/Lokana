@@ -1102,3 +1102,55 @@ body.excelOpen.xlHideSidebar .xlEdgeLeft{display:block;left:0;top:0;bottom:0;wid
 /* v0.2.1 persistent embed error, never silent fallback */
 .xlEmbedError{display:flex;flex-direction:column;gap:8px;align-items:flex-start;border:2px solid #f59e0b;background:rgba(245,158,11,.14);border-radius:12px;padding:14px;margin:10px 0}
 .xlEmbedError[hidden]{display:none}
+
+/* v0.3.0 simple Excel: left file sidebar, real Excel centre, Muse right */
+.xlSimpleBody{grid-template-columns:260px minmax(0,1fr)!important;height:100%}
+.xlSimple.hide-files .xlSimpleBody{grid-template-columns:minmax(0,1fr)!important}
+.xlSimple.hide-files .xlSimpleFiles{display:none!important}
+.xlSimpleFiles{display:flex;flex-direction:column;gap:10px;padding:52px 14px 14px;overflow:auto}
+.xlSimpleHead{display:flex;align-items:center;justify-content:space-between;font-size:18px}
+.xlSimpleCount{color:var(--muted,#94a3b8);font-size:13px;margin:0}
+.xlSimpleList .wsCard{border:0;background:transparent;padding:0}
+.xlSimpleList .wsPath,.xlSimpleList .wsPerms{display:none!important}
+.xlSimpleList .wsCardHead{display:flex;align-items:center;gap:6px}
+.xlSimplePreview{padding:0!important;min-width:0}
+.xlSimple .xlExcelHost{height:100%;min-height:0}
+.xlFilesToggle,.xlCopilotToggle,.xlFocusToggle{position:absolute;z-index:30;top:10px;border:1px solid var(--border,#1e3a5f);background:var(--panel,#111827);color:inherit;border-radius:999px;padding:8px 12px;cursor:pointer}
+.xlFilesToggle{left:12px}.xlCopilotToggle{right:64px}.xlFocusToggle{right:12px}
+.xlSimple.xlFocus .xlFilesToggle,.xlSimple.xlFocus .xlCopilotToggle{display:none}
+.museLoginCard{display:flex;gap:12px;align-items:center;justify-content:space-between;margin:10px 14px;padding:12px;border:1px solid var(--border,#1e3a5f);border-radius:14px}
+.museLoginCard span{display:block;color:var(--muted,#94a3b8);font-size:12px;margin-top:3px}
+@media (max-width:980px){.xlSimpleBody{grid-template-columns:220px minmax(0,1fr)!important}}
+
+/* v0.3.0 sidebar style foundation: Dribbble Light / Lokana Dark / Icon Rail.
+   Vanilla CSS, no new dependency. Candidates evaluated: CoreUI Sidebar
+   (MIT, narrow/hover/dark), Bootstrap Offcanvas, Web Awesome Page/Drawer,
+   zesdk Tauri vanilla patterns. Final style can be chosen in Lainnya. */
+.xlSimple[data-sidebar-style="dribbble"] .xlSimpleFiles{background:#f8fafc;color:#111827;border-right:1px solid #e5e7eb}
+.xlSimple[data-sidebar-style="dribbble"] .xlSimpleFiles .btnGhost{background:#fff;color:#111827;border-color:#e5e7eb}
+.xlSimple[data-sidebar-style="dribbble"] .xlRecentBtn,.xlSimple[data-sidebar-style="dribbble"] .wsFile{background:#fff!important;color:#111827!important;border-radius:14px}
+.xlSimple[data-sidebar-style="dark"] .xlSimpleFiles{background:#0b1020;color:#f8fafc}
+.xlSimple[data-sidebar-style="rail"] .xlSimpleBody{grid-template-columns:76px minmax(0,1fr)!important}
+.xlSimple[data-sidebar-style="rail"] .xlSimpleFiles{padding:52px 8px 12px;align-items:stretch}
+.xlSimple[data-sidebar-style="rail"] .xlSimpleHead strong,.xlSimple[data-sidebar-style="rail"] .xlSimpleCount,.xlSimple[data-sidebar-style="rail"] .xlRecent,.xlSimple[data-sidebar-style="rail"] .xlMore{display:none!important}
+.xlSimple[data-sidebar-style="rail"] .xlSimpleFiles .btnLarge{font-size:0;padding:14px 6px;border-radius:16px}
+.xlSimple[data-sidebar-style="rail"] #wsPickFileBtn::after{content:"＋";font-size:20px}
+.xlSimple[data-sidebar-style="rail"] #wsPickBtn::after{content:"▣";font-size:18px}
+
+/* v0.3.0 NEW Excel sidebars only; old service sidebar untouched.
+   Palette Lokana: Navy #16324F, Ink #0B1020, Sky #38BDF8,
+   Teal #2DD4BF, Cloud #F8FAFC. Dribbble rail + clean panel. */
+.xlSimpleBody{grid-template-columns:260px minmax(0,1fr) 320px!important}
+.xlSimple.hide-muse .xlSimpleBody{grid-template-columns:260px minmax(0,1fr)!important}
+.xlSimple.hide-files .xlSimpleBody{grid-template-columns:minmax(0,1fr) 320px!important}
+.xlSimple.hide-files.hide-muse .xlSimpleBody{grid-template-columns:minmax(0,1fr)!important}
+.xlSimple[data-sidebar-style="rail"] .xlSimpleBody{grid-template-columns:76px minmax(0,1fr) 320px!important}
+.xlSimple[data-sidebar-style="rail"].hide-muse .xlSimpleBody{grid-template-columns:76px minmax(0,1fr)!important}
+.xlMuseSidebar{background:#F8FAFC;color:#0B1020;border-left:1px solid #E2E8F0;padding:52px 16px 16px;overflow:auto;display:flex;flex-direction:column;gap:12px}
+.xlMuseSidebar[hidden]{display:none!important}
+.xlMuseHead{display:flex;align-items:center;gap:10px}.xlMuseHead div{flex:1}.xlMuseHead span{display:block;color:#64748B;font-size:12px}
+.xlMuseMark{width:40px;height:40px;border-radius:14px;background:#16324F;color:#F8FAFC;display:grid;place-items:center;font-weight:800}
+.xlMuseSidebar .museLoginCard{margin:0;background:#fff;border-color:#E2E8F0}
+.xlMuseHint{color:#64748B;font-size:13px;line-height:1.5}
+.xlSimple[data-sidebar-style="dribbble"] .xlSimpleFiles{background:#F8FAFC;color:#0B1020}
+.xlSimple[data-sidebar-style="dark"] .xlMuseSidebar{background:#0B1020;color:#F8FAFC;border-color:#1E3A5F}
