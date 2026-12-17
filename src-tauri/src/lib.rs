@@ -4581,6 +4581,49 @@ async fn open_link_popup(
     Ok(())
 }
 
+
+/// v0.3.3: Login Muse popup. Root cause of "popup tidak muncul" on
+/// v0.3.2: the button reused open_link_popup, a CHILD webview inside
+/// the main window at popup_bounds over the centre pane — exactly the
+/// rect the owned, borderless Excel window is glued to. Excel is an
+/// owned window (always above Lokana) and embed_monitor re-glues it
+/// with HWND_TOP + BringWindowToTop every 120 ms, so the login popup
+/// was created but instantly covered by Excel; the link bar too.
+/// Fix: a separate top-level window, always-on-top (above the
+/// non-topmost Excel band), focused, centred. No capability is
+/// granted to the "muse-login" window (capabilities/default.json
+/// lists only "main"), so muse.ai gets no Tauri IPC. Lokana never
+/// reads or stores the password; login is direct to Meta.
+const MUSE_LOGIN_LABEL: &str = "muse-login";
+#[tauri::command]
+async fn open_muse_login(app: tauri::AppHandle) -> Result<String, String> {
+    if let Some(win) = app.get_webview_window(MUSE_LOGIN_LABEL) {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_always_on_top(true);
+        win.set_focus().map_err(|e| format!("Popup login Muse ada tapi gagal difokuskan: {e}"))?;
+        return Ok("Popup login Muse sudah terbuka dan difokuskan di depan Excel.".into());
+    }
+    let url = tauri::Url::parse("https://muse.ai/").map_err(|e| e.to_string())?;
+    let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?
+        .join("profiles").join("muse-login");
+    std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
+    let win = tauri::WebviewWindowBuilder::new(&app, MUSE_LOGIN_LABEL, WebviewUrl::External(url))
+        .title("Login Muse — Lokana")
+        .inner_size(1100.0, 820.0)
+        .min_inner_size(480.0, 600.0)
+        .center()
+        .always_on_top(true)
+        .focused(true)
+        .data_directory(data_dir)
+        .build()
+        .map_err(|e| format!("Popup login Muse gagal dibuat: {e}"))?;
+    let _ = win.show();
+    let _ = win.set_always_on_top(true);
+    win.set_focus().map_err(|e| format!("Popup login Muse dibuat tapi gagal difokuskan: {e}"))?;
+    Ok("Popup login Muse terbuka di depan Excel. Login langsung ke Meta.".into())
+}
+
 /// Close the link popup and bring the service layout back
 /// (single mode or both split panes, via the layout pass).
 ///
@@ -6719,6 +6762,7 @@ pub fn run() {
             ocr_status,
             ocr_pick_and_read,
             open_link_popup,
+            open_muse_login,
             close_link_popup,
             open_external,
             run_installer,

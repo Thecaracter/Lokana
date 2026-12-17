@@ -7745,14 +7745,24 @@ function paintMuseLogin() {
   if (st) st.textContent = "Login resmi muse.ai lewat popup.";
 }
 el("museLoginBtn")?.addEventListener("click", async () => {
-  currentLink = "https://muse.ai/";
-  el("linkUrlText").textContent = currentLink;
-  el("linkUrlText").title = currentLink;
-  linkBar.hidden = false;
-  linkPopupOpen = true;
-  paintLoadBars();
-  try { await invoke("open_link_popup", { url: currentLink, source: null }); }
-  catch (e) { showToast("Popup Muse gagal dibuka: " + e); }
+  // v0.3.3: jendela login terpisah always-on-top di depan Excel.
+  // Jalur lama open_link_popup adalah child webview di rect pane
+  // tengah yang sama dengan Excel owned window, jadi popup tertutup
+  // Excel dan terlihat tidak muncul. Error tampil jelas + retry.
+  const btn = el("museLoginBtn");
+  const st = el("museLoginStatus");
+  if (btn) btn.disabled = true;
+  if (st) st.textContent = "Membuka popup login Muse…";
+  try {
+    const msg = await invoke("open_muse_login");
+    if (st) st.textContent = msg || "Popup login Muse terbuka di depan Excel. Login langsung ke Meta.";
+  } catch (e) {
+    const detail = "Popup Muse gagal dibuka: " + e + " Klik Login Muse untuk coba lagi.";
+    if (st) st.textContent = detail;
+    showToast(detail);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 });
 paintMuseLogin();
 

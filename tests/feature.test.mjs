@@ -97,9 +97,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.2");
-assert.equal(tauriConf.version, "0.3.2");
-assert.ok(cargoToml.includes('version = "0.3.2"'));
+assert.equal(pkg.version, "0.3.3");
+assert.equal(tauriConf.version, "0.3.3");
+assert.ok(cargoToml.includes('version = "0.3.3"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -372,7 +372,7 @@ assert.ok(!html.includes('id="xlSidebarStyle"') && !js.includes("xlFilesToggle")
 assert.ok(html.includes('id="xlOpenFileBtn"') && html.includes('id="xlFilePopup"') && html.includes('role="dialog" aria-label="Buka file Excel"'));
 assert.ok((html.match(/id="agentPanel"/g)||[]).length===1 && (html.match(/id="museLoginBtn"/g)||[]).length===1);
 assert.ok(html.includes('<h2>Muse</h2>') && html.includes('id="xlMuseAnalyzeBtn"'));
-assert.ok(js.includes("function xlFilePopupToggle") && js.includes("openAgentDrawer") && js.includes('https://muse.ai/'));
+assert.ok(js.includes("function xlFilePopupToggle") && js.includes("openAgentDrawer") && js.includes('open_muse_login'));
 assert.ok(js.includes("Rect Excel mengikuti satu AI controller kanan"));
 assert.ok(css.includes(".xlSimpleBody{grid-template-columns:minmax(0,1fr)!important"));
 assert.ok(css.includes("#16324F") && css.includes("#0B1020") && css.includes("#38BDF8"));
@@ -393,8 +393,24 @@ assert.ok(/<details id="museAdvanced"[^>]*hidden>/.test(html), "advanced hidden 
 const mainPanel = html.slice(html.indexOf('id="agentPanel"'), html.indexOf('id="museAdvanced"'));
 assert.ok(!mainPanel.includes("Batas token") && !mainPanel.includes("MCP lokal") && !mainPanel.includes("Kelola izin"), "no API/token/MCP UI in main panel");
 assert.ok(html.indexOf('id="agentList"') < html.indexOf('id="agentForm"'), "chat above input at bottom");
-assert.ok(html.includes('class="museQuickRow"') && html.includes('id="museLoginBtn"') && js.includes('https://muse.ai/'));
+assert.ok(html.includes('class="museQuickRow"') && html.includes('id="museLoginBtn"') && js.includes('open_muse_login'));
 assert.ok(css.includes("#agentPanel .agentChatList{flex:1") && css.includes("@media (max-width:560px)"));
 assert.ok(existsSync("docs/REVIEW-v0.3.2.md") && existsSync("docs/RELEASE-NOTES-v0.3.2.md"));
 assert.ok(existsSync("docs/preview-excel-muse-v0.3.2.html"));
 console.log("v0.3.2 full-height Excel + chat-first one Muse tests OK");
+
+// v0.3.3 Login Muse popup di depan Excel (akar: child webview tertutup Excel owned)
+const libRs033 = readFileSync("src-tauri/src/lib.rs", "utf8");
+const cap033 = readFileSync("src-tauri/capabilities/default.json", "utf8");
+assert.ok(js.includes('invoke("open_muse_login")'), "button uses dedicated login command");
+const museHandler = js.slice(js.indexOf('el("museLoginBtn")'), js.indexOf('paintMuseLogin();', js.indexOf('el("museLoginBtn")')));
+assert.ok(!museHandler.includes('invoke("open_link_popup"'), "login must not reuse covered child popup");
+assert.ok(museHandler.includes("Klik Login Muse untuk coba lagi") && museHandler.includes("btn.disabled = false"), "error state + retry");
+assert.ok(libRs033.includes('const MUSE_LOGIN_LABEL: &str = "muse-login"'));
+assert.ok(libRs033.includes("WebviewWindowBuilder::new(&app, MUSE_LOGIN_LABEL"));
+assert.ok(libRs033.includes(".always_on_top(true)") && libRs033.includes("set_always_on_top(true)") && libRs033.includes("set_focus()"));
+assert.ok(libRs033.includes("get_webview_window(MUSE_LOGIN_LABEL)"), "existing popup refocused, no duplicate label");
+assert.ok(libRs033.includes("open_muse_login,"), "command registered");
+assert.ok(!cap033.includes("muse-login"), "remote muse.ai window gets no Tauri IPC capability");
+assert.ok(existsSync("docs/REVIEW-v0.3.3.md") && existsSync("docs/RELEASE-NOTES-v0.3.3.md"));
+console.log("v0.3.3 Muse login popup in front of Excel + error/retry tests OK");
