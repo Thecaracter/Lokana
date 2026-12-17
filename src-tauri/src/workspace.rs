@@ -1433,7 +1433,11 @@ mod embed_win {
             let flags = SWP_FRAMECHANGED | SWP_NOACTIVATE
                 | if show { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
             let _ = SetWindowPos(ex, Some(HWND_TOP), x, y, w, h, flags);
+            if show { let _ = BringWindowToTop(ex); }
         }
+    }
+    pub fn is_visible(raw: isize) -> bool {
+        alive(raw) && unsafe { IsWindowVisible(hwnd(raw)).as_bool() }
     }
     pub fn show(raw: isize, visible: bool) {
         unsafe { let _ = ShowWindow(hwnd(raw), if visible { SW_SHOW } else { SW_HIDE }); }
@@ -1521,9 +1525,14 @@ pub fn xl_excel_embed_open(
         let script = r#"
 $ErrorActionPreference = 'Stop'
 $excel = New-Object -ComObject Excel.Application
+# v0.2.1 root cause: without UserControl, Excel created by automation
+# QUITS when the PowerShell COM client exits and releases its reference,
+# so the glued window vanished and Lokana silently fell back to the grid.
+$excel.UserControl = $true
 $excel.DisplayAlerts = $false
 $wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH, 0, $false, 5, '', '', $true)
 $excel.Visible = $true
+try { $excel.Interactive = $true } catch {}
 try { $wb.Windows.Item(1).WindowState = -4137 } catch {}
 Write-Output ("{0}|{1}" -f $excel.Hwnd, $excel.Version)
 "#;
@@ -1542,7 +1551,20 @@ Write-Output ("{0}|{1}" -f $excel.Hwnd, $excel.Version)
             orig_ex_style: embed_win::ex_style(hwnd_raw),
             rect, visible: true, path: target.to_string_lossy().to_string(),
         };
-        embed_win::glue(st.excel_hwnd, st.owner_hwnd, st.rect, true);
+        // v0.2.1: prove the Excel window survives and is visible after
+        // glue; retry, and fail loudly with the exact reason instead of
+        // silently falling back to the Lokana grid.
+        let mut verified = false;
+        for _ in 0..6 {
+            embed_win::glue(st.excel_hwnd, st.owner_hwnd, st.rect, true);
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            if embed_win::alive(st.excel_hwnd) && embed_win::is_visible(st.excel_hwnd) {
+                verified = true; break;
+            }
+        }
+        if !verified {
+            return Err("Jendela Excel asli tertutup/tidak terlihat sesaat setelah dibuka di dalam Lokana. Pastikan Microsoft Excel terpasang dan tidak ada dialog Excel (recovery/macro/aktivasi) yang menunggu. Pratinjau cadangan Lokana ditampilkan.".into());
+        }
         embed_win::focus(st.excel_hwnd);
         *embed_state().lock().unwrap() = Some(st);
         embed_monitor(app.clone(), hwnd_raw);

@@ -97,9 +97,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.2.0");
-assert.equal(tauriConf.version, "0.2.0");
-assert.ok(cargoToml.includes('version = "0.2.0"'));
+assert.equal(pkg.version, "0.2.1");
+assert.equal(tauriConf.version, "0.2.1");
+assert.ok(cargoToml.includes('version = "0.2.1"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -356,3 +356,13 @@ assert.ok(css.includes(".xlExcelHost{") && css.includes(".excelMain.xlEmbedded #
 assert.ok(existsSync("docs/REVIEW-v0.1.9.md") && existsSync("docs/RELEASE-NOTES-v0.1.9.md"));
 assert.ok(existsSync("docs/preview-excel-embed-v0.2.0.html"));
 console.log("v0.2.0 real Excel embedded in Lokana tests OK");
+
+// v0.2.1 hotfix: Excel auto-embed must not die silently / fallback grid
+assert.ok(wsRs.includes("$excel.UserControl = $true"), "UserControl keeps Excel alive after COM client exits");
+assert.ok(wsRs.includes("is_visible") && wsRs.includes("BringWindowToTop"));
+assert.ok(wsRs.includes("tertutup/tidak terlihat sesaat setelah dibuka"));
+assert.ok(html.includes('id="xlEmbedError"') && html.includes('id="xlEmbedRetryBtn"'));
+assert.ok(js.includes("xlEmbedRetryBtn") && js.includes("auto-embed real Excel immediately"));
+assert.ok(css.includes(".xlEmbedError{"));
+assert.ok(existsSync("docs/REVIEW-v0.2.1.md") && existsSync("docs/RELEASE-NOTES-v0.2.1.md"));
+console.log("v0.2.1 Excel auto-embed hotfix tests OK");

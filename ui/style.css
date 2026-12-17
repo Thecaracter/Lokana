@@ -1151,3 +1151,7 @@ body.excelOpen.xlHideSidebar .xlEdgeLeft{display:block;left:0;top:0;bottom:0;wid
 .excelMain.xlEmbedded .xlExcelHost{min-height:calc(100vh - 250px)}
 .excelMain.xlFocus.xlEmbedded .xlExcelHost{min-height:calc(100vh - 90px)}
 @media (prefers-reduced-motion:reduce){.xlExcelHost{transition:none}}
+
+/* v0.2.1 persistent embed error, never silent fallback */
+.xlEmbedError{display:flex;flex-direction:column;gap:8px;align-items:flex-start;border:2px solid #f59e0b;background:rgba(245,158,11,.14);border-radius:12px;padding:14px;margin:10px 0}
+.xlEmbedError[hidden]{display:none}

@@ -8584,6 +8584,11 @@ async function xlOpenFile(wsId, rel, sheet) {
     xlRecentRender();
   } catch (_) {}
   xlState.wsId = wsId; xlState.rel = rel; xlState.edits.clear(); xlState.sel = null; xlPaintButtons();
+  // v0.2.1: auto-embed real Excel immediately, no extra click, and do
+  // not wait for the fallback preview parse first.
+  if (/\.(xlsx|xlsm|xlsb|xls|csv)$/i.test(rel) && typeof xlEmbedOpen === "function") {
+    requestAnimationFrame(() => xlEmbedOpen(false));
+  }
   el("xlDiffBox").hidden = true;
   // Honest skeleton while the workbook parses (v0.1.3).
   el("xlGridWrap").innerHTML = '<div class="xlSkeleton" role="status">Memuat Excel…</div>';
@@ -9229,6 +9234,7 @@ async function xlEmbedOpen(manual) {
       id: xlState.wsId, rel: xlState.rel, rect: xlEmbedRect(),
     });
     window.__xlEmbedded = !!st.embedded;
+    if (window.__xlEmbedded) el("xlEmbedError").hidden = true;
     excelPanel.classList.toggle("xlEmbedded", window.__xlEmbedded);
     el("xlEmbedStatus").textContent = st.detail;
     xlEmbedLastRect = "";
@@ -9238,13 +9244,17 @@ async function xlEmbedOpen(manual) {
     window.__xlEmbedded = false;
     excelPanel.classList.remove("xlEmbedded");
     host.hidden = true;
-    showToast("Excel asli tidak bisa ditempel: " + e + " Pratinjau cadangan ditampilkan.");
+    // v0.2.1: persistent, screenshot-able reason + retry; never silent.
+    el("xlEmbedErrorText").textContent = String(e);
+    el("xlEmbedError").hidden = false;
+    showToast("Excel asli tidak bisa ditempel. Alasan dan tombol coba lagi tampil di atas tabel.");
   } finally {
     xlEmbedBusy = false;
     xlPaintButtons();
   }
 }
 el("xlEmbedBtn").addEventListener("click", () => xlEmbedOpen(true));
+el("xlEmbedRetryBtn").addEventListener("click", () => xlEmbedOpen(true));
 el("xlEmbedDetachBtn").addEventListener("click", async () => {
   try {
     await invoke("xl_excel_embed_detach");
@@ -9277,6 +9287,8 @@ try {
     excelPanel.classList.remove("xlEmbedded");
     el("xlExcelHost").hidden = true;
     xlPaintButtons();
+    el("xlEmbedErrorText").textContent = "Jendela Excel asli tertutup, jadi pratinjau cadangan Lokana ditampilkan. Klik coba lagi untuk menempel Excel asli lagi.";
+    el("xlEmbedError").hidden = false;
     showToast("Excel asli ditutup. Pratinjau cadangan ditampilkan.");
   });
 } catch (_) {}
