@@ -34,3 +34,6 @@ jobs:
       - name: Run Rust unit tests (agent)
         working-directory: src-tauri
         run: cargo test --lib
+      - name: Excel glue harness (dummy window, production glue)
+        working-directory: src-tauri
+        run: cargo test --test embed_glue_harness -- --nocapture

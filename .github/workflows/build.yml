@@ -62,6 +62,9 @@ jobs:
             cargo test --manifest-path src-tauri/Cargo.toml --target ${{ matrix.target }} --no-run
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Excel glue harness (dummy window, production glue)
+        if: matrix.arch == 'x64'
+        run: cargo test --manifest-path src-tauri/Cargo.toml --target ${{ matrix.target }} --test embed_glue_harness -- --nocapture
       - name: Build installers (${{ matrix.arch }})
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -109,6 +112,15 @@ jobs:
             Write-Host "Passive update-install exit code: $($proc2.ExitCode)"
             if (-not (Test-Path $installed)) { throw "Lokana.exe missing after passive update install" }
           }
+      - name: Dump exe DPI manifest (B5 evidence)
+        if: matrix.arch == 'x64'
+        shell: powershell
+        run: |
+          $exe = "src-tauri/target/${{ matrix.target }}/release/lokana.exe"
+          $text = [System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($exe))
+          $hits = [regex]::Matches($text, ".{0,80}(dpiAware|dpiAwareness|PerMonitor|supportedOS).{0,80}")
+          if ($hits.Count -eq 0) { Write-Host "MANIFEST_DPI: no dpiAware/dpiAwareness string in exe" }
+          foreach ($h in $hits) { Write-Host ("MANIFEST_DPI: " + ($h.Value -replace "[^\x20-\x7E]",".")) }
       - uses: actions/upload-artifact@v4
         with:
           name: lokana-windows-${{ matrix.arch }}

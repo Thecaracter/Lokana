@@ -7,6 +7,7 @@ use tauri::webview::{
 use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, State, WebviewUrl, WindowEvent};
 
 mod agent;
+pub mod embed_glue;
 mod efficiency;
 mod excel;
 mod mcp;
