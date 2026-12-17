@@ -755,10 +755,11 @@ body.drawerOccupied #welcome{margin-right:min(380px,calc(100vw - 108px))}
 .agentField button{padding:8px 12px;border-radius:8px;border:0;font-weight:600;cursor:pointer;flex:none}
 .agentField .setRow{flex-wrap:wrap}
 .agentSvcList{display:flex;flex-direction:column;gap:6px;margin-top:8px}
-.agentSvcRow{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:10px;background:var(--raised);border:1px solid var(--border);font-size:13px;cursor:pointer}
+.agentSvcRow{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:8px 10px;border-radius:10px;background:var(--raised);border:1px solid var(--border);font-size:13px;cursor:pointer}
 .agentSvcRow input{accent-color:var(--accent);flex:none}
 .agentSvcName{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
 .agentSvcTag{font-size:11px;color:var(--muted);padding:2px 8px;border-radius:99px;border:1px solid var(--border-strong);flex:none}
+.agentSkillDesc{flex-basis:100%;font-size:11px;line-height:1.45;color:var(--muted)}
 .agentConfirmCard{align-self:stretch;padding:12px;border-radius:12px;background:var(--panel);border:1px solid var(--accent);display:flex;flex-direction:column;gap:8px}
 .agentConfirmTitle{font-size:12.5px;font-weight:700;color:var(--accent)}
 .agentConfirmDesc{font-size:13px;color:var(--text);line-height:1.45;white-space:pre-wrap}
@@ -1228,12 +1229,12 @@ body.excelOpen.xlHideSidebar .xlEdgeLeft{display:block;left:0;top:0;bottom:0;wid
 @media (max-width:560px){#agentPanel .drawerHead{padding:10px}.museHeadSub{display:none}#agentPanel #agentSendBtn{padding:10px 14px}}
 
 /* v0.3.3 popup dialog Login Muse melayang di dalam Lokana */
-.museLoginDialog{width:min(880px,calc(100vw - 108px));height:min(760px,calc(100vh - 96px));max-height:min(760px,calc(100vh - 96px));padding:0;overflow:hidden;z-index:40}
-.museLoginHead{padding:14px 18px;border-bottom:1px solid var(--border,#1e3a5f)}
-.museLoginHead span{display:block;color:var(--muted,#94a3b8);font-size:12px;margin-top:3px}
-.museLoginBody{flex:1;min-height:320px;background:#0F2238}
-.museLoginFoot{padding:12px 18px;border-top:1px solid var(--border,#1e3a5f);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
-@media (max-width:560px){.museLoginDialog{width:calc(100vw - 24px);height:calc(100vh - 24px);max-height:calc(100vh - 24px)}}
+/* v0.3.8: login Muse di side-panel kanan (bukan modal tengah).
+   Ikon Muse sidebar kiri sejajar WA/YouTube/Excel. */
+.museSideBtn{color:#38BDF8}
+.museSideBtn[aria-pressed="true"]{background:var(--hover);border-color:var(--accent)}
+.museLoginBody{margin:10px 14px 0;height:min(520px,55vh);min-height:340px;border:1px solid var(--border,#1e3a5f);border-radius:14px;background:#0F2238;overflow:hidden}
+.museLoginPanelRow{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 14px 0;font-size:12px;color:var(--muted,#94a3b8)}
 
 /* v0.3.3 bersihkan tampilan utama: hanya Excel, Login Muse, chat,
    input kirim, Buka file. Teknis/token/MCP/API key/izin/analisis/

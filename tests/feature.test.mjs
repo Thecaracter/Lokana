@@ -97,9 +97,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.7");
-assert.equal(tauriConf.version, "0.3.7");
-assert.ok(cargoToml.includes('version = "0.3.7"'));
+assert.equal(pkg.version, "0.3.8");
+assert.equal(tauriConf.version, "0.3.8");
+assert.ok(cargoToml.includes('version = "0.3.8"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -400,25 +400,29 @@ assert.ok(existsSync("docs/REVIEW-v0.3.2.md") && existsSync("docs/RELEASE-NOTES-
 assert.ok(existsSync("docs/preview-excel-muse-v0.3.2.html"));
 console.log("v0.3.2 full-height Excel + chat-first one Muse tests OK");
 
-// v0.3.3 popup dialog Login Muse melayang di dalam Lokana
+// v0.3.8 login Muse di side-panel (modal tengah v0.3.3 dihapus)
 const libRs033 = readFileSync("src-tauri/src/lib.rs", "utf8");
 const cap033 = readFileSync("src-tauri/capabilities/default.json", "utf8");
-assert.ok(html.includes('id="museLoginDialog"') && html.includes('class="picker museLoginDialog"') && html.includes('role="dialog" aria-modal="true"'), "floating dialog in Lokana");
-assert.ok(html.includes('id="museLoginBody"') && html.includes('id="museLoginClose"') && html.includes('id="museLoginDone"') && html.includes('id="museLoginRetry"'));
-assert.ok(css.includes(".museLoginDialog{") && css.includes("z-index:40"));
-assert.ok(js.includes('invoke("open_muse_login", { rect: museLoginRect() })'), "dialog body rect to backend");
-assert.ok(js.includes("museLoginHide") && js.includes('invoke("close_muse_login")') && js.includes("xlEmbedSync(false)"), "close returns to same Excel");
-assert.ok(js.includes("xlEmbedHideNow()") && js.includes('set_services_parked'), "Excel/services behind dialog");
-const museHandler = js.slice(js.indexOf("// v0.3.3 popup dialog"), js.indexOf("paintMuseLogin();", js.indexOf("// v0.3.3 popup dialog")));
+assert.ok(!html.includes('id="museLoginDialog"') && !html.includes("Selesai / Tutup") && !html.includes('id="museLoginDone"'), "no center modal, no Selesai/Tutup");
+assert.ok(html.indexOf('id="agentPanel"') < html.indexOf('id="museLoginBody"') && html.indexOf('id="museLoginBody"') < html.indexOf('id="excelPanel"'), "login body inside right side-panel");
+assert.ok(html.includes('id="museLoginClose"') && html.includes('id="museLoginRetry"') && html.includes('id="museLoginPanelRow"'));
+assert.ok(css.includes(".museLoginBody{") && css.includes(".museSideBtn{"), "side-panel login + sidebar icon styles");
+assert.ok(js.includes('invoke("open_muse_login", { rect: museLoginRect() })'), "panel body rect to backend");
+assert.ok(js.includes("museLoginHide") && js.includes('invoke("close_muse_login")') && js.includes("xlEmbedSync(false)"), "close refreshes same Excel");
+assert.ok(js.includes('listen("muse-login-done"') && libRs033.includes('"muse-login-done"'), "auto-close after login");
+assert.ok(libRs033.includes("on_navigation") && libRs033.includes("muse_login_is_done"), "backend detects auth -> muse.ai");
+assert.ok(libRs033.includes('join("profiles").join("muse-login")'), "persistent login profile");
+const museHandler = js.slice(js.indexOf("// v0.3.8 login Muse"), js.indexOf("paintMuseLogin();", js.indexOf("// v0.3.8 login Muse")));
 assert.ok(!museHandler.includes('invoke("open_link_popup"'), "not covered child popup route");
-assert.ok(museHandler.includes("Klik Coba lagi") || museHandler.includes("Coba lagi"), "error + retry");
+assert.ok(!museHandler.includes("xlEmbedHideNow"), "login in panel does not hide Excel");
+assert.ok(museHandler.includes("Coba lagi"), "error + retry");
 assert.ok(libRs033.includes('const MUSE_LOGIN_LABEL: &str = "muse-login"'));
 assert.ok(libRs033.includes("WebviewBuilder::new(MUSE_LOGIN_LABEL") && libRs033.includes("window.add_child(builder, pos, size)"), "in-app dialog webview, not separate window");
 assert.ok(!libRs033.includes("WebviewWindowBuilder::new(&app, MUSE_LOGIN_LABEL"), "not separate window");
 assert.ok(libRs033.includes("open_muse_login,") && libRs033.includes("close_muse_login,") && libRs033.includes("muse_login_resize,"));
 assert.ok(!cap033.includes("muse-login"), "remote muse.ai gets no Tauri IPC");
 assert.ok(existsSync("docs/REVIEW-v0.3.4.md") && existsSync("docs/RELEASE-NOTES-v0.3.4.md"));
-console.log("v0.3.3 Muse login popup dialog in Lokana + error/retry tests OK");
+console.log("v0.3.8 Muse login side-panel auto-close + error/retry tests OK");
 assert.ok(css.includes("#agentPanel .agentStatusBar") && css.includes("#agentPanel .museQuickRow"), "technical UI hidden from main view");
 assert.ok(!css.includes("#agentPanel #museAdvanced{") && html.includes('id="agentOpenAdvanced"') && html.includes("Pengaturan lanjutan"), "advanced hidden not deleted, access via menu");
 assert.ok(js.includes('empty.textContent = "Tanya Muse tentang Excel ini."'));
@@ -426,7 +430,7 @@ console.log("v0.3.3 clean main view tests OK");
 // switch Excel -> YouTube/layanan lain -> Excel: Excel wajib hide
 assert.ok(js.includes("if (excelMainOpen) await hideExcelMain(false)"), "switch waits Excel hide");
 assert.ok(js.includes("await xlEmbedHideNow()") && js.includes('invoke("xl_excel_embed_hide")'), "direct backend hide, no dedupe");
-assert.ok(js.includes("!linkPopupOpen && !museLoginOpen"), "hide on link/login popup");
+assert.ok(!js.includes("!linkPopupOpen && !museLoginOpen"), "v0.3.8 login panel does not hide Excel");
 assert.ok(js.includes("xlEmbedModalOpen()"), "hide on modal");
 console.log("v0.3.3 Excel hide on switch/modal/popup tests OK");
 assert.ok(css.includes("panel kanan seperti Muse extension") && css.includes(".musePlusBtn") || html.includes("musePlusBtn"));
@@ -520,8 +524,87 @@ assert.ok(js.includes("xlPanelMaxW") && js.includes("Math.min(640"), "drag panel
 assert.ok(!css.includes(".drawer{width:min(360px,calc(100vw - 92px))}"), "cascade .drawer 360px <=900px removed");
 assert.ok(js.includes("closing panel still occupies the strip"), "panel closing 110ms strip handled");
 const harness2 = readFileSync("src-tauri/tests/embed_glue_harness.rs", "utf8");
-assert.ok(harness2.includes("WM_NCCALCSIZE") && harness2.includes("inset-custom-after-strip"), "harness inset nonzero after strip");
+assert.ok(harness2.includes("WM_NCCALCSIZE") && harness2.includes("ribbon-nc-top96"), "harness ribbon NC top inset scenario");
 assert.ok(harness2.includes("reject-once-recover") && harness2.includes("self-shift-recover"), "harness wrong-landing recovery");
 assert.ok(harness2.includes("race hammer") && harness2.includes("negative-target"), "harness race hammer + true negative target");
 assert.ok(harness2.includes("un-maximize does not steal focus") && harness2.includes("minimize/restore visible="), "harness focus/z-order + minimize fit");
 console.log("v0.3.7 iterasi 2 veto tests OK");
+
+// v0.3.8 ribbon utuh + ikon Muse sidebar kiri + 6 skill .agents
+assert.ok(glueRs.includes("compensation_insets") && glueRs.includes("(insets.0, 0, insets.2, insets.3)"), "top inset never compensated, ribbon stays in pane");
+assert.ok(glueRs.includes("client_top_inset") && glueRs.includes("inset atas TIDAK dikompensasi"), "ribbon strip measured + diag");
+assert.ok(!glueRs.includes("dwm_r.left.max(client_r.left)"), "no DWM+client intersection eating ribbon");
+assert.ok(wsRs.includes("GetPressedMso('MinimizeRibbon')") && wsRs.includes("ExecuteMso('MinimizeRibbon')") && wsRs.includes("ribbonMinimized="), "COM unminimize ribbon probe + diag");
+assert.ok(wsRs.includes("DisplayFullScreen = $false"), "COM leaves Excel full-screen view");
+assert.ok(harness2.includes("client_top_inset=96") && harness2.includes("ribbon not pushed above pane"), "harness proves ribbon strip inside pane");
+assert.ok(html.includes('id="museSideBtn"') && html.indexOf('id="excelSideBtn"') < html.indexOf('id="museSideBtn"') && html.indexOf('id="museSideBtn"') < html.indexOf('id="addBtn"'), "Muse icon left sidebar aligned with Excel/services");
+assert.ok(js.includes('el("museSideBtn")?.addEventListener("click", toggleMuseSidePanel)'), "sidebar Muse toggles right side-panel");
+assert.ok(js.includes('el("museSideBtn")?.setAttribute("aria-pressed"'), "sidebar Muse pressed state syncs");
+assert.ok(html.includes('id="aiModeClaude"') && html.includes('id="aiModeApiKey"') && js.includes("applyAiMode"), "Muse | API Key toggle kept");
+for (const skill of ["excel-master-kongsi","active-context-reader","data-audit","it-scripting-helper","whatsapp-quick-draft","report-formatter"]) {
+  const p = `.agents/skills/${skill}/SKILL.md`;
+  assert.ok(existsSync(p), `skill ${skill} exists`);
+  const body = readFileSync(p, "utf8").replace(/\r\n/g, "\n"); // Windows checkout CRLF
+  assert.ok(body.startsWith("---\nname: " + skill + "\ndescription:"), `skill ${skill} frontmatter`);
+  assert.ok(body.includes("tanpa konfirmasi"), `skill ${skill} no-overwrite rule`);
+}
+const kongsi = readFileSync(".agents/skills/excel-master-kongsi/SKILL.md", "utf8");
+for (const cat of ["Penjualan","Stok gudang","Piutang","Kas harian","VLOOKUP","HLOOKUP","Pivot","SUMIF","Suggest Refill","Suggest PO","Request Tarik","Request Training","Cikupa","Pangjay","titik koma","Self-check"]) {
+  assert.ok(kongsi.includes(cat), `kongsi skill covers ${cat}`);
+}
+assert.ok(kongsi.includes("=SUMIF($A:$A;$A2;$F:$F)"), "kongsi formulas use semicolon separator");
+assert.ok(!kongsi.includes("SUMIF($A:$A,$A2"), "no comma-separator formula examples");
+assert.ok(existsSync("docs/REVIEW-v0.3.8.md") && existsSync("docs/RELEASE-NOTES-v0.3.8.md"));
+console.log("v0.3.8 ribbon + sidebar Muse + 6 skills tests OK");
+
+// v0.3.8 iterasi 2 — veto korektor 1: toggle API Key saat login Muse
+// terbuka menutup login UTUH (webview native + body + row), bukan cuma
+// menyembunyikan kartu DOM.
+const applyAiModeStart = js.indexOf("function applyAiMode() {");
+const applyAiModeBody = js.slice(applyAiModeStart, js.indexOf('el("aiModeClaude")?.addEventListener', applyAiModeStart));
+assert.ok(applyAiModeBody.includes("if (museLoginOpen) museLoginHide(false);"),
+  "applyAiMode API Key closes open Muse login webview via museLoginHide");
+assert.ok(applyAiModeBody.includes('el("museLoginBody")') && applyAiModeBody.includes("body.hidden = true"),
+  "applyAiMode API Key hides museLoginBody");
+assert.ok(applyAiModeBody.includes('el("museLoginPanelRow")') && applyAiModeBody.includes("panelRow.hidden = true"),
+  "applyAiMode API Key hides museLoginPanelRow");
+assert.ok(js.includes('invoke("close_muse_login")'),
+  "museLoginHide closes the native login webview in backend");
+
+// v0.3.8 iterasi 2 — veto korektor 2: 6 skill sampai aplikasi terinstal.
+// bundle.resources memetakan tiap .agents/skills/<nama>/SKILL.md ke
+// skills/<nama>/SKILL.md, loader Rust membaca resource_dir/skills,
+// daftar Pengaturan menampilkan badge Bawaan, system prompt memuat
+// ringkasan, read_skill melayani isi lengkapnya.
+const tauriConfVeto2 = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
+const bundleResources = tauriConfVeto2.bundle.resources;
+assert.ok(bundleResources && typeof bundleResources === "object" && !Array.isArray(bundleResources),
+  "tauri.conf bundle.resources is a source->target map");
+const bundledSkills = ["excel-master-kongsi","active-context-reader","data-audit","it-scripting-helper","whatsapp-quick-draft","report-formatter"];
+assert.equal(Object.keys(bundleResources).length, 6, "exactly 6 bundled skill resources");
+for (const skill of bundledSkills) {
+  const src = `../.agents/skills/${skill}/SKILL.md`;
+  assert.equal(bundleResources[src], `skills/${skill}/SKILL.md`,
+    `bundle resource maps ${skill} into installed skills/`);
+  assert.ok(existsSync(`.agents/skills/${skill}/SKILL.md`), `bundled source ${skill} exists`);
+}
+const agentRsVeto2 = readFileSync("src-tauri/src/agent.rs", "utf8");
+assert.ok(agentRsVeto2.includes("BUNDLED_SKILL_NAMES") && bundledSkills.every(n => agentRsVeto2.includes(`"${n}"`)),
+  "Rust loader knows all 6 bundled skill names");
+assert.ok(agentRsVeto2.includes("app.path().resource_dir()") && agentRsVeto2.includes('resource_dir.join("skills")'),
+  "loader reads skills from installed resource_dir/skills");
+assert.ok(agentRsVeto2.includes("load_bundled_skills_from") && agentRsVeto2.includes("parse_skill_frontmatter"),
+  "loader parses bundled SKILL.md frontmatter");
+assert.ok(agentRsVeto2.includes("bundled_skill_summary_block(&load_bundled_skills(app))"),
+  "system prompt includes bundled skill summaries");
+assert.ok(agentRsVeto2.includes("bundled_skill_canonical(fname)") && agentRsVeto2.includes("read_bundled_skill(app, canonical)"),
+  "read_skill serves bundled skill content");
+assert.ok(agentRsVeto2.includes("builtin: true") && agentRsVeto2.includes("Skill bawaan Lokana tidak bisa dihapus"),
+  "agent_list_skills marks builtin, delete refused for builtin");
+assert.ok(js.includes('"Bawaan · "') && js.includes("sk.builtin") && js.includes("sk.description"),
+  "settings skill list shows Bawaan badge + description");
+assert.ok(html.includes("6 skill bawaan") && html.includes("ikut terinstal"),
+  "settings copy states bundled skills ship installed");
+assert.ok(build.includes("Bundled skill installed OK") && build.includes("bundled skill missing after silent install"),
+  "CI silent-install test asserts all 6 bundled skills land in install dir");
+console.log("v0.3.8 iterasi 2 veto tests OK");

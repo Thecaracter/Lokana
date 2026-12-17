@@ -1,4 +1,4 @@
-// Lokana v0.3.7 Windows CI harness for the Excel glue rect.
+// Lokana v0.3.8 Windows CI harness for the Excel glue rect.
 //
 // The dummy "Excel" window runs in a SEPARATE PROCESS (this test
 // binary re-invoked with LOKANA_HARNESS_CHILD=1), PerMonitorV2
@@ -107,21 +107,23 @@ unsafe extern "system" fn dummy_proc(
         WM_NCCALCSIZE => {
             let r = DefWindowProcW(hwnd, msg, wparam, lparam);
             if CUSTOM_INSET.load(Ordering::SeqCst) {
-                // Nonzero NC inset AFTER strip (8,6,8,6): the
-                // client/content rect sits inside the window
-                // rect, like an Excel custom frame. Production
-                // content bounds (DWM+client) must measure this
-                // inset and compensate for it.
+                // v0.3.8 RIBBON scenario: NC inset AFTER strip
+                // (8,96,8,6) — a ribbon-height strip above the
+                // client rect, like Excel caption+tabs+ribbon
+                // above the Name Box. Production glue must keep
+                // the window top flush on the pane top (ribbon
+                // inside the pane), NEVER compensate the top
+                // inset and push the ribbon above the pane.
                 if wparam.0 != 0 {
                     let params = &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS);
                     params.rgrc[0].left += 8;
-                    params.rgrc[0].top += 6;
+                    params.rgrc[0].top += 96;
                     params.rgrc[0].right -= 8;
                     params.rgrc[0].bottom -= 6;
                 } else {
                     let rect = &mut *(lparam.0 as *mut RECT);
                     rect.left += 8;
-                    rect.top += 6;
+                    rect.top += 96;
                     rect.right -= 8;
                     rect.bottom -= 6;
                 }
@@ -727,21 +729,37 @@ fn embed_glue_harness_windows() {
     move_owner(owner, 60, 40, 1400, 900);
     settle(owner, dummy, make_rect(owner, 1.0, 380.0), "recovery-base380");
 
-    // D1. Inset nonzero SESUDAH strip (WM_NCCALCSIZE kustom
-    // dummy, armed to appear on the next glue move): attempt 1
-    // measures inset 0, the inset appears, attempt 2 must
-    // compensate (percobaan>1, inset diag nonzero, source
-    // client/DWM+client) and land content flush on the pane.
+    // D1 v0.3.8 RIBBON: NC top inset 96px (caption+tabs+ribbon
+    // above client/Name Box) armed to appear on the next glue
+    // move. Glue must land the WINDOW top exactly on the pane
+    // top with the 96px strip inside the pane — the v0.3.7
+    // DWM+client intersection compensated this inset and pushed
+    // the ribbon above the pane (menu terpotong). Diag must
+    // report client_top_inset=96 and t=0 compensated.
     post(dummy, WM_HARNESS_INSET_ARM, 0);
-    let (ticks, diag) = recover(owner, dummy, make_rect(owner, 1.0, 260.0), "inset-custom-after-strip", 8);
-    println!("HARNESS inset-custom recovered ticks={ticks}");
-    assert!(
-        diag.contains("percobaan=2") || diag.contains("percobaan=3") || diag.contains("percobaan=4"),
-        "compensation retry executed percobaan>1:\n{diag}"
+    let ribbon_rect = make_rect(owner, 1.0, 260.0);
+    let (ticks, diag) = recover(owner, dummy, ribbon_rect, "ribbon-nc-top96", 8);
+    println!("HARNESS ribbon-nc-top96 recovered ticks={ticks}");
+    let (origin, cw, ch) = owner_client(owner);
+    let target = pane_target(&ribbon_rect, origin.x, origin.y, cw, ch);
+    let win = embed_win::window_rect(embed_win::hwnd(dummy)).unwrap();
+    println!(
+        "HARNESS ribbon win_top={} pane_top={} client_top_inset={:?}",
+        win.top, target.y, embed_win::client_top_inset(embed_win::hwnd(dummy))
+    );
+    assert!((win.top - target.y).abs() <= 1, "window top flush pane top (win_top={} pane_top={}), ribbon not pushed above pane:\n{diag}", win.top, target.y);
+    assert_eq!(
+        embed_win::client_top_inset(embed_win::hwnd(dummy)),
+        Some(96),
+        "ribbon NC strip measured inside pane:\n{diag}"
     );
     assert!(
-        diag.contains("inset frame: l=8 t=6 r=8 b=6"),
-        "nonzero inset compensated:\n{diag}"
+        diag.contains("client_top_inset=96"),
+        "diag reports ribbon strip:\n{diag}"
+    );
+    assert!(
+        diag.contains("inset atas TIDAK dikompensasi"),
+        "diag states top inset never compensated:\n{diag}"
     );
     assert_churn_zero(owner, dummy, make_rect(owner, 1.0, 260.0), &stats_path, "inset-custom");
     post(dummy, WM_HARNESS_INSET_OFF, 0);

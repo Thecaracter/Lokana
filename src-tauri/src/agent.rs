@@ -780,6 +780,139 @@ fn list_skill_names(app: &AppHandle) -> Vec<String> {
     names
 }
 
+// ---------------------------------------------------------------------------
+// Skill bawaan (v0.3.8, veto korektor iterasi 2): keenam skill di
+// `.agents/skills/<nama>/SKILL.md` BUKAN repo-only. tauri.conf.json
+// bundle.resources memetakannya ke `skills/<nama>/SKILL.md` di dalam
+// installer, dan loader ini membacanya dari resource_dir aplikasi
+// terinstal, menampilkannya di Pengaturan -> Agent (badge Bawaan),
+// memuat ringkasannya ke system prompt, dan melayani isi lengkapnya
+// lewat tool read_skill. Fallback folder repo hanya untuk `tauri dev`
+// (resource belum tersalin), bukan jalur aplikasi terinstal.
+// ---------------------------------------------------------------------------
+pub const BUNDLED_SKILL_NAMES: [&str; 6] = [
+    "excel-master-kongsi",
+    "active-context-reader",
+    "data-audit",
+    "it-scripting-helper",
+    "whatsapp-quick-draft",
+    "report-formatter",
+];
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BundledSkill {
+    pub name: String,
+    pub description: String,
+    pub size: u64,
+}
+
+/// Parse frontmatter `name:`/`description:` di awal SKILL.md.
+fn parse_skill_frontmatter(text: &str) -> (String, String) {
+    let mut name = String::new();
+    let mut description = String::new();
+    let mut lines = text.lines();
+    if lines.next().map(str::trim) != Some("---") {
+        return (name, description);
+    }
+    for line in lines {
+        let line = line.trim_end_matches('\r');
+        if line.trim() == "---" {
+            break;
+        }
+        if let Some(v) = line.strip_prefix("name:") {
+            name = v.trim().to_string();
+        } else if let Some(v) = line.strip_prefix("description:") {
+            description = v.trim().to_string();
+        }
+    }
+    (name, description)
+}
+
+/// Muat skill bawaan dari folder `skills/` (isi: <nama>/SKILL.md).
+/// Murni terhadap filesystem supaya bisa diuji dengan folder tiruan
+/// yang meniru layout resource terinstal.
+fn load_bundled_skills_from(dir: &std::path::Path) -> Vec<BundledSkill> {
+    let mut out = Vec::new();
+    for expected in BUNDLED_SKILL_NAMES {
+        let path = dir.join(expected).join("SKILL.md");
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let (name, description) = parse_skill_frontmatter(&text);
+        out.push(BundledSkill {
+            name: if name.is_empty() {
+                expected.to_string()
+            } else {
+                name
+            },
+            description,
+            size: text.len() as u64,
+        });
+    }
+    out
+}
+
+fn bundled_skills_dir(app: &AppHandle) -> Option<std::path::PathBuf> {
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(resource_dir) = app.path().resource_dir() {
+        // Layout terinstal: bundle.resources -> <resource_dir>/skills/...
+        candidates.push(resource_dir.join("skills"));
+        candidates.push(resource_dir);
+    }
+    // Dev saja: resource belum tentu tersalin ke target/debug.
+    candidates.push(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join(".agents")
+            .join("skills"),
+    );
+    candidates.into_iter().find(|dir| {
+        BUNDLED_SKILL_NAMES
+            .iter()
+            .any(|n| dir.join(n).join("SKILL.md").is_file())
+    })
+}
+
+fn load_bundled_skills(app: &AppHandle) -> Vec<BundledSkill> {
+    match bundled_skills_dir(app) {
+        Some(dir) => load_bundled_skills_from(&dir),
+        None => Vec::new(),
+    }
+}
+
+/// Nama file yang diterima read_skill untuk skill bawaan:
+/// "excel-master-kongsi", "excel-master-kongsi.md", atau
+/// "excel-master-kongsi/SKILL.md" -> nama kanonisnya.
+fn bundled_skill_canonical(fname: &str) -> Option<&'static str> {
+    let clean = fname.trim().replace('\\', "/");
+    BUNDLED_SKILL_NAMES.iter().copied().find(|n| {
+        clean == *n || clean == format!("{n}.md") || clean == format!("{n}/SKILL.md")
+    })
+}
+
+fn read_bundled_skill(app: &AppHandle, canonical: &str) -> Option<String> {
+    let dir = bundled_skills_dir(app)?;
+    std::fs::read_to_string(dir.join(canonical).join("SKILL.md")).ok()
+}
+
+/// Ringkasan skill bawaan untuk system prompt: nama + deskripsi
+/// frontmatter, isi lengkap dibaca agent via read_skill saat relevan.
+fn bundled_skill_summary_block(skills: &[BundledSkill]) -> String {
+    if skills.is_empty() {
+        return "(Skill bawaan tidak ditemukan di resource aplikasi)".to_string();
+    }
+    skills
+        .iter()
+        .map(|sk| {
+            format!(
+                "- {}: {} (isi lengkap: read_skill filename=\"{}\")",
+                sk.name, sk.description, sk.name
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn next_msg(
     state: &mut AgentState,
     role: &str,
@@ -1527,20 +1660,24 @@ fn build_system_prompt(app: &AppHandle, services: &[AgentServiceInfo]) -> String
     }
     let skills = list_skill_names(app);
     let skill_line = if skills.is_empty() {
-        "(Belum ada file skill)".to_string()
+        "(Belum ada file skill tambahan dari pengguna)".to_string()
     } else {
         skills.join(", ")
     };
+    // Skill bawaan terinstal: ringkasan nama+deskripsi selalu masuk
+    // system prompt; isi lengkap dibaca via read_skill saat relevan.
+    let bundled_block = bundled_skill_summary_block(&load_bundled_skills(app));
     format!(
         "Kamu adalah asisten AI pengelola toko online di dalam aplikasi Sodium.\n\
          Jawab dalam bahasa Indonesia yang ringkas, jelas, dan jujur.\n\n\
          Layanan yang boleh kamu akses saat ini:\n{svc_lines}\n\
-         File Skill / SOP yang tersedia: {skill_line}\n\
+         Skill bawaan Lokana (ikut terinstal, pakai yang relevan):\n{bundled_block}\n\
+         File Skill / SOP tambahan dari pengguna: {skill_line}\n\
          Panduan URL umum:\n\
          - Shopee Seller: pesanan = https://seller.shopee.co.id/portal/sale/order | chat = https://seller.shopee.co.id/portal/chat | produk = https://seller.shopee.co.id/portal/product/list/all\n\
          - Tokopedia / TikTok Shop Seller: pesanan = https://seller-id.tokopedia.com/order | chat = https://seller-id.tokopedia.com/chat | produk = https://seller-id.tokopedia.com/product/manage\n\n\
          Aturan:\n\
-         1. Jika ada skill/SOP yang relevan (misalnya untuk create resi), panggil `read_skill` terlebih dahulu untuk mengikuti instruksinya.\n\
+         1. Jika ada skill bawaan/SOP yang relevan (mis. Excel kongsi, audit data, draft WhatsApp), panggil `read_skill` dengan nama skill-nya terlebih dahulu dan ikuti instruksinya; jangan menimpa file asli tanpa konfirmasi pengguna.\n\
          2. Gunakan `scrape_structured` untuk membaca pesanan atau chat Shopee/Tokopedia, atau `scrape_text` untuk halaman umum.\n\
          3. Jangan pernah mengarang data pesanan/stok/chat; laporkan sesuai hasil scrape.\n\
          4. Aksi yang mengubah data (click / type_text) akan meminta konfirmasi pengguna secara otomatis.\n\
@@ -1669,7 +1806,7 @@ fn agent_tools_schema() -> serde_json::Value {
             "type": "function",
             "function": {
                 "name": "list_skills",
-                "description": "Lihat daftar file skill / SOP / template yang tersedia di Sodium.",
+                "description": "Lihat daftar skill yang tersedia: 6 skill bawaan Lokana yang ikut terinstal (excel-master-kongsi, active-context-reader, data-audit, it-scripting-helper, whatsapp-quick-draft, report-formatter) plus file SOP/template tambahan pengguna.",
                 "parameters": { "type": "object", "properties": {} }
             }
         },
@@ -1677,7 +1814,7 @@ fn agent_tools_schema() -> serde_json::Value {
             "type": "function",
             "function": {
                 "name": "read_skill",
-                "description": "Baca isi file skill / SOP / template (maks 16 KB).",
+                "description": "Baca isi lengkap skill (maks 16 KB). Untuk skill bawaan pakai namanya, mis. filename=\"excel-master-kongsi\"; untuk file pengguna pakai nama file dari list_skills.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -2610,11 +2747,26 @@ fn execute_tool(app: &AppHandle, name: &str, args: &serde_json::Value) -> String
             }
         }
         "list_skills" => {
-            let names = list_skill_names(app);
+            // Skill bawaan terinstal dulu, lalu file tambahan pengguna.
+            let mut names: Vec<String> = load_bundled_skills(app)
+                .into_iter()
+                .map(|sk| sk.name)
+                .collect();
+            names.extend(list_skill_names(app));
             serde_json::to_string(&names).unwrap_or_else(|_| "[]".to_string())
         }
         "read_skill" => {
             let fname = args.get("filename").and_then(|v| v.as_str()).unwrap_or("");
+            // Skill bawaan dari resource terinstal (nama kanonis,
+            // "<nama>.md", atau "<nama>/SKILL.md").
+            if let Some(canonical) = bundled_skill_canonical(fname) {
+                return match read_bundled_skill(app, canonical) {
+                    Some(text) => text.chars().take(16_000).collect(),
+                    None => format!(
+                        "ERROR: Skill bawaan '{canonical}' tidak ditemukan di resource aplikasi"
+                    ),
+                };
+            }
             if !valid_skill_name(fname) {
                 return "ERROR: Nama file skill tidak valid".to_string();
             }
@@ -3699,29 +3851,51 @@ pub fn agent_clear_history(app: AppHandle, state: State<'_, AppState>) {
 pub struct SkillInfo {
     pub name: String,
     pub size: u64,
+    /// Deskripsi frontmatter (skill bawaan); kosong untuk file pengguna.
+    pub description: String,
+    /// true = skill bawaan dari bundle resources terinstal, tidak
+    /// bisa dihapus dari UI.
+    pub builtin: bool,
 }
 
 #[tauri::command]
 pub fn agent_list_skills(app: AppHandle) -> Vec<SkillInfo> {
-    let Some(dir) = skills_dir(&app) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        for e in entries.flatten() {
-            let p = e.path();
-            if p.is_file() {
-                if let Some(name) = e.file_name().to_str() {
-                    let size = e.metadata().map(|m| m.len()).unwrap_or(0);
-                    out.push(SkillInfo {
-                        name: name.to_string(),
-                        size,
-                    });
+    // Skill bawaan terinstal selalu tampil di Pengaturan -> Agent.
+    let mut out: Vec<SkillInfo> = load_bundled_skills(&app)
+        .into_iter()
+        .map(|sk| SkillInfo {
+            name: sk.name,
+            size: sk.size,
+            description: sk.description,
+            builtin: true,
+        })
+        .collect();
+    if let Some(dir) = skills_dir(&app) {
+        let mut user: Vec<SkillInfo> = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for e in entries.flatten() {
+                let p = e.path();
+                if p.is_file() {
+                    if let Some(name) = e.file_name().to_str() {
+                        // File pengguna bernama sama dengan skill bawaan
+                        // tidak diduplikat di daftar.
+                        if bundled_skill_canonical(name).is_some() {
+                            continue;
+                        }
+                        let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+                        user.push(SkillInfo {
+                            name: name.to_string(),
+                            size,
+                            description: String::new(),
+                            builtin: false,
+                        });
+                    }
                 }
             }
         }
+        user.sort_by(|a, b| a.name.cmp(&b.name));
+        out.extend(user);
     }
-    out.sort_by(|a, b| a.name.cmp(&b.name));
     out
 }
 
@@ -3772,6 +3946,9 @@ pub fn agent_save_skill(app: AppHandle, name: String, content: String) -> Result
 
 #[tauri::command]
 pub fn agent_delete_skill(app: AppHandle, name: String) -> Result<(), String> {
+    if bundled_skill_canonical(&name).is_some() {
+        return Err("Skill bawaan Lokana tidak bisa dihapus.".to_string());
+    }
     if !valid_skill_name(&name) {
         return Err("Nama skill tidak valid".to_string());
     }
@@ -4512,6 +4689,66 @@ mod tests {
         assert!(!valid_skill_name("café"));
         assert!(valid_skill_name(&"x".repeat(80)));
         assert!(!valid_skill_name(&"x".repeat(81)));
+    }
+
+    #[test]
+    fn bundled_skills_frontmatter_and_canonical_names() {
+        let (name, desc) = parse_skill_frontmatter(
+            "---\nname: excel-master-kongsi\ndescription: Master Excel kongsi.\n---\n\n# Isi\n",
+        );
+        assert_eq!(name, "excel-master-kongsi");
+        assert_eq!(desc, "Master Excel kongsi.");
+        assert_eq!(parse_skill_frontmatter("# tanpa frontmatter"), (String::new(), String::new()));
+        assert_eq!(BUNDLED_SKILL_NAMES.len(), 6);
+        assert_eq!(bundled_skill_canonical("excel-master-kongsi"), Some("excel-master-kongsi"));
+        assert_eq!(bundled_skill_canonical("data-audit.md"), Some("data-audit"));
+        assert_eq!(
+            bundled_skill_canonical("whatsapp-quick-draft/SKILL.md"),
+            Some("whatsapp-quick-draft")
+        );
+        assert_eq!(
+            bundled_skill_canonical("report-formatter\\SKILL.md"),
+            Some("report-formatter")
+        );
+        assert_eq!(bundled_skill_canonical("../etc/passwd"), None);
+        assert_eq!(bundled_skill_canonical("skill-pengguna.md"), None);
+    }
+
+    #[test]
+    fn bundled_skills_load_from_installed_resource_layout() {
+        // Tiru layout resource terinstal hasil bundle.resources:
+        // <resource_dir>/skills/<nama>/SKILL.md untuk keenam skill.
+        let root = std::env::temp_dir().join(format!(
+            "lokana-bundled-skills-test-{}",
+            std::process::id()
+        ));
+        let skills_root = root.join("skills");
+        let _ = std::fs::remove_dir_all(&root);
+        for name in BUNDLED_SKILL_NAMES {
+            let dir = skills_root.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: Deskripsi {name}.\n---\n\n# {name}\nJangan timpa file asli tanpa konfirmasi.\n"),
+            )
+            .unwrap();
+        }
+        let loaded = load_bundled_skills_from(&skills_root);
+        assert_eq!(loaded.len(), 6, "keenam skill bawaan termuat dari resource");
+        for (sk, expected) in loaded.iter().zip(BUNDLED_SKILL_NAMES.iter()) {
+            assert_eq!(&sk.name, expected);
+            assert_eq!(sk.description, format!("Deskripsi {expected}."));
+            assert!(sk.size > 0);
+        }
+        let block = bundled_skill_summary_block(&loaded);
+        for name in BUNDLED_SKILL_NAMES {
+            assert!(block.contains(name), "ringkasan system prompt memuat {name}");
+            assert!(
+                block.contains(&format!("read_skill filename=\"{name}\"")),
+                "ringkasan menunjuk read_skill {name}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
