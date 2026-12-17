@@ -18,3 +18,6 @@ Foto PC Pak 17 Des 2026 07:02 WIB: v0.2.0 masih grid buatan Lokana, Excel asli t
 
 ## Batasan
 CI tidak punya Microsoft Excel berlisensi; bukti final di PC Pak setelah update v0.2.1: buka file Excel, Excel asli harus langsung di tengah; bila gagal banner menyebut alasan persis.
+
+## Grid buatan dihapus
+Atas instruksi Pak: UI grid/pratinjau cadangan, sheet tabs buatan, formula bar buatan, dan kode render grid dihapus. Tengah hanya Excel asli tertanam, kanan sidebar Muse. Gagal = banner error + coba lagi, bukan grid. Backend kontrol file/COM untuk Muse dipertahankan.

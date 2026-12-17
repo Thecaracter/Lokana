@@ -864,23 +864,7 @@ input,select,textarea{font-size:13.5px}
 .wsFile{display:flex;align-items:center;gap:8px;text-align:left;background:transparent;border:0;color:var(--text);padding:7px 8px;border-radius:8px;cursor:pointer;font-size:13px;min-height:34px}
 .wsFile:hover,.wsFile:focus-visible{background:var(--hover)}
 .wsFile .sz{margin-left:auto;color:var(--muted);font-size:11px}
-.xlSheetTabs{display:flex;gap:6px;flex-wrap:wrap}
-.xlSheetTabs button{border:1px solid var(--border-strong);background:var(--raised);color:var(--text);border-radius:999px;padding:6px 12px;cursor:pointer;font-size:12px;font-weight:600;min-height:32px}
-.xlSheetTabs button[aria-selected="true"]{background:#217346;color:#fff;border-color:#217346}
-.xlFormulaBar{display:flex;gap:8px;align-items:center}
-.xlFormulaBar span{font-weight:800;min-width:44px;text-align:center;border:1px solid var(--border);border-radius:8px;padding:8px 4px;background:var(--raised)}
-.xlFormulaBar input{flex:1}
-.xlGridWrap{overflow:auto;border:1px solid var(--border);border-radius:12px;max-height:46vh;background:var(--panel)}
 .xlEmpty{padding:22px;text-align:center;color:var(--muted)}
-table.xlGrid{border-collapse:collapse;font-size:12.5px;min-width:100%}
-table.xlGrid th,table.xlGrid td{border:1px solid var(--border);padding:6px 8px;white-space:nowrap;max-width:220px;overflow:hidden;text-overflow:ellipsis}
-table.xlGrid thead th,table.xlGrid tbody th{background:var(--chrome);color:var(--muted);font-weight:700;position:sticky;top:0;z-index:1}
-table.xlGrid tbody th{left:0;z-index:2}
-table.xlGrid td{cursor:pointer}
-table.xlGrid td.sel{outline:2px solid var(--accent);outline-offset:-2px}
-table.xlGrid td.edited{background:rgba(245,158,11,.18)}
-table.xlGrid td.hasFormula{color:var(--accent)}
-.xlDiffBox{border:1px solid var(--border-strong);border-radius:12px;padding:10px 12px;background:var(--raised);font-size:13px;white-space:pre-wrap}
 .xlSummaryOut{border:1px solid var(--border);border-radius:12px;padding:10px 12px;background:var(--raised);font-size:12.5px;white-space:pre-wrap;max-height:260px;overflow-y:auto;margin:0}
 @media (max-width:900px){.drawer.wide{width:min(640px,calc(100vw - 92px))}}
 
@@ -912,9 +896,6 @@ table.xlGrid td.hasFormula{color:var(--accent)}
 /* Efficiency v0.1.3: animation saving + Excel skeleton/virtual grid */
 body.saveMotion *,body.saveMotion *::before,body.saveMotion *::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 body.saveMotion .svc:hover,body.saveMotion .tile:hover,body.saveMotion .inboxRow.clickable:hover{transform:none!important}
-.xlSkeleton{padding:28px 18px;color:var(--muted);font-size:13px;background:linear-gradient(100deg,transparent 30%,rgba(127,127,127,.12) 50%,transparent 70%);background-size:200% 100%;animation:xlSkeletonPulse 1.2s ease-in-out infinite}
-@keyframes xlSkeletonPulse{0%{background-position:120% 0}100%{background-position:-80% 0}}
-table.xlGrid tr.xlSpacer td{border:0;padding:0;background:transparent}
 
 /* v0.1.4 chart, cleaning, OCR, MCP consent */
 .xlChartCtl{display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:12px}
@@ -1013,9 +994,7 @@ table.xlGrid tr.xlSpacer td{border:0;padding:0;background:transparent}
 .wsCard:hover{background:var(--accent-dim)}
 .wsFileRow{border:none;background:transparent;border-radius:14px;padding:11px 12px;min-height:48px}
 .wsFileRow:hover,.wsFileRow:focus-visible{background:var(--accent-dim)}
-.xlGridWrap{border:none;border-radius:18px;background:var(--raised);min-height:320px}
 .xlEmpty{padding:56px 28px;color:var(--muted);line-height:1.6}
-.xlFormulaBar{border:none;background:transparent;padding:6px 0}
 .ocrDetails{grid-column:1/-1;border-top:1px solid var(--border);padding-top:14px}
 .ocrDetails summary{cursor:pointer;min-height:44px;display:flex;gap:10px;align-items:center;color:var(--muted)}
 @media (max-width:980px){.excelBody{grid-template-columns:1fr}.drawer.wide.excelDrawer{width:calc(100vw - 64px);border-radius:20px 0 0 20px}}
@@ -1057,17 +1036,10 @@ body.drawerOccupied .excelMain{right:min(380px,calc(100vw - 108px))}
 .wsEmptyState{border:1px dashed var(--border-strong);border-radius:16px;padding:18px;color:var(--muted);line-height:1.6;text-align:center}
 .xlWelcome{min-height:430px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:10px;border:1px dashed var(--border-strong);border-radius:24px;padding:36px;background:var(--panel)}
 .xlWelcome[hidden]{display:none}.xlWelcome h3{margin:8px 0 0;font-size:24px}.xlWelcome p{margin:0;color:var(--muted);max-width:520px;line-height:1.6}.xlWelcomeBtns{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-top:10px}.xlDropHint{font-size:13px}
-.xlSheetTabs{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.xlSheetTabs button{min-height:40px;border-radius:999px;padding:8px 15px}
-.xlFormulaBar{display:flex;gap:9px;align-items:center;margin:8px 0 12px}.xlFormulaBar span{min-width:52px;text-align:center;font-weight:800;background:var(--raised);border:1px solid var(--border);border-radius:12px;padding:11px 6px}.xlFormulaBar input{flex:1}
-.xlGridWrap{overflow:auto;border:1px solid var(--border);border-radius:18px;background:var(--panel);min-height:420px;max-height:calc(100vh - 330px)}
-.xlGridWrap[hidden]{display:none}
-table.xlGrid{font-size:14px}table.xlGrid th,table.xlGrid td{padding:9px 11px;min-width:92px}
-.xlSaveRow{margin-top:12px}.xlMore{margin-top:16px;border-top:1px solid var(--border);padding-top:8px}.xlMore summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:700;color:var(--muted)}
 .xlMoreBody{display:flex;flex-direction:column;gap:10px;padding:8px 0 14px}.xlPathLabel{font-size:13px;color:var(--muted)}#wsManualPath{flex:1;min-width:180px}
 .wsDiag{white-space:pre-wrap;word-break:break-word;font-size:12px;line-height:1.6;background:var(--raised);border-radius:14px;padding:12px;color:var(--muted)}
 .wsStoppedBanner{margin:12px 20px 0}
 .ocrBox{border:0;background:transparent;padding:0}.ocrBox h4{margin:8px 0 4px}.ocrBox p{margin:0 0 10px;color:var(--muted);font-size:13px}
-@media (max-width:980px){.excelBody{grid-template-columns:1fr;overflow-y:auto}.xlFiles{border-right:0;border-bottom:1px solid var(--border);overflow:visible}.xlPreview{overflow:visible}.excelActions{margin-left:0}.excelSearch input{width:170px}.xlGridWrap{max-height:60vh}}
 @media (prefers-reduced-motion:reduce){.excelMain *{animation:none!important;transition:none!important}}
 
 /* v0.1.8 Excel desktop: ribbon, Name Box, formula bar, sheet tabs, status bar, hideable chrome */
@@ -1085,34 +1057,11 @@ table.xlGrid{font-size:14px}table.xlGrid th,table.xlGrid td{padding:9px 11px;min
 .xlDesktop.hide-files .xlFiles{padding:12px 6px;overflow:hidden}
 .xlDesktop.hide-files .xlFilesHead,.xlDesktop.hide-files .xlRecent,.xlDesktop.hide-files .wsList,.xlDesktop.hide-files .xlMore{display:none}
 .xlDesktop.hide-files .xlFiles::before{content:"📁";display:block;text-align:center;font-size:22px}
-.xlDesktop.hide-formula .xlFormulaBar{display:none}
-.xlDesktop.hide-tools .xlTools,.xlDesktop.hide-tools .xlSaveRow{display:none}
 .xlDesktop.hide-status .xlStatusBar{display:none}
-.xlDesktop.xlFocus .xlRibbon,.xlDesktop.xlFocus .xlFiles,.xlDesktop.xlFocus .xlPreviewHead,.xlDesktop.xlFocus .xlFormulaBar,.xlDesktop.xlFocus .xlTools,.xlDesktop.xlFocus .xlSaveRow,.xlDesktop.xlFocus .xlStatusBar,.xlDesktop.xlFocus .wsStoppedBanner{display:none!important}
 .xlDesktop.xlFocus .excelBody{grid-template-columns:1fr}
 .xlDesktop.xlFocus .xlPreview{padding:44px 0 0}
-.xlDesktop.xlFocus .xlGridWrap{max-height:calc(100vh - 120px);min-height:calc(100vh - 150px);border-radius:0}
 .xlPreview{display:flex;flex-direction:column}
-.xlPreviewHead{order:1}.xlFormulaBar{order:2}.xlWelcome{order:3}.xlGridWrap{order:4}.xlDiffBox{order:5}.xlSaveRow{order:6}.xlTools{order:7}
-.xlSheetTabs{order:8;margin:0;padding:6px 10px 0;background:var(--raised);border-top:1px solid var(--border);border-radius:0 0 12px 12px}
-.xlSheetTabs button{border-radius:8px 8px 0 0;border-bottom:0;min-height:34px;background:transparent}
-.xlSheetTabs button[aria-selected="true"]{background:var(--panel);color:var(--xl-green);box-shadow:inset 0 -3px 0 var(--xl-green)}
-.xlFormulaBar{background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:4px}
-.xlNameBox{min-width:76px!important;border-radius:6px!important;background:var(--raised)}
 .xlFx{font-style:italic;font-weight:800;color:var(--muted);padding:0 4px}
-.xlFormulaBar input{border:0!important;border-radius:6px!important;min-height:38px!important}
-.xlGridWrap{flex:1;border-radius:0;max-height:none;min-height:300px;background:#fff}
-[data-theme="dark"] .xlGridWrap,.xlDesktop .xlGridWrap{background:var(--panel)}
-table.xlGrid{font-size:calc(13px * var(--xl-zoom));table-layout:fixed}
-table.xlGrid th,table.xlGrid td{padding:calc(5px * var(--xl-zoom)) 8px;min-width:0;height:calc(26px * var(--xl-zoom));border-color:color-mix(in srgb,var(--border) 72%,transparent)}
-table.xlGrid thead th,table.xlGrid tbody th{background:var(--raised);color:var(--muted);text-align:center;font-size:12px;position:sticky}
-table.xlGrid thead th{top:0;z-index:3}table.xlGrid tbody th{left:0;z-index:2;width:48px}
-table.xlGrid thead th:first-child{left:0;z-index:4;width:48px}
-table.xlGrid td.sel{outline:2px solid var(--xl-green);outline-offset:-2px;background:color-mix(in srgb,var(--xl-green) 10%,transparent)}
-table.xlGrid td.inRange{background:color-mix(in srgb,var(--xl-green) 16%,transparent)}
-table.xlGrid th.colSel,table.xlGrid tbody th.rowSel{background:color-mix(in srgb,var(--xl-green) 28%,var(--raised));color:var(--text)}
-.xlColResize{position:absolute;right:-3px;top:0;width:7px;height:100%;cursor:col-resize;touch-action:none}
-table.xlGrid thead th{position:sticky}
 .xlStatusBar{display:flex;align-items:center;gap:18px;padding:5px 14px;background:var(--xl-green);color:#fff;font-size:12.5px;min-height:32px}
 .xlStatusBar span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #xlStatusFile{flex:1;color:#d9f2e3}
@@ -1138,15 +1087,13 @@ body.excelOpen.xlHideSidebar .xlEdgeLeft{display:block;left:0;top:0;bottom:0;wid
 .xlChromeRestore{position:fixed;left:12px;bottom:42px;z-index:45;min-height:40px;padding:8px 14px;border-radius:999px;border:1px solid var(--border);background:var(--panel);color:var(--text);font:inherit;font-size:13px;font-weight:800;cursor:pointer;opacity:.88;box-shadow:0 8px 24px rgba(0,0,0,.22)}
 .xlChromeRestore:hover,.xlChromeRestore:focus-visible{opacity:1;outline:3px solid var(--accent);outline-offset:2px}
 .xlDesktop.xlFocus .xlPreview{padding-top:8px}
-.xlDesktop.xlFocus .xlGridWrap{max-height:100%;min-height:0}
 @media (prefers-reduced-motion:reduce){#sidebar,#topbar{transition:none}}
 
-/* v0.2.0 Excel asli di dalam Lokana; pratinjau cadangan bukan tampilan utama */
+/* v0.2.0 Excel asli di dalam Lokana; tanpa grid buatan */
 .xlExcelHost{order:3;flex:1;min-height:420px;border-radius:12px;background:#217346;color:#fff;display:flex;align-items:center;justify-content:center;text-align:center}
 .xlExcelHost[hidden]{display:none}
 .xlExcelHostMsg{display:flex;flex-direction:column;gap:6px;padding:24px}
 .xlExcelHostMsg strong{font-size:20px}.xlExcelHostMsg span{opacity:.92}
-.excelMain.xlEmbedded .xlSheetTabs,.excelMain.xlEmbedded .xlFormulaBar,.excelMain.xlEmbedded #xlGridWrap,.excelMain.xlEmbedded .xlSaveRow,.excelMain.xlEmbedded .xlTools,.excelMain.xlEmbedded #xlWelcome{display:none!important}
 .excelMain.xlEmbedded .xlPreview{padding:10px}
 .excelMain.xlEmbedded .xlExcelHost{min-height:calc(100vh - 250px)}
 .excelMain.xlFocus.xlEmbedded .xlExcelHost{min-height:calc(100vh - 90px)}

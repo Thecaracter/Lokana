@@ -1377,7 +1377,7 @@ fn embed_status_of(st: &Option<EmbedState>) -> ExcelEmbedStatus {
         Some(s) => ExcelEmbedStatus { embedded: true, visible: s.visible, path: s.path.clone(),
             detail: "Microsoft Excel asli terbuka di dalam Lokana (fitur penuh Excel, dikontrol Lokana lewat COM).".into() },
         None => ExcelEmbedStatus { embedded: false, visible: false, path: String::new(),
-            detail: "Excel asli belum ditempel di Lokana. Grid Lokana adalah fallback.".into() },
+            detail: "Excel asli belum ditempel di Lokana. Klik coba lagi.".into() },
     }
 }
 
@@ -1494,7 +1494,7 @@ pub fn xl_excel_embed_open(
     #[cfg(not(target_os = "windows"))]
     {
         let _ = rect;
-        return Err("Excel asli di dalam Lokana hanya tersedia di Windows dengan Microsoft Excel terpasang. Grid Lokana tetap bisa dipakai.".into());
+        return Err("Excel asli di dalam Lokana hanya tersedia di Windows dengan Microsoft Excel terpasang. ".into());
     }
     #[cfg(target_os = "windows")]
     {
@@ -1538,7 +1538,7 @@ Write-Output ("{0}|{1}" -f $excel.Hwnd, $excel.Version)
 "#;
         let out = excel_com_powershell(script, &[
             ("LOKANA_XL_PATH", target.to_string_lossy().to_string()),
-        ]).map_err(|e| format!("Excel asli gagal dibuka di dalam Lokana ({e}). Grid Lokana tetap fallback."))?;
+        ]).map_err(|e| format!("Excel asli gagal dibuka di dalam Lokana ({e}). "))?;
         let hwnd_raw: isize = out.split('|').next().and_then(|v| v.trim().parse().ok())
             .filter(|v| *v != 0)
             .ok_or("Excel asli tidak memberi handle jendela; grid Lokana tetap fallback.")?;
@@ -1563,7 +1563,7 @@ Write-Output ("{0}|{1}" -f $excel.Hwnd, $excel.Version)
             }
         }
         if !verified {
-            return Err("Jendela Excel asli tertutup/tidak terlihat sesaat setelah dibuka di dalam Lokana. Pastikan Microsoft Excel terpasang dan tidak ada dialog Excel (recovery/macro/aktivasi) yang menunggu. Pratinjau cadangan Lokana ditampilkan.".into());
+            return Err("Jendela Excel asli tertutup/tidak terlihat sesaat setelah dibuka di dalam Lokana. Pastikan Microsoft Excel terpasang dan tidak ada dialog Excel (recovery/macro/aktivasi) yang menunggu.".into());
         }
         embed_win::focus(st.excel_hwnd);
         *embed_state().lock().unwrap() = Some(st);
