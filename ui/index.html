@@ -569,23 +569,24 @@
   <div id="agentPanel" class="drawer" hidden>
     <div id="agentResize" class="agentResize" role="separator" aria-orientation="vertical" aria-label="Ubah lebar AI controller" title="Tarik untuk mengubah lebar"></div>
     <div class="drawerHead">
-      <h2>Muse · AI Controller</h2>
+      <h2>Muse</h2><span class="museHeadSub">AI controller</span>
       <button id="agentMenuBtn" class="toolBtn" title="Opsi agent" aria-label="Opsi agent" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button>
       <button id="agentClose" class="toolBtn" title="Tutup panel" aria-label="Tutup panel agent"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       <div id="agentMenu" class="popMenu" hidden role="menu" aria-label="Opsi agent">
         <button id="agentOpenSkills" class="popItem" role="menuitem">Skill &amp; File…</button>
         <button id="agentOpenSettings" class="popItem" role="menuitem">Pengaturan Agent…</button>
+        <button id="agentOpenAdvanced" class="popItem" role="menuitem">Pengaturan lanjutan</button>
         <button id="agentClearBtn" class="popItem" role="menuitem">Bersihkan riwayat</button>
       </div>
     </div>
-    <p id="agentHint" class="agentHint">AI controller di kanan mengontrol Excel asli. Kirim, edit, dan hapus selalu menunggu konfirmasi Anda.</p>
-    <section class="museLoginCard"><div><strong>Akun Muse</strong><span id="museLoginStatus">Login resmi muse.ai lewat popup. Lokana tidak menyimpan password.</span></div><button id="museLoginBtn" type="button" class="btnPrimary">Login Muse</button></section>
-    <button id="xlMuseAnalyzeBtn" type="button" class="btnGhost xlAnalyzeBtn">Analisis file Excel ini</button>
+    <p id="agentHint" class="agentHint srOnly">Muse mengontrol Excel asli. Kirim, edit, dan hapus selalu menunggu konfirmasi Anda.</p>
+    <section class="museLoginCard"><div><strong>Muse</strong><span id="museLoginStatus">Login resmi muse.ai lewat popup.</span></div><button id="museLoginBtn" type="button" class="btnPrimary">Login Muse</button></section>
     <div class="agentStatusBar">
       <span id="agentStatusDot" class="agentDot"></span>
       <span id="agentStatusText">Menunggu perintah</span>
       <button id="agentAbortBtn" type="button" class="btnGhost agentAbortBtn" hidden>Hentikan</button>
     </div>
+    <details id="museAdvanced" class="museAdvanced" hidden><summary>Pengaturan lanjutan</summary>
     <section id="copilotCard" class="copilotCard" aria-label="Status Muse, token, dan MCP">
       <div class="copilotRow"><strong>Muse</strong><span id="copilotPerm">Izin folder: cek di Excel</span><button id="copilotExcelBtn" class="compBtn">Kelola izin</button></div>
       <div class="tokenRow"><label>Batas token/hari <input id="tokenBudgetInput" type="number" min="1000" step="1000" inputmode="numeric"></label><span id="tokenUsageText">0 terpakai</span></div>
@@ -593,8 +594,9 @@
       <p id="tokenEstimateText" class="copilotHint">Estimasi tugas: 0 token. Model kecil untuk ringkas/draft, model besar untuk analisis sulit.</p>
       <div class="copilotRow"><span id="mcpStatus">MCP lokal: memuat…</span><button id="mcpToggleBtn" class="compBtn">Aktifkan</button><button id="mcpCopyBtn" class="compBtn">Salin config</button><button id="mcpRotateBtn" class="compBtn">Ganti token</button></div>
       <p class="copilotHint">MCP baca + draft bebas token. Tool tulis wajib izin eksplisit Anda per panggilan di dialog consent; tanpa izin/timeout tidak dieksekusi. Chat tidak pernah auto-send.</p><div id="mcpConsentBox" class="mcpConsentBox" hidden></div>
-    </section>
+    </section></details>
     <div id="agentList" class="drawerList agentChatList"></div>
+    <div class="museQuickRow"><button id="xlMuseAnalyzeBtn" type="button" class="museChip">Analisis file Excel ini</button></div>
     <div id="agentAttachPill" class="agentAttachPill" hidden>
       <span id="agentAttachName"></span>
       <button id="agentAttachClear" type="button" title="Hapus lampiran" aria-label="Hapus lampiran">✕</button>
