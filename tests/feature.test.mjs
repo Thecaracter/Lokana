@@ -59,11 +59,11 @@ assert.ok(html.includes('Pilih folder'));
 assert.ok(html.includes('id="excelStopBtn"'));
 assert.ok(js.includes('invoke("ws_pick_folder")'));
 assert.ok(js.includes('invoke("xl_open"'));
-assert.ok(js.includes('invoke("xl_preview_edit"'));
+assert.ok(readFileSync("src-tauri/src/workspace.rs","utf8").includes("pub fn xl_preview_edit")); // backend Muse dipertahankan, UI grid dihapus
 assert.ok(js.includes('invoke("xl_apply_edit"'));
 assert.ok(js.includes('invoke("xl_summary"'));
 assert.ok(js.includes('invoke("ws_restore_trash"'));
-assert.ok(css.includes('table.xlGrid'));
+assert.ok(!css.includes('table.xlGrid'));
 assert.ok(css.includes('.drawer.wide'));
 assert.ok(existsSync("tests/fixtures/kongsi-contoh.xlsx"));
 assert.ok(existsSync("docs/RELEASE-CHECKLIST.md"));
@@ -97,9 +97,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.2.0");
-assert.equal(tauriConf.version, "0.2.0");
-assert.ok(cargoToml.includes('version = "0.2.0"'));
+assert.equal(pkg.version, "0.2.1");
+assert.equal(tauriConf.version, "0.2.1");
+assert.ok(cargoToml.includes('version = "0.2.1"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -119,8 +119,8 @@ assert.ok(wsRs.includes("preview_workbook_cached") && wsRs.includes("invalidate_
 const xlRs = readFileSync("src-tauri/src/excel.rs", "utf8");
 assert.ok(xlRs.includes("column_indexes") && xlRs.includes("indexed_rows"));
 assert.ok(js.includes("pushPowerHints") && js.includes("deferIdle"));
-assert.ok(js.includes("panelChanged") && js.includes("XL_WINDOW_ROWS"));
-assert.ok(css.includes("body.saveMotion") && css.includes(".xlSkeleton"));
+assert.ok(js.includes("panelChanged") && !js.includes("XL_WINDOW_ROWS")); // grid virtual dihapus
+assert.ok(css.includes("body.saveMotion") && !css.includes(".xlSkeleton"));
 assert.ok(existsSync("docs/REVIEW-v0.1.3.md"));
 assert.ok(existsSync("docs/RELEASE-NOTES-v0.1.3.md"));
 // Virtualized grid window math: 200 rows never paint more than the window.
@@ -283,17 +283,17 @@ for (const v of ["files","ribbon","formula","tools","status"]) {
   assert.ok(html.includes('data-xl-view="' + v + '"'), "hide toggle " + v);
 }
 assert.ok(html.includes('id="xlFocusBtn"') && html.includes("Mode Fokus"));
-assert.ok(html.includes('class="xlNameBox"') && html.includes('id="xlFormulaBar"') && html.includes('class="xlFx"'));
+assert.ok(!html.includes('id="xlFormulaBar"')); // grid buatan dihapus v0.2.1
 assert.ok(html.includes('id="xlStatusBar"') && html.includes('id="xlZoom"') && html.includes('id="xlStatusSel"'));
-assert.ok(html.includes('role="grid"') && html.includes("tombol panah, Enter, dan Tab"));
+assert.ok(!html.includes('role="grid"')); // grid buatan dihapus
 assert.ok(js.includes("lokana.xlView") && js.includes("function xlApplyView") && js.includes("function xlToggleView"));
 assert.ok(js.includes('"hide-files"') && js.includes('"hide-ribbon"') && js.includes('"hide-formula"') && js.includes('"hide-tools"') && js.includes('"hide-status"'));
 assert.ok(js.includes('"xlFocus"') && js.includes('e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "m"'));
 assert.ok(js.includes('e.key === "Escape" && (xlView.focus'));
-assert.ok(js.includes("function xlSelectCell") && js.includes("xlInRange") && js.includes("ArrowLeft") && js.includes("Enter:") && js.includes("Tab:"));
-assert.ok(js.includes("xlColResize") && js.includes("colWidths") && js.includes("xlStatusUpdate"));
+assert.ok(js.includes("function xlSelectCell"));
+assert.ok(js.includes("xlStatusUpdate") && !js.includes("xlColResize"));
 assert.ok(css.includes(".xlDesktop.hide-files") && css.includes(".xlDesktop.xlFocus") && css.includes(".xlStatusBar{"));
-assert.ok(css.includes("table.xlGrid td.inRange") && css.includes(".xlSheetTabs{order:8"));
+assert.ok(!css.includes("table.xlGrid"));
 assert.ok(existsSync("docs/REVIEW-v0.1.8.md") && existsSync("docs/RELEASE-NOTES-v0.1.8.md"));
 assert.ok(existsSync("docs/preview-excel-desktop-v0.1.8.html"));
 console.log("v0.1.8 Excel desktop hideable chrome tests OK");
@@ -302,7 +302,7 @@ console.log("v0.1.8 Excel desktop hideable chrome tests OK");
 assert.ok(html.includes('id="xlEmbedBtn"') && html.includes("Excel asli di Lokana"));
 assert.ok(html.includes('id="xlComEditBtn"') && html.includes("Tulis via Excel asli"));
 assert.ok(js.includes('invoke("xl_excel_embed_open"') && js.includes('invoke("xl_excel_com_edit"'));
-assert.ok(js.includes("function xlSelectCell") && js.includes('invoke("xl_preview_edit"') && js.includes('invoke("xl_apply_edit"'));
+assert.ok(js.includes("function xlSelectCell") && wsRs.includes("pub fn xl_preview_edit") && wsRs.includes("pub fn xl_apply_edit"));
 assert.ok(wsRs.includes("pub fn xl_open_external") && wsRs.includes("pub fn xl_excel_com_edit"));
 assert.ok(wsRs.includes("Excel.Application") && wsRs.includes("Range($env:LOKANA_XL_CELL)"));
 assert.ok(wsRs.includes("LOKANA_XL_VALUE") && wsRs.includes("excel_com_edit"));
@@ -343,16 +343,29 @@ console.log("v0.1.9 deep real-Excel COM tests OK");
 assert.ok(html.includes('id="xlEmbedBtn"') && html.includes("Excel asli di Lokana"));
 assert.ok(html.includes('id="xlExcelHost"') && html.includes("Microsoft Excel asli di dalam Lokana"));
 assert.ok(html.includes('id="xlCopilotBtn"') && html.includes("sidebar Muse"));
-assert.ok(html.includes("Pratinjau cadangan Lokana") && !html.includes('aria-label="Grid Excel'));
+assert.ok(!html.includes("Pratinjau cadangan") && !html.includes('id="xlGridWrap"'));
 assert.ok(js.includes('invoke("xl_excel_embed_open"') && js.includes('invoke("xl_excel_embed_resize"'));
 assert.ok(js.includes('invoke("xl_excel_embed_detach"') && js.includes('invoke("xl_excel_embed_close"'));
 assert.ok(js.includes("function xlEmbedOpen") && js.includes("function xlEmbedSync") && js.includes("xlEmbedRect"));
 assert.ok(js.includes("agentPanel") && js.includes("Sisakan ruang sidebar Muse"));
-assert.ok(js.includes("xl-excel-embed-closed") && js.includes("Pratinjau cadangan ditampilkan"));
+assert.ok(js.includes("xl-excel-embed-closed") && !js.includes("xlPaintGrid"));
 assert.ok(wsRs.includes("pub fn xl_excel_embed_open") && wsRs.includes("GWLP_HWNDPARENT"));
 assert.ok(wsRs.includes("WS_CAPTION") && wsRs.includes("embed_monitor") && wsRs.includes("$excel.Hwnd"));
 assert.ok(libRs.includes("workspace::xl_excel_embed_open") && libRs.includes("workspace::xl_excel_embed_status"));
-assert.ok(css.includes(".xlExcelHost{") && css.includes(".excelMain.xlEmbedded #xlGridWrap"));
+assert.ok(css.includes(".xlExcelHost{") && !css.includes("xlGridWrap"));
 assert.ok(existsSync("docs/REVIEW-v0.1.9.md") && existsSync("docs/RELEASE-NOTES-v0.1.9.md"));
 assert.ok(existsSync("docs/preview-excel-embed-v0.2.0.html"));
 console.log("v0.2.0 real Excel embedded in Lokana tests OK");
+
+// v0.2.1 hotfix: Excel auto-embed must not die silently / fallback grid
+assert.ok(wsRs.includes("$excel.UserControl = $true"), "UserControl keeps Excel alive after COM client exits");
+assert.ok(wsRs.includes("is_visible") && wsRs.includes("BringWindowToTop"));
+assert.ok(wsRs.includes("tertutup/tidak terlihat sesaat setelah dibuka"));
+assert.ok(html.includes('id="xlEmbedError"') && html.includes('id="xlEmbedRetryBtn"'));
+assert.ok(js.includes("xlEmbedRetryBtn") && js.includes("auto-embed real Excel immediately"));
+assert.ok(css.includes(".xlEmbedError{"));
+assert.ok(existsSync("docs/REVIEW-v0.2.1.md") && existsSync("docs/RELEASE-NOTES-v0.2.1.md"));
+console.log("v0.2.1 Excel auto-embed hotfix tests OK");
+
+assert.ok(!html.includes('id="xlSheetTabs"') && !js.includes("xlPaintSheetTabs"));
+console.log("v0.2.1 grid buatan dihapus, Excel asli + sidebar Muse tests OK");

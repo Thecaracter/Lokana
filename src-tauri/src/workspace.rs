@@ -1342,7 +1342,7 @@ if ($action -eq 'sheets') {
 // jendelanya dibuat borderless, dimiliki (owned) jendela Lokana, dan
 // ditempel persis pada rect pane tengah — mengikuti move/resize/
 // minimize Lokana seperti WhatsApp Web di dalam Lokana. Ini bukan
-// redirect dan bukan grid buatan; grid hanya fallback bila Excel
+// redirect dan bukan grid buatan; tanpa grid buatan bila Excel
 // tidak terpasang/gagal ditempel. Kontrol COM tetap lewat
 // xl_excel_com_action/xl_excel_com_edit (izin, backup, audit).
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -1377,7 +1377,7 @@ fn embed_status_of(st: &Option<EmbedState>) -> ExcelEmbedStatus {
         Some(s) => ExcelEmbedStatus { embedded: true, visible: s.visible, path: s.path.clone(),
             detail: "Microsoft Excel asli terbuka di dalam Lokana (fitur penuh Excel, dikontrol Lokana lewat COM).".into() },
         None => ExcelEmbedStatus { embedded: false, visible: false, path: String::new(),
-            detail: "Excel asli belum ditempel di Lokana. Grid Lokana adalah fallback.".into() },
+            detail: "Excel asli belum ditempel di Lokana. Klik coba lagi.".into() },
     }
 }
 
@@ -1433,7 +1433,11 @@ mod embed_win {
             let flags = SWP_FRAMECHANGED | SWP_NOACTIVATE
                 | if show { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
             let _ = SetWindowPos(ex, Some(HWND_TOP), x, y, w, h, flags);
+            if show { let _ = BringWindowToTop(ex); }
         }
+    }
+    pub fn is_visible(raw: isize) -> bool {
+        alive(raw) && unsafe { IsWindowVisible(hwnd(raw)).as_bool() }
     }
     pub fn show(raw: isize, visible: bool) {
         unsafe { let _ = ShowWindow(hwnd(raw), if visible { SW_SHOW } else { SW_HIDE }); }
@@ -1490,7 +1494,7 @@ pub fn xl_excel_embed_open(
     #[cfg(not(target_os = "windows"))]
     {
         let _ = rect;
-        return Err("Excel asli di dalam Lokana hanya tersedia di Windows dengan Microsoft Excel terpasang. Grid Lokana tetap bisa dipakai.".into());
+        return Err("Excel asli di dalam Lokana hanya tersedia di Windows dengan Microsoft Excel terpasang. ".into());
     }
     #[cfg(target_os = "windows")]
     {
@@ -1521,20 +1525,25 @@ pub fn xl_excel_embed_open(
         let script = r#"
 $ErrorActionPreference = 'Stop'
 $excel = New-Object -ComObject Excel.Application
+# v0.2.1 root cause: without UserControl, Excel created by automation
+# QUITS when the PowerShell COM client exits and releases its reference,
+# so the glued window vanished and Lokana silently fell back to the grid.
+$excel.UserControl = $true
 $excel.DisplayAlerts = $false
 $wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH, 0, $false, 5, '', '', $true)
 $excel.Visible = $true
+try { $excel.Interactive = $true } catch {}
 try { $wb.Windows.Item(1).WindowState = -4137 } catch {}
 Write-Output ("{0}|{1}" -f $excel.Hwnd, $excel.Version)
 "#;
         let out = excel_com_powershell(script, &[
             ("LOKANA_XL_PATH", target.to_string_lossy().to_string()),
-        ]).map_err(|e| format!("Excel asli gagal dibuka di dalam Lokana ({e}). Grid Lokana tetap fallback."))?;
+        ]).map_err(|e| format!("Excel asli gagal dibuka di dalam Lokana ({e}). "))?;
         let hwnd_raw: isize = out.split('|').next().and_then(|v| v.trim().parse().ok())
             .filter(|v| *v != 0)
-            .ok_or("Excel asli tidak memberi handle jendela; grid Lokana tetap fallback.")?;
+            .ok_or("Excel asli tidak memberi handle jendela.")?;
         if !embed_win::alive(hwnd_raw) {
-            return Err("Jendela Excel asli tidak ditemukan setelah dibuka; grid Lokana tetap fallback.".into());
+            return Err("Jendela Excel asli tidak ditemukan setelah dibuka.".into());
         }
         let st = EmbedState {
             excel_hwnd: hwnd_raw, owner_hwnd: owner,
@@ -1542,7 +1551,20 @@ Write-Output ("{0}|{1}" -f $excel.Hwnd, $excel.Version)
             orig_ex_style: embed_win::ex_style(hwnd_raw),
             rect, visible: true, path: target.to_string_lossy().to_string(),
         };
-        embed_win::glue(st.excel_hwnd, st.owner_hwnd, st.rect, true);
+        // v0.2.1: prove the Excel window survives and is visible after
+        // glue; retry, and fail loudly with the exact reason instead of
+        // silently falling back to the Lokana grid.
+        let mut verified = false;
+        for _ in 0..6 {
+            embed_win::glue(st.excel_hwnd, st.owner_hwnd, st.rect, true);
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            if embed_win::alive(st.excel_hwnd) && embed_win::is_visible(st.excel_hwnd) {
+                verified = true; break;
+            }
+        }
+        if !verified {
+            return Err("Jendela Excel asli tertutup/tidak terlihat sesaat setelah dibuka di dalam Lokana. Pastikan Microsoft Excel terpasang dan tidak ada dialog Excel (recovery/macro/aktivasi) yang menunggu.".into());
+        }
         embed_win::focus(st.excel_hwnd);
         *embed_state().lock().unwrap() = Some(st);
         embed_monitor(app.clone(), hwnd_raw);
@@ -1624,7 +1646,7 @@ mod embed_tests {
     #[test]
     fn embed_status_fallback_is_honest() {
         let s = embed_status_of(&None);
-        assert!(!s.embedded && s.detail.contains("fallback"));
+        assert!(!s.embedded && s.detail.contains("coba lagi"));
     }
     #[test]
     fn embed_rect_roundtrip() {

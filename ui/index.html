@@ -617,7 +617,7 @@
       <button type="button" id="xlFocusBtn" class="xlViewBtn xlFocusBtn" aria-pressed="false" title="Mode Fokus: grid saja (Ctrl+Shift+M, Esc untuk keluar)">⛶ Mode Fokus</button>
     </div>
     <header class="excelTop xlRibbon">
-      <div class="excelBrand"><span class="excelGlyph big" aria-hidden="true">X</span><div><h2>Excel</h2><p>Microsoft Excel asli terbuka di dalam Lokana. Muse tetap di sidebar untuk kontrol.</p></div></div>
+      <div class="excelBrand"><span class="excelGlyph big" aria-hidden="true">X</span><div><h2>Excel</h2><p>Microsoft Excel asli terbuka di tengah Lokana. Muse di sidebar kanan untuk kontrol.</p></div></div>
       <div class="excelActions" role="toolbar" aria-label="Tindakan Excel">
         <button id="wsPickFileBtn" type="button" class="btnPrimary btnLarge">Buka file</button>
         <button id="wsPickBtn" type="button" class="btnGhost btnLarge">Pilih folder</button>
@@ -672,20 +672,12 @@
         <div id="xlWelcome" class="xlWelcome">
           <span class="excelGlyph huge" aria-hidden="true">X</span>
           <h3>Mau membuka file apa?</h3>
-          <p>Pilih file, lalu Microsoft Excel asli terbuka di dalam Lokana. Pratinjau cadangan hanya tampil bila Excel tidak tersedia.</p>
+          <p>Pilih file, lalu Microsoft Excel asli terbuka di dalam Lokana. Bila Excel gagal dibuka, pesan error dan tombol coba lagi tampil di sini.</p>
           <div class="xlWelcomeBtns"><button id="xlEmptyOpen" type="button" class="btnPrimary btnLarge">Buka file Excel</button><button id="xlEmptyFolder" type="button" class="btnGhost btnLarge">Pilih folder</button></div>
           <p class="xlDropHint">Tarik file ke sini juga bisa.</p>
         </div>
-        <div id="xlExcelHost" class="xlExcelHost" aria-label="Microsoft Excel asli di dalam Lokana" hidden><div class="xlExcelHostMsg"><strong>Microsoft Excel asli</strong><span id="xlEmbedStatus">Menyiapkan Excel asli di dalam Lokana…</span></div></div>
-        <div id="xlSheetTabs" class="xlSheetTabs" role="tablist" aria-label="Lembar Excel"></div>
-        <div class="xlFormulaBar" id="xlFormulaBar"><span id="xlCellRef" class="xlNameBox" aria-label="Name Box, kotak terpilih">—</span><span class="xlFx" aria-hidden="true">fx</span><input id="xlFormulaInput" type="text" placeholder="Isi kotak terpilih. Awali dengan = untuk rumus." aria-label="Isi kotak terpilih" disabled/></div>
-        <div id="xlGridWrap" class="xlGridWrap" tabindex="0" role="grid" aria-label="Pratinjau cadangan Lokana. Gunakan tombol panah, Enter, dan Tab untuk berpindah kotak."><div class="xlEmpty">Tabel akan muncul di sini setelah file dipilih.</div></div>
-        <div id="xlDiffBox" class="xlDiffBox" hidden></div>
-        <div class="excelRow xlSaveRow">
-          <button id="xlPreviewBtn" type="button" class="btnGhost" disabled>Lihat perubahan</button>
-          <button id="xlDiscardBtn" type="button" class="btnGhost" disabled>Batalkan perubahan</button>
-          <span class="setHelp">Saat disimpan, Lokana membuat backup dulu.</span>
-        </div>
+        <div id="xlEmbedError" class="xlEmbedError" role="alert" hidden><strong>Excel asli belum muncul di dalam Lokana.</strong><span id="xlEmbedErrorText"></span><button id="xlEmbedRetryBtn" type="button" class="btnPrimary">Coba lagi buka Excel asli</button></div>
+        <div id="xlExcelHost" class="xlExcelHost" aria-label="Microsoft Excel asli di dalam Lokana" hidden><div class="xlExcelHostMsg"><strong>Microsoft Excel asli</strong><span id="xlEmbedStatus">Menyiapkan Excel asli di dalam Lokana…</span></div></div></div>
         <details class="xlMore xlTools" id="xlToolsPane">
           <summary>Alat lain</summary>
           <div class="xlMoreBody">
