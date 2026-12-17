@@ -549,13 +549,20 @@ pub mod embed_win {
                 && !ex_changed
                 && !vis_changed;
             if !skip {
-                // Always SWP_NOZORDER + SWP_NOACTIVATE: an owned
-                // window stays above its owner (and the owner
-                // webviews) without HWND_TOP, and HWND_TOP on a
-                // style/visibility transition helped activate
-                // Excel on un-maximize in the harness (B6).
+                // SWP_NOACTIVATE always. Z-order: only a show
+                // transition raises Excel (HWND_TOP) — a hidden
+                // owned window can sit below its owner after the
+                // owner was activated, and NOZORDER show left it
+                // there in the harness. Style-only transitions
+                // (un-maximize) keep SWP_NOZORDER: HWND_TOP there
+                // helped activate Excel and steal focus (B6).
+                let raise = vis_changed && show;
                 let mut flags = SWP_NOACTIVATE
-                    | SWP_NOZORDER
+                    | if raise {
+                        SET_WINDOW_POS_FLAGS(0)
+                    } else {
+                        SWP_NOZORDER
+                    }
                     | if show {
                         SWP_SHOWWINDOW
                     } else {
@@ -598,7 +605,8 @@ pub mod embed_win {
                     attempts = attempt + 1;
                     insets_used = insets;
                     let (wx, wy, ww, wh) = compensated_window_rect(&target, insets);
-                    let _ = SetWindowPos(ex, None, wx, wy, ww, wh, flags);
+                    let insert_after = if raise { Some(HWND_TOP) } else { None };
+                    let _ = SetWindowPos(ex, insert_after, wx, wy, ww, wh, flags);
                     flags |= SWP_FRAMECHANGED;
                     let Some((after, _)) = visible_bounds(ex) else {
                         break;
