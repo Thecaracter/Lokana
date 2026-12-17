@@ -92,6 +92,7 @@ using System;
 using System.Runtime.InteropServices;
 public static class LokanaDpi {
   [DllImport("user32.dll")] public static extern IntPtr GetWindowDpiAwarenessContext(IntPtr hwnd);
+  [DllImport("user32.dll")] public static extern bool AreDpiAwarenessContextsEqual(IntPtr a, IntPtr b);
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
@@ -119,13 +120,14 @@ public static class LokanaDpi {
       $state = if ($proc.HasExited) { "exited code=$($proc.ExitCode)" } else { "running, no visible window" }
       Write-Host "RUNTIME_DPI_AWARENESS=INCONCLUSIVE ($state)"
     } else {
-      $ctx = [LokanaDpi]::GetWindowDpiAwarenessContext($hwnd).ToInt64()
-      # Context handles: UNAWARE=-1 SYSTEM=-2 PER_MONITOR=-3
-      # PER_MONITOR_V2=-4 UNAWARE_GDISCALED=-5.
-      $name = switch ($ctx) {
-        -1 { "Unaware" } -2 { "System" } -3 { "PerMonitor" }
-        -4 { "PerMonitorV2" } -5 { "UnawareGdiScaled" }
-        default { "context=$ctx" }
+      $ctx = [LokanaDpi]::GetWindowDpiAwarenessContext($hwnd)
+      # The returned context is an opaque handle (CI saw 34);
+      # compare against the pseudo-handles UNAWARE=-1 SYSTEM=-2
+      # PER_MONITOR=-3 PER_MONITOR_V2=-4 UNAWARE_GDISCALED=-5
+      # with AreDpiAwarenessContextsEqual, never by value.
+      $name = "context=$($ctx.ToInt64())"
+      foreach ($pair in @(@(-1,"Unaware"),@(-2,"System"),@(-3,"PerMonitor"),@(-4,"PerMonitorV2"),@(-5,"UnawareGdiScaled"))) {
+        if ([LokanaDpi]::AreDpiAwarenessContextsEqual($ctx, [IntPtr]$pair[0])) { $name = $pair[1]; break }
       }
       Write-Host "RUNTIME_DPI_AWARENESS=$name hwnd=$hwnd"
       if ($name -ne "PerMonitorV2") {
