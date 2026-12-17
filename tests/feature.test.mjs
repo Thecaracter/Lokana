@@ -97,9 +97,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.6");
-assert.equal(tauriConf.version, "0.3.6");
-assert.ok(cargoToml.includes('version = "0.3.6"'));
+assert.equal(pkg.version, "0.3.7");
+assert.equal(tauriConf.version, "0.3.7");
+assert.ok(cargoToml.includes('version = "0.3.7"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -115,6 +115,7 @@ const agentRs = readFileSync("src-tauri/src/agent.rs", "utf8");
 assert.ok(agentRs.includes("scrape_diff_result") && agentRs.includes("scrape_snapshots"));
 assert.ok(agentRs.includes("CADANGAN SAJA"));
 const wsRs = readFileSync("src-tauri/src/workspace.rs", "utf8");
+const glueRs = readFileSync("src-tauri/src/embed_glue.rs", "utf8");
 assert.ok(wsRs.includes("preview_workbook_cached") && wsRs.includes("invalidate_excel_cache"));
 const xlRs = readFileSync("src-tauri/src/excel.rs", "utf8");
 assert.ok(xlRs.includes("column_indexes") && xlRs.includes("indexed_rows"));
@@ -345,8 +346,8 @@ assert.ok(js.includes('invoke("xl_excel_embed_detach"') && js.includes('invoke("
 assert.ok(js.includes("function xlEmbedOpen") && js.includes("function xlEmbedSync") && js.includes("xlEmbedRect"));
 assert.ok(js.includes("agentPanel") && js.includes("occupied right strip = ANY visible drawer"));
 assert.ok(js.includes("xl-excel-embed-closed") && !js.includes("xlPaintGrid"));
-assert.ok(wsRs.includes("pub fn xl_excel_embed_open") && wsRs.includes("GWLP_HWNDPARENT"));
-assert.ok(wsRs.includes("WS_CAPTION") && wsRs.includes("embed_monitor") && wsRs.includes("$excel.Hwnd"));
+assert.ok(wsRs.includes("pub fn xl_excel_embed_open") && glueRs.includes("GWLP_HWNDPARENT"));
+assert.ok(glueRs.includes("WS_CAPTION") && wsRs.includes("embed_monitor") && wsRs.includes("$excel.Hwnd"));
 assert.ok(libRs.includes("workspace::xl_excel_embed_open") && libRs.includes("workspace::xl_excel_embed_status"));
 assert.ok(css.includes(".xlExcelHost{") && !css.includes("xlGridWrap"));
 assert.ok(existsSync("docs/REVIEW-v0.1.9.md") && existsSync("docs/RELEASE-NOTES-v0.1.9.md"));
@@ -355,7 +356,7 @@ console.log("v0.2.0 real Excel embedded in Lokana tests OK");
 
 // v0.2.1 hotfix: Excel auto-embed must not die silently / fallback grid
 assert.ok(wsRs.includes("$excel.UserControl = $true"), "UserControl keeps Excel alive after COM client exits");
-assert.ok(wsRs.includes("is_visible") && wsRs.includes("BringWindowToTop"));
+assert.ok(glueRs.includes("is_visible") && glueRs.includes("HWND_TOP"));
 assert.ok(wsRs.includes("tertutup/tidak terlihat sesaat setelah dibuka"));
 assert.ok(html.includes('id="xlEmbedError"') && html.includes('id="xlEmbedRetryBtn"'));
 assert.ok(js.includes("xlEmbedRetryBtn") && js.includes("auto-embed real Excel immediately"));
@@ -437,8 +438,8 @@ console.log("v0.3.3 Muse/API Key switch tests OK");
 
 // v0.3.4 ribbon top-align after login/modal/switch + icon-only label
 assert.ok(wsRs.includes("$excel.WindowState = -4143"), "application xlNormal, workbook fills frame");
-assert.ok(wsRs.includes("WS_MAXIMIZE.0") && wsRs.includes("IsZoomed") && wsRs.includes("SW_RESTORE"), "glue un-maximizes Excel");
-assert.ok(wsRs.includes("same_rect") && wsRs.includes("style_changed"), "monitor does not churn frame/rect every tick");
+assert.ok(glueRs.includes("WS_MAXIMIZE.0") && glueRs.includes("IsZoomed") && glueRs.includes("SW_RESTORE"), "glue un-maximizes Excel");
+assert.ok(glueRs.includes("same_rect") && glueRs.includes("verified_settled"), "monitor does not churn frame/rect every tick");
 assert.ok(js.includes("return { x: panel.left, y: panel.top, w, h"), "Excel rect top-aligns to pane, ribbon at pane top");
 assert.ok(js.includes("[200, 600]"), "re-glue after login dialog closes and layout settles");
 assert.ok(!html.includes("Excel asli") && !js.includes("Excel asli"), "no Excel asli text label in chrome");
@@ -453,8 +454,8 @@ assert.ok(js.includes("let w = window.innerWidth - panel.left"), "Excel width to
 assert.ok(js.includes("const h = window.innerHeight - panel.top"), "Excel height to window bottom");
 assert.ok(js.includes("vw: window.innerWidth, vh: window.innerHeight"), "viewport sent for backend DPI mapping");
 assert.ok(css.includes("body.drawerOccupied .excelMain{right:0}"), "drawer strip does not shrink Excel pane");
-assert.ok(wsRs.includes("GetClientRect") && wsRs.includes("rect.vw") && wsRs.includes("rect.vh"), "backend maps CSS to physical from client area");
-assert.ok(wsRs.includes("after.right - after.left != w"), "verify Excel size, force if clamped");
+assert.ok(glueRs.includes("GetClientRect") && glueRs.includes("rect.vw") && glueRs.includes("rect.vh"), "backend maps CSS to physical from client area");
+assert.ok(glueRs.includes("TIDAK BISA FIT"), "clamp reported honestly in diag");
 assert.ok(existsSync("docs/REVIEW-v0.3.5.md") && existsSync("docs/RELEASE-NOTES-v0.3.5.md"));
 console.log("v0.3.5 Excel full pane tests OK");
 
@@ -466,9 +467,9 @@ console.log("v0.3.5 panel open/closed/drag refit tests OK");
 // v0.3.6 Excel fit persis pane WA + diagnostics rect
 assert.ok(wsRs.includes("$excel.WindowState = -4143"), "application window xlNormal");
 assert.ok(wsRs.includes("$wb.Windows.Item(1).WindowState = -4137"), "workbook fills Excel frame");
-assert.ok(wsRs.includes("DWMWA_EXTENDED_FRAME_BOUNDS") && wsRs.includes("visible_bounds"), "DWM visible bounds compensation");
-assert.ok(wsRs.includes("rect.drawer_w") && wsRs.includes("authoritative pane"), "backend computes WA pane minus drawer strip");
-assert.ok(wsRs.includes("xl_excel_embed_diag") && wsRs.includes("Excel sesudah"), "screenshot-able rect diagnostics");
+assert.ok(glueRs.includes("DWMWA_EXTENDED_FRAME_BOUNDS") && glueRs.includes("visible_bounds"), "DWM visible bounds compensation");
+assert.ok(glueRs.includes("rect.drawer_w") && glueRs.includes("Authoritative pane"), "backend computes WA pane minus drawer strip");
+assert.ok(wsRs.includes("xl_excel_embed_diag") && glueRs.includes("Excel sesudah"), "screenshot-able rect diagnostics");
 assert.ok(js.includes('"agentPanel", "inboxPanel", "dlPanel"'), "any visible drawer shrinks Excel");
 assert.ok(js.includes("drawer_w") && js.includes("hide_sidebar"), "drawer strip + hide flags sent to backend");
 assert.ok(js.includes('el("xlFilePopup")?.hidden'), "file popup hides Excel, Detail teknis reachable");
@@ -476,3 +477,51 @@ assert.ok(js.includes("xlEmbedDiagRefresh") && js.includes("xlEmbedDiagText"), "
 assert.ok(css.includes("#agentPanel{width:min(380px,calc(100vw - 108px))}"), "panel width = Rust drawer_width");
 assert.ok(existsSync("docs/REVIEW-v0.3.6.md") && existsSync("docs/RELEASE-NOTES-v0.3.6.md"));
 console.log("v0.3.6 Excel WA-pane fit + diagnostics tests OK");
+
+// v0.3.7 glue harness + korektor B1-B9
+assert.ok(glueRs.includes("pub fn pane_target") && glueRs.includes("compensated_window_rect"), "pure rect math extracted, harness uses production glue");
+assert.ok(glueRs.includes("monitor_tick") && glueRs.includes("apply_hide") && glueRs.includes("gen"), "B1 generation + lock-held monitor tick");
+assert.ok(!js.includes("xlEmbedLastRect") && js.includes("xlEmbedQueued"), "B2 no JS dedupe, coalesced serialized sync");
+assert.ok(js.includes("d.offsetWidth") && js.includes('classList.contains("closing")'), "B8 drawer strip immune to slide animation");
+assert.ok(glueRs.includes("WS_EX_APPWINDOW") && glueRs.includes("SWP_NOZORDER"), "B6 ex-style strip + no z-order churn");
+assert.ok(glueRs.includes("GetDpiForWindow") && glueRs.includes("GetMonitorInfoW"), "B5/B9 DPI + monitor in diag");
+assert.ok(glueRs.includes("ERROR mapping"), "B4 mapping failure is visible, no DPR fallback");
+assert.ok(wsRs.includes("appWindowState=") && wsRs.includes("wbWindowState="), "B7 COM WindowState diag");
+const harness = readFileSync("src-tauri/tests/embed_glue_harness.rs", "utf8");
+assert.ok(harness.includes("LOKANA_HARNESS_CHILD") && harness.includes("embed_win::glue"), "dummy Excel separate process, production glue");
+assert.ok(harness.includes("matrix w{ow}") && harness.includes("race hide-settle"), "B8 matrix + B1 race in harness");
+const testYml = readFileSync(".github/workflows/test.yml", "utf8");
+assert.ok(testYml.includes("embed_glue_harness"), "harness runs in Windows CI");
+assert.ok(existsSync("docs/REVIEW-v0.3.7.md") && existsSync("docs/RELEASE-NOTES-v0.3.7.md"));
+console.log("v0.3.7 glue harness + B1-B9 tests OK");
+
+// v0.3.7 iterasi 2: veto korektor 5 syarat
+assert.ok(glueRs.includes("verified_clamp") && glueRs.includes("retry berkala backoff"), "B3 memory only verified, unverified retries backoff");
+assert.ok(glueRs.includes("CLAMP_RECHECK_MS") && glueRs.includes("terverifikasi clamp"), "B3 verified clamp rechecked, not permanent");
+assert.ok(glueRs.includes("inset frame terukur") && glueRs.includes("bukan 0"), "tick skip reports measured inset, never fake 0");
+assert.ok(!glueRs.includes("ShowWindow(ex, SW_RESTORE)"), "un-maximize without SW_RESTORE focus steal");
+assert.ok(glueRs.includes("SW_SHOWNOACTIVATE"), "show without activation");
+const manifestXml = readFileSync("src-tauri/windows-app-manifest.xml", "utf8");
+assert.ok(manifestXml.includes("<dpiAwareness") && manifestXml.includes(">PerMonitorV2</dpiAwareness>"), "B5 manifest dpiAwareness=PerMonitorV2");
+assert.ok(manifestXml.includes("Microsoft.Windows.Common-Controls"), "B5 manifest keeps Common-Controls v6");
+const buildRs = readFileSync("src-tauri/build.rs", "utf8");
+assert.ok(buildRs.includes("WindowsAttributes::new()") && buildRs.includes("app_manifest(include_str!"), "B5 manifest via tauri WindowsAttributes");
+const manifestScript = readFileSync(".github/scripts/check-exe-manifest.ps1", "utf8");
+assert.ok(manifestScript.includes("RT_MANIFEST") && manifestScript.includes("throw"), "B5 CI parses RT_MANIFEST and fails if absent");
+assert.ok(manifestScript.includes("RUNTIME_DPI_AWARENESS"), "B5 runtime awareness evidence");
+assert.ok(build.includes("check-exe-manifest.ps1") && build.includes("BUILD_EXIT=") && build.includes("RUN_EXIT="), "workflow prints BUILD_EXIT/RUN_EXIT");
+assert.ok(js.includes("xlEmbedChain") && js.includes("xlEmbedEnqueue(xlEmbedHideInvoke)"), "B1 hide inside same serialization as sync");
+assert.ok(!js.includes("xlEmbedQueuedForce"), "B2 queued force is last value, not OR");
+assert.ok(js.includes("forceHide = !!forceHide; // last value wins"), "B2 last queued force wins");
+assert.ok(wsRs.includes("opening: true, open_id") && glueRs.includes("hide selama Excel dibuka"), "B1 placeholder state before COM, hide during open wins");
+assert.ok(wsRs.includes("excel_com_open") && wsRs.includes("reassert"), "B7 reopen reasserts WindowState via COM");
+assert.ok(wsRs.includes("prev_orig_style") && wsRs.includes("embed_win::restore(prev_hwnd"), "B8 yatim ganti-file restored before WM_CLOSE, orig_style carried");
+assert.ok(js.includes("xlPanelMaxW") && js.includes("Math.min(640"), "drag panel clamp 640 consistent restore/resize");
+assert.ok(!css.includes(".drawer{width:min(360px,calc(100vw - 92px))}"), "cascade .drawer 360px <=900px removed");
+assert.ok(js.includes("closing panel still occupies the strip"), "panel closing 110ms strip handled");
+const harness2 = readFileSync("src-tauri/tests/embed_glue_harness.rs", "utf8");
+assert.ok(harness2.includes("WM_NCCALCSIZE") && harness2.includes("inset-custom-after-strip"), "harness inset nonzero after strip");
+assert.ok(harness2.includes("reject-once-recover") && harness2.includes("self-shift-recover"), "harness wrong-landing recovery");
+assert.ok(harness2.includes("race hammer") && harness2.includes("negative-target"), "harness race hammer + true negative target");
+assert.ok(harness2.includes("un-maximize does not steal focus") && harness2.includes("minimize/restore visible="), "harness focus/z-order + minimize fit");
+console.log("v0.3.7 iterasi 2 veto tests OK");

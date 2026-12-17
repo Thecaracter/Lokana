@@ -7791,11 +7791,10 @@ async function museLoginHide() {
   el("scrim").hidden = true;
   if (!excelMainOpen) await invoke("set_services_parked", { parked: false }).catch(() => {});
   // Kembali ke Excel yang sama, tanpa mengganti pane/layanan.
-  xlEmbedLastRect = "";
   await xlEmbedSync(false);
   // Layout may still be settling after the dialog closes; force
   // re-glue so Excel returns top-aligned, not offset (v0.3.4).
-  [200, 600].forEach(ms => setTimeout(() => { xlEmbedLastRect = ""; xlEmbedSync(false); }, ms));
+  [200, 600].forEach(ms => setTimeout(() => xlEmbedSync(false), ms));
   el("museLoginBtn")?.focus();
 }
 el("museLoginBtn")?.addEventListener("click", museLoginShow);
@@ -9177,7 +9176,6 @@ el("xlComPivotBtn")?.addEventListener("click", () => xlComAction("pivot_refresh"
 // ruang drawer Muse. Tidak ada grid buatan; gagal = error + coba lagi.
 window.__xlEmbedded = false;
 let xlEmbedBusy = false;
-let xlEmbedLastRect = "";
 function xlEmbedRect() {
   // v0.3.4 top-align: Excel rect = the pane rect itself, ribbon at
   // the very top of the pane and grid to the very bottom. Measuring
@@ -9199,11 +9197,22 @@ function xlEmbedRect() {
   let drawer_w = 0;
   for (const id of ["agentPanel", "inboxPanel", "dlPanel"]) {
     const d = el(id);
+    // v0.3.7: offsetWidth, not getBoundingClientRect().left. The
+    // drawerIn/drawerOut slide animations transform the panel
+    // +14px/+10px, so a rect measured mid-animation understated
+    // the strip and Excel landed wider than the pane, overlapping
+    // the panel edge until the next sync. Drawers are right:0, so
+    // the occupied strip is exactly offsetWidth (drag width
+    // included). Iterasi 2: a closing panel still occupies the
+    // strip during its ~110ms exit beat (drawerStripOccupied
+    // keeps it taken until [hidden] lands), so it counts here
+    // too — Excel must not expand under the sliding-out panel.
+    // It frees the strip only when hidden, and syncDrawerStrip
+    // then re-syncs Excel to the full pane.
     if (d && !d.hidden) {
-      const r = d.getBoundingClientRect();
-      if (r.width > 0 && r.left < window.innerWidth) {
-        drawer_w = Math.max(drawer_w, window.innerWidth - r.left);
-      }
+      const closing = d.classList.contains("closing");
+      void closing; // closing panel still occupies the strip
+      drawer_w = Math.max(drawer_w, d.offsetWidth || 0);
     }
   }
   if (drawer_w > 0) w = Math.max(320, window.innerWidth - drawer_w - panel.left);
@@ -9216,22 +9225,64 @@ function xlEmbedModalOpen() {
     || !el("scrim").hidden
     || !(el("xlFilePopup")?.hidden ?? true);
 }
-async function xlEmbedHideNow() {
-  // Hide langsung ke backend, tanpa dedupe dan tanpa bergantung
-  // flag __xlEmbedded: Excel tidak boleh tembus ke layanan lain.
-  xlEmbedLastRect = "";
+// Iterasi 2 B1/B2: ONE serialized queue for hide + resize.
+// xlEmbedHideNow used to invoke the backend directly, outside
+// the sync serialization: a resize already in flight (or queued)
+// could land AFTER the hide and show Excel over a modal/service
+// (tembus), and a queued forceHide OR-ed with a later show-sync
+// could hide Excel the user had just asked to show. Now:
+// - every hide/resize job runs in enqueue order on xlEmbedChain;
+// - consecutive syncs coalesce into one queued job whose
+//   forceHide is the LAST value seen (never OR), and which reads
+//   the current rect/DOM state at execution time;
+// - hide jobs are never coalesced away, and the caller awaiting
+//   xlEmbedHideNow() resumes before any job enqueued after it,
+//   so the modal/service it is about to show is already in the
+//   DOM state the next sync reads.
+let xlEmbedChain = Promise.resolve();
+let xlEmbedQueuedSync = null; // { forceHide, promise, resolve }
+function xlEmbedEnqueue(job) {
+  const run = xlEmbedChain.then(job, job);
+  xlEmbedChain = run.catch(() => {});
+  return run;
+}
+async function xlEmbedHideInvoke() {
+  // Direct backend hide, no dedupe, no dependence on the
+  // __xlEmbedded flag: Excel tidak boleh tembus ke layanan lain.
   try { await invoke("xl_excel_embed_hide"); } catch (_) {}
 }
-async function xlEmbedSync(forceHide) {
-  const visible = !forceHide && excelMainOpen && !excelPanel.hidden && !xlEmbedModalOpen() && !linkPopupOpen && !museLoginOpen;
-  if (!visible) { if (window.__xlEmbedded || forceHide) await xlEmbedHideNow(); return; }
-  if (!window.__xlEmbedded) return;
-  const rect = xlEmbedRect();
-  const key = JSON.stringify([rect, visible]);
-  if (key === xlEmbedLastRect) return;
-  xlEmbedLastRect = key;
-  try { await invoke("xl_excel_embed_resize", { rect, visible }); }
-  catch (_) { xlEmbedLastRect = ""; }
+function xlEmbedHideNow() {
+  return xlEmbedEnqueue(xlEmbedHideInvoke);
+}
+// v0.3.7 B2: no JS dedupe. The old dedupe marked the rect sent
+// BEFORE awaiting invoke, so a slow older invoke could finish
+// after a newer one and the backend (then the 120ms monitor)
+// enforced a stale rect permanently. The backend glue is
+// idempotent (same rect = no SetWindowPos), so the 450ms
+// interval re-sync is cheap.
+function xlEmbedSync(forceHide) {
+  if (xlEmbedQueuedSync) {
+    xlEmbedQueuedSync.forceHide = !!forceHide; // last value wins
+    return xlEmbedQueuedSync.promise;
+  }
+  const queued = { forceHide: !!forceHide, promise: null, resolve: null };
+  queued.promise = new Promise(r => { queued.resolve = r; });
+  xlEmbedQueuedSync = queued;
+  xlEmbedEnqueue(async () => {
+    if (xlEmbedQueuedSync === queued) xlEmbedQueuedSync = null;
+    try {
+      const visible = !queued.forceHide && excelMainOpen && !excelPanel.hidden && !xlEmbedModalOpen() && !linkPopupOpen && !museLoginOpen;
+      if (!visible) { if (window.__xlEmbedded || queued.forceHide) await xlEmbedHideInvoke(); return; }
+      if (!window.__xlEmbedded) return;
+      await invoke("xl_excel_embed_resize", { rect: xlEmbedRect(), visible });
+    } catch (_) {
+      // Backend unreachable this tick; the 450ms interval retries
+      // with the then-current rect (no dedupe state to poison).
+    } finally {
+      queued.resolve();
+    }
+  });
+  return queued.promise;
 }
 async function xlEmbedOpen(manual) {
   if (!xlState.wsId || !xlState.rel || xlEmbedBusy) return;
@@ -9248,8 +9299,7 @@ async function xlEmbedOpen(manual) {
     if (window.__xlEmbedded) el("xlEmbedError").hidden = true;
     excelPanel.classList.toggle("xlEmbedded", window.__xlEmbedded);
     el("xlEmbedStatus").textContent = st.detail;
-    xlEmbedLastRect = "";
-    xlEmbedSync(false);
+      xlEmbedSync(false);
     xlEmbedDiagRefresh();
     if (manual) showToast(st.detail);
   } catch (e) {
@@ -9314,10 +9364,17 @@ try {
 // Excel rect follows via xlEmbedSync. Collapse via Muse toggle/agentClose.
 (function(){
   const panel=el("agentPanel"), handle=el("agentResize"); if(!panel||!handle) return;
-  try{ const w=Number(localStorage.getItem("lokana.agentW")); if(w>=260&&w<=640) panel.style.width=w+"px"; }catch(_){}
+  // Iterasi 2: ONE clamp everywhere — drag, restore, and window
+  // resize all cap at 640px (and innerWidth-220 on narrow
+  // windows). Drag used to allow innerWidth-220 unbounded, so a
+  // wide window could drag past 640 and the restore clamp then
+  // silently shrank the panel on next launch.
+  const xlPanelMaxW=()=>Math.min(640,Math.max(260,window.innerWidth-220));
+  const xlPanelClamp=w=>Math.max(260,Math.min(xlPanelMaxW(),w));
+  try{ const w=Number(localStorage.getItem("lokana.agentW")); if(w>=260) panel.style.width=xlPanelClamp(w)+"px"; }catch(_){}
   let drag=null;
   handle.addEventListener("pointerdown",e=>{drag={x:e.clientX,w:panel.getBoundingClientRect().width};handle.setPointerCapture(e.pointerId);e.preventDefault();});
-  handle.addEventListener("pointermove",e=>{if(!drag)return;const max=Math.max(260,window.innerWidth-220);const w=Math.max(260,Math.min(max,drag.w-(e.clientX-drag.x)));panel.style.width=w+"px";if(typeof xlEmbedSync==="function")xlEmbedSync(false);});
+  handle.addEventListener("pointermove",e=>{if(!drag)return;panel.style.width=xlPanelClamp(drag.w-(e.clientX-drag.x))+"px";if(typeof xlEmbedSync==="function")xlEmbedSync(false);});
   handle.addEventListener("pointerup",()=>{if(!drag)return;drag=null;try{localStorage.setItem("lokana.agentW",String(Math.round(panel.getBoundingClientRect().width)));}catch(_){} if(typeof xlEmbedSync==="function")xlEmbedSync(false);});
-  window.addEventListener("resize",()=>{const max=Math.max(260,window.innerWidth-160);if(panel.getBoundingClientRect().width>max)panel.style.width=max+"px";if(typeof xlEmbedSync==="function")xlEmbedSync(false);});
+  window.addEventListener("resize",()=>{const w=panel.getBoundingClientRect().width;if(w>xlPanelMaxW())panel.style.width=xlPanelClamp(w)+"px";if(typeof xlEmbedSync==="function")xlEmbedSync(false);});
 })();

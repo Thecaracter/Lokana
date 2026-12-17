@@ -1,0 +1,1184 @@
+// Lokana v0.3.7: rect glue for the real Microsoft Excel window.
+//
+// This module is the ONE production path that positions the glued
+// Excel window, extracted from workspace.rs so the Windows CI
+// harness (src-tauri/tests/embed_glue_harness.rs) drives the exact
+// same code against a dummy window that imitates Excel's frame.
+// No duplicated rect logic in tests.
+//
+// Audit findings fixed here (v0.3.6 -> v0.3.7):
+// 1. Edge rounding: v0.3.6 rounded x and w separately, so the
+//    right/bottom edge could land 1px short of (or past) the pane
+//    edge at fractional CSS viewports (125%/150% DPI). Now the
+//    left/right and top/bottom EDGES are rounded and w/h derived,
+//    so a closed drawer ends flush with the owner client edge.
+// 2. Invisible-border compensation: v0.3.6 iterated SetWindowPos
+//    and trusted DWM extended frame bounds read back immediately,
+//    which can be one composition frame stale; a stale read makes
+//    the cumulative delta over-correct. Now compensation uses the
+//    insets measured BEFORE the move (visible vs window rect,
+//    sanity-clamped to 0..=64px per side) in a single
+//    SetWindowPos, then verifies. A correction retry only runs
+//    when the re-measured insets are still plausible; otherwise
+//    the 120ms monitor tick re-glues from settled bounds.
+// 3. No 200px floor on the logical pane: on a narrow window the
+//    floor made Excel overlap the drawer instead of fitting the
+//    remaining pane. Excel's own minimum tracking size may still
+//    clamp; the diagnostics then show target != sesudah honestly.
+// 4. Iterasi 2 (veto korektor B3): anti-churn memory is only
+//    trusted when fit was achieved or a minimum-size clamp was
+//    VERIFIED (stable window rect across a confirming attempt,
+//    miss fully explained by the clamp). Any other miss (stale
+//    inset, rejected SetWindowPos, Excel shifting itself) is
+//    retried on a backoff schedule, never locked permanently;
+//    a verified clamp is rechecked slowly in case it clears.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub struct EmbedRect {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub scale: f64,
+    #[serde(default)]
+    pub vw: f64,
+    #[serde(default)]
+    pub vh: f64,
+    // v0.3.6: backend computes the pane itself (same geometry as
+    // the WA service pane: sidebar 76, topbar 44, minus the
+    // occupied right drawer strip). JS x/y/w/h are diagnostics.
+    #[serde(default)]
+    pub drawer_w: f64,
+    #[serde(default)]
+    pub hide_sidebar: bool,
+    #[serde(default)]
+    pub hide_header: bool,
+}
+
+/// Physical pane target plus the logical pane and mapping that
+/// produced it (for Detail teknis diagnostics).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PaneTarget {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    pub lx: f64,
+    pub ly: f64,
+    pub lw: f64,
+    pub lh: f64,
+    pub sx: f64,
+    pub sy: f64,
+}
+
+/// Pure rect math: logical WA service pane (sidebar 76, topbar 44,
+/// minus the occupied drawer strip) mapped to physical pixels by
+/// owner-client / CSS-viewport scale, edges rounded so the pane
+/// ends flush with the client right/bottom edge.
+pub fn pane_target(
+    rect: &EmbedRect,
+    origin_x: i32,
+    origin_y: i32,
+    client_w: i32,
+    client_h: i32,
+) -> PaneTarget {
+    let fallback = if rect.scale > 0.0 { rect.scale } else { 1.0 };
+    let sx = if client_w > 0 && rect.vw > 0.0 {
+        client_w as f64 / rect.vw
+    } else {
+        fallback
+    };
+    let sy = if client_h > 0 && rect.vh > 0.0 {
+        client_h as f64 / rect.vh
+    } else {
+        fallback
+    };
+    let lx = if rect.hide_sidebar { 0.0 } else { 76.0 };
+    let ly = if rect.hide_header { 0.0 } else { 44.0 };
+    let drawer = rect.drawer_w.max(0.0);
+    let lw = if rect.vw > 0.0 {
+        (rect.vw - lx - drawer).max(1.0)
+    } else {
+        rect.w.max(1.0)
+    };
+    let lh = if rect.vh > 0.0 {
+        (rect.vh - ly).max(1.0)
+    } else {
+        rect.h.max(1.0)
+    };
+    let left = origin_x + (lx * sx).round() as i32;
+    let right = origin_x + ((lx + lw) * sx).round() as i32;
+    let top = origin_y + (ly * sy).round() as i32;
+    let bottom = origin_y + ((ly + lh) * sy).round() as i32;
+    PaneTarget {
+        x: left,
+        y: top,
+        w: (right - left).max(1),
+        h: (bottom - top).max(1),
+        lx,
+        ly,
+        lw,
+        lh,
+        sx,
+        sy,
+    }
+}
+
+/// Invisible-frame insets: how far the VISIBLE bounds sit inside
+/// the window rect on each side (l, t, r, b). Returns None when
+/// any inset is implausible (negative or > 64px), which is how a
+/// stale DWM read after a move presents; callers must not
+/// compensate from implausible insets.
+pub fn frame_insets(
+    win: (i32, i32, i32, i32),
+    vis: (i32, i32, i32, i32),
+) -> Option<(i32, i32, i32, i32)> {
+    let l = vis.0 - win.0;
+    let t = vis.1 - win.1;
+    let r = win.2 - vis.2;
+    let b = win.3 - vis.3;
+    if [l, t, r, b].iter().all(|v| (0..=64).contains(v)) {
+        Some((l, t, r, b))
+    } else {
+        None
+    }
+}
+
+/// Window rect to pass to SetWindowPos so the VISIBLE bounds land
+/// exactly on the target, given the frame insets.
+pub fn compensated_window_rect(
+    target: &PaneTarget,
+    insets: (i32, i32, i32, i32),
+) -> (i32, i32, i32, i32) {
+    (
+        target.x - insets.0,
+        target.y - insets.1,
+        target.w + insets.0 + insets.2,
+        target.h + insets.1 + insets.3,
+    )
+}
+
+#[cfg(target_os = "windows")]
+pub mod embed_win {
+    use super::{compensated_window_rect, frame_insets, pane_target, scale_vs_dpi_suspicious, EmbedRect};
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
+    use windows::Win32::UI::WindowsAndMessaging::*;
+
+    pub fn hwnd(raw: isize) -> HWND {
+        HWND(raw as *mut std::ffi::c_void)
+    }
+    pub fn alive(raw: isize) -> bool {
+        raw != 0 && unsafe { IsWindow(Some(hwnd(raw))).as_bool() }
+    }
+    pub fn owner_usable(raw: isize) -> bool {
+        alive(raw)
+            && unsafe { IsWindowVisible(hwnd(raw)).as_bool() && !IsIconic(hwnd(raw)).as_bool() }
+    }
+    #[cfg(target_pointer_width = "64")]
+    fn get_long(raw: isize, idx: WINDOW_LONG_PTR_INDEX) -> isize {
+        unsafe { GetWindowLongPtrW(hwnd(raw), idx) }
+    }
+    #[cfg(target_pointer_width = "32")]
+    fn get_long(raw: isize, idx: WINDOW_LONG_PTR_INDEX) -> isize {
+        unsafe { GetWindowLongW(hwnd(raw), idx) as isize }
+    }
+    #[cfg(target_pointer_width = "64")]
+    fn set_long(raw: isize, idx: WINDOW_LONG_PTR_INDEX, val: isize) {
+        unsafe {
+            SetWindowLongPtrW(hwnd(raw), idx, val);
+        }
+    }
+    #[cfg(target_pointer_width = "32")]
+    fn set_long(raw: isize, idx: WINDOW_LONG_PTR_INDEX, val: isize) {
+        unsafe {
+            SetWindowLongW(hwnd(raw), idx, val as i32);
+        }
+    }
+    pub fn style(raw: isize) -> isize {
+        get_long(raw, GWL_STYLE)
+    }
+    pub fn ex_style(raw: isize) -> isize {
+        get_long(raw, GWL_EXSTYLE)
+    }
+
+    /// Effective visible content bounds plus its source, for
+    /// diagnostics (B9): intersection of the DWM extended frame
+    /// bounds and the client rect in screen coordinates.
+    /// - DWM bounds exclude the invisible resize border a framed
+    ///   Excel carries (GetWindowRect overstates it -> pane gaps).
+    /// - The client rect excludes any non-client inset Excel
+    ///   keeps after the frame strip (custom WM_NCCALCSIZE): the
+    ///   ribbon/grid live in the client area, so client inset
+    ///   from the DWM bounds is a visible gap too. Compensation
+    ///   then overshoots the window rect by that inset (the NC
+    ///   strip overlaps neighbouring chrome, exactly like the
+    ///   invisible-border compensation already did) so the
+    ///   CONTENT lands flush on the pane.
+    /// Source: "DWM", "client", "DWM+client", or
+    /// "GetWindowRect-fallback".
+    pub fn visible_bounds(ex: HWND) -> Option<(RECT, &'static str)> {
+        unsafe {
+            let mut dwm_r = RECT::default();
+            let dwm = windows::Win32::Graphics::Dwm::DwmGetWindowAttribute(
+                ex,
+                windows::Win32::Graphics::Dwm::DWMWA_EXTENDED_FRAME_BOUNDS,
+                &mut dwm_r as *mut _ as *mut std::ffi::c_void,
+                std::mem::size_of::<RECT>() as u32,
+            );
+            let have_dwm = dwm.is_ok() && dwm_r.right > dwm_r.left && dwm_r.bottom > dwm_r.top;
+            // Client rect in screen coordinates.
+            let mut client = RECT::default();
+            let mut origin = POINT { x: 0, y: 0 };
+            let have_client = GetClientRect(ex, &mut client).is_ok()
+                && client.right > client.left
+                && client.bottom > client.top
+                && ClientToScreen(ex, &mut origin).as_bool();
+            let client_r = RECT {
+                left: origin.x,
+                top: origin.y,
+                right: origin.x + (client.right - client.left),
+                bottom: origin.y + (client.bottom - client.top),
+            };
+            match (have_dwm, have_client) {
+                (true, true) => {
+                    let r = RECT {
+                        left: dwm_r.left.max(client_r.left),
+                        top: dwm_r.top.max(client_r.top),
+                        right: dwm_r.right.min(client_r.right),
+                        bottom: dwm_r.bottom.min(client_r.bottom),
+                    };
+                    if r.right <= r.left || r.bottom <= r.top {
+                        // Stale client/DWM pair (mid frame recalc):
+                        // trust DWM, the next tick re-measures.
+                        return Some((dwm_r, "DWM"));
+                    }
+                    let src = if r.left == dwm_r.left
+                        && r.top == dwm_r.top
+                        && r.right == dwm_r.right
+                        && r.bottom == dwm_r.bottom
+                    {
+                        "DWM"
+                    } else if r.left == client_r.left
+                        && r.top == client_r.top
+                        && r.right == client_r.right
+                        && r.bottom == client_r.bottom
+                    {
+                        "client"
+                    } else {
+                        "DWM+client"
+                    };
+                    Some((r, src))
+                }
+                (true, false) => Some((dwm_r, "DWM")),
+                (false, true) => Some((client_r, "client")),
+                (false, false) => {
+                    let mut r = RECT::default();
+                    if GetWindowRect(ex, &mut r).is_ok() {
+                        Some((r, "GetWindowRect-fallback"))
+                    } else {
+                        None
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn window_rect(ex: HWND) -> Option<RECT> {
+        unsafe {
+            let mut r = RECT::default();
+            if GetWindowRect(ex, &mut r).is_ok() {
+                Some(r)
+            } else {
+                None
+            }
+        }
+    }
+
+    fn rect_tuple(r: &RECT) -> (i32, i32, i32, i32) {
+        (r.left, r.top, r.right, r.bottom)
+    }
+
+    /// Anti-churn memory (B3/B6, iterasi 2): last target +
+    /// window rect this glue applied per Excel HWND, and whether
+    /// that landing was VERIFIED (fit achieved, or a minimum
+    /// tracking-size clamp confirmed stable). Only a verified
+    /// landing may suppress re-glue. An unverified miss (stale
+    /// inset, SetWindowPos rejected once, Excel shifting itself
+    /// after glue) retries with backoff (100ms doubling, cap
+    /// 1s) and is never locked permanently; a verified clamp is
+    /// rechecked every CLAMP_RECHECK_MS in case the minimum
+    /// clears while the target is unchanged. A window that moved
+    /// away from the remembered rect always retries immediately.
+    #[derive(Clone, Copy)]
+    struct GlueMemory {
+        target: (i32, i32, i32, i32),
+        win: (i32, i32, i32, i32),
+        show: bool,
+        verified: bool,
+        fails: u32,
+        next_retry: std::time::Instant,
+    }
+    const CLAMP_RECHECK_MS: u64 = 5000;
+    fn backoff_ms(fails: u32) -> u64 {
+        // 100, 200, 400, 800, then cap 1000ms.
+        (100u64 << fails.saturating_sub(1).min(3)).min(1000)
+    }
+    fn glue_memory() -> &'static Mutex<HashMap<isize, GlueMemory>> {
+        static MEM: OnceLock<Mutex<HashMap<isize, GlueMemory>>> = OnceLock::new();
+        MEM.get_or_init(|| Mutex::new(HashMap::new()))
+    }
+    pub fn forget(raw: isize) {
+        glue_memory().lock().unwrap().remove(&raw);
+    }
+
+    fn dpi_diag(owner: isize, excel: isize, sx: f64) -> String {
+        use windows::Win32::Graphics::Gdi::{
+            GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        };
+        use windows::Win32::UI::HiDpi::{
+            AreDpiAwarenessContextsEqual, GetDpiForWindow, GetThreadDpiAwarenessContext,
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+            DPI_AWARENESS_CONTEXT_SYSTEM_AWARE, DPI_AWARENESS_CONTEXT_UNAWARE,
+        };
+        unsafe {
+            let dpi_owner = GetDpiForWindow(hwnd(owner));
+            let dpi_excel = GetDpiForWindow(hwnd(excel));
+            let ctx = GetThreadDpiAwarenessContext();
+            let awareness = if AreDpiAwarenessContextsEqual(
+                ctx,
+                DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+            )
+            .as_bool()
+            {
+                "PerMonitorV2"
+            } else if AreDpiAwarenessContextsEqual(ctx, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE)
+                .as_bool()
+            {
+                "PerMonitor"
+            } else if AreDpiAwarenessContextsEqual(ctx, DPI_AWARENESS_CONTEXT_SYSTEM_AWARE)
+                .as_bool()
+            {
+                "System"
+            } else if AreDpiAwarenessContextsEqual(ctx, DPI_AWARENESS_CONTEXT_UNAWARE).as_bool()
+            {
+                "Unaware"
+            } else {
+                "?"
+            };
+            let mon = MonitorFromWindow(hwnd(owner), MONITOR_DEFAULTTONEAREST);
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            let (mon_rect, work) = if GetMonitorInfoW(mon, &mut info).as_bool() {
+                (info.rcMonitor, info.rcWork)
+            } else {
+                (RECT::default(), RECT::default())
+            };
+            format!(
+                "DPI: owner={} excel={} awareness={} skalaJSvsDPI={}\nmonitor: ({}, {})-({}, {}) work=({}, {})-({}, {})",
+                dpi_owner,
+                dpi_excel,
+                awareness,
+                if scale_vs_dpi_suspicious(sx, dpi_owner) {
+                    "BEDA (vw basi/virtualisasi?)"
+                } else {
+                    "cocok"
+                },
+                mon_rect.left, mon_rect.top, mon_rect.right, mon_rect.bottom,
+                work.left, work.top, work.right, work.bottom,
+            )
+        }
+    }
+
+    /// Strip caption/border/ex-style, own the Excel window by
+    /// Lokana (only when the owner actually changes), and glue it
+    /// to the WA service pane rect. Returns screenshot-able
+    /// diagnostics (Detail teknis) proving every step: target
+    /// fisik vs Excel sesudah (terlihat), fit verdict, insets,
+    /// attempts, bounds source, DPI/monitor, sequence, timestamp.
+    /// `force` (explicit resize/open, not a monitor tick) bypasses
+    /// the unverified-miss backoff so a user action retries now.
+    pub fn glue(
+        excel: isize,
+        owner: isize,
+        rect: EmbedRect,
+        show: bool,
+        seq: u64,
+        force: bool,
+    ) -> String {
+        unsafe {
+            let ex = hwnd(excel);
+            // Focus guard (iterasi 2): glue must never steal
+            // focus. Un-maximizing via style strip + SetWindowPos
+            // activated Excel in the CI harness even with
+            // SWP_NOACTIVATE, so remember the foreground window
+            // and hand focus back if glue took it. Explicit
+            // focus() after open/reopen is unaffected (it runs
+            // after glue), and a user click on Excel lands
+            // before a tick, so fg_before is Excel then.
+            let fg_before = GetForegroundWindow().0 as isize;
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            // B4: never guess the mapping. A failed client rect /
+            // origin or a missing JS viewport is a visible error
+            // in Detail teknis, not a devicePixelRatio fallback
+            // (which already lied once at 125%).
+            let mut origin = POINT { x: 0, y: 0 };
+            let origin_ok = ClientToScreen(hwnd(owner), &mut origin).as_bool();
+            let mut client = RECT::default();
+            let have_client = GetClientRect(hwnd(owner), &mut client).is_ok()
+                && client.right > client.left
+                && client.bottom > client.top;
+            if !origin_ok || !have_client || rect.vw <= 0.0 || rect.vh <= 0.0 {
+                return format!(
+                    "Lokana v{} Excel diag seq={} t={} visible={}\nERROR mapping: origin_ok={} client_ok={} vw={:.0} vh={:.0} — Excel tidak dipindah, kirim screenshot ini.",
+                    env!("CARGO_PKG_VERSION"), seq, now_ms, show, origin_ok, have_client, rect.vw, rect.vh,
+                );
+            }
+            // Iterasi 2: no ShowWindow(SW_RESTORE) for a maximized
+            // Excel — SW_RESTORE activates and can steal focus /
+            // churn z-order. Hide it first, then the style strip
+            // removes WS_MAXIMIZE and the SWP_NOACTIVATE show to
+            // the pane un-maximizes it; stripping a VISIBLE
+            // maximized window activated it in the harness even
+            // with SWP_NOACTIVATE (flaky focus steal). The focus
+            // guard at the end is the second line of defence.
+            if show && IsZoomed(ex).as_bool() {
+                let _ = ShowWindow(ex, SW_HIDE);
+            }
+            let strip = (WS_CAPTION.0
+                | WS_THICKFRAME.0
+                | WS_SYSMENU.0
+                | WS_MINIMIZEBOX.0
+                | WS_MAXIMIZEBOX.0
+                | WS_MAXIMIZE.0
+                | WS_MINIMIZE.0) as isize;
+            let cur = get_long(excel, GWL_STYLE);
+            let want = (cur & !strip) | WS_POPUP.0 as isize;
+            let style_changed = want != cur;
+            if style_changed {
+                set_long(excel, GWL_STYLE, want);
+            }
+            // B6: ex-style too — APPWINDOW would give glued Excel
+            // its own taskbar button; WINDOWEDGE/CLIENTEDGE add a
+            // visible frame edge inside the pane. Restored on
+            // detach from the saved originals.
+            let ex_strip = (WS_EX_APPWINDOW.0 | WS_EX_WINDOWEDGE.0 | WS_EX_CLIENTEDGE.0) as isize;
+            let cur_ex = get_long(excel, GWL_EXSTYLE);
+            let want_ex = cur_ex & !ex_strip;
+            let ex_changed = want_ex != cur_ex;
+            if ex_changed {
+                set_long(excel, GWL_EXSTYLE, want_ex);
+            }
+            // B6: set owner only when it changes; re-setting
+            // GWLP_HWNDPARENT every 120ms churns z-order.
+            if get_long(excel, GWLP_HWNDPARENT) != owner {
+                set_long(excel, GWLP_HWNDPARENT, owner);
+            }
+            let client_w = client.right - client.left;
+            let client_h = client.bottom - client.top;
+            // Authoritative pane: exactly the WA service pane
+            // (lib.rs service_bounds: x=SIDEBAR_W 76, y=TOPBAR_H
+            // 44, to window right/bottom) minus the occupied
+            // drawer strip. JS panel.left/top/w/h never decide.
+            let target = pane_target(&rect, origin.x, origin.y, client_w, client_h);
+            let (x, y, w, h) = (target.x, target.y, target.w, target.h);
+            let vis0 = visible_bounds(ex);
+            let fits = |b: &RECT| {
+                b.left == x && b.top == y && b.right - b.left == w && b.bottom - b.top == h
+            };
+            let same_rect = vis0.map(|(b, _)| fits(&b)).unwrap_or(false);
+            let win0 = window_rect(ex);
+            // Measured insets for diagnostics even on a skipped
+            // tick — never report a fake inset=0 (iterasi 2).
+            let measured_insets = match (win0, vis0) {
+                (Some(win), Some((vis, _))) => frame_insets(rect_tuple(&win), rect_tuple(&vis)),
+                _ => None,
+            };
+            let mem = glue_memory().lock().unwrap().get(&excel).copied();
+            let mem_matches = match (mem, win0) {
+                (Some(m), Some(win)) => {
+                    m.target == (x, y, w, h) && m.win == rect_tuple(&win) && m.show == show
+                }
+                _ => false,
+            };
+            // Verified landing (fit or verified clamp): suppress
+            // re-glue. A verified clamp still rechecks slowly.
+            let verified_settled = mem_matches
+                && mem.map(|m| m.verified).unwrap_or(false)
+                && (same_rect
+                    || std::time::Instant::now()
+                        < mem.map(|m| m.next_retry).unwrap_or_else(std::time::Instant::now));
+            // Unverified miss: backoff, unless forced, the target
+            // changed, or the window moved away from where glue
+            // left it (Excel shifted itself -> retry now).
+            let backoff_wait_ms = match mem {
+                Some(m)
+                    if mem_matches
+                        && !m.verified
+                        && !force
+                        && std::time::Instant::now() < m.next_retry =>
+                {
+                    Some(
+                        m.next_retry
+                            .saturating_duration_since(std::time::Instant::now())
+                            .as_millis() as u64,
+                    )
+                }
+                _ => None,
+            };
+            let vis_changed = IsWindowVisible(ex).as_bool() != show;
+            let mut attempts = 0u32;
+            let mut insets_used = measured_insets.unwrap_or((0, 0, 0, 0));
+            let mut verified_clamp = false;
+            let mut retry_note = String::new();
+            if let Some(wait) = backoff_wait_ms {
+                if !style_changed && !ex_changed && !vis_changed {
+                    retry_note = format!(
+                        "retry berkala backoff: percobaan berikutnya ~{}ms lagi (gagal ke-{}), tidak dikunci permanen",
+                        wait,
+                        mem.map(|m| m.fails).unwrap_or(0)
+                    );
+                }
+            }
+            let skip = (same_rect || verified_settled || !retry_note.is_empty())
+                && !style_changed
+                && !ex_changed
+                && !vis_changed;
+            if !skip {
+                // SWP_NOACTIVATE always. Z-order: only a show
+                // transition raises Excel (HWND_TOP) — a hidden
+                // owned window can sit below its owner after the
+                // owner was activated, and NOZORDER show left it
+                // there in the harness. Style-only transitions
+                // (un-maximize) keep SWP_NOZORDER: HWND_TOP there
+                // helped activate Excel and steal focus (B6).
+                let raise = vis_changed && show;
+                let mut flags = SWP_NOACTIVATE
+                    | if raise {
+                        SET_WINDOW_POS_FLAGS(0)
+                    } else {
+                        SWP_NOZORDER
+                    }
+                    | if show {
+                        SWP_SHOWWINDOW
+                    } else {
+                        SWP_HIDEWINDOW
+                    };
+                if style_changed || ex_changed {
+                    flags |= SWP_FRAMECHANGED;
+                    // Square corners flush with the pane (no DWM
+                    // rounded-corner gap). Best effort.
+                    let corner: i32 = 1; // DWMWCP_DONOTROUND
+                    let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+                        ex,
+                        windows::Win32::Graphics::Dwm::DWMWA_WINDOW_CORNER_PREFERENCE,
+                        &corner as *const i32 as *const std::ffi::c_void,
+                        4,
+                    );
+                }
+                // Insets from the SETTLED pre-move bounds. After a
+                // style strip the frame recalculates on the first
+                // SetWindowPos, so a retry with fresh insets
+                // follows if visible bounds still miss and the
+                // re-measured insets are plausible (not stale DWM).
+                let mut insets = measured_insets.unwrap_or((0, 0, 0, 0));
+                // Miss fully explained by a minimum tracking size:
+                // position applied exactly, size clamped UP in
+                // exactly the dimensions that miss, the other
+                // dimension fits. Anything else (shifted origin,
+                // smaller than target, rejected move) is NOT a
+                // verified clamp and must retry on backoff.
+                let clamp_explained = |b: &RECT| {
+                    b.left == x
+                        && b.top == y
+                        && b.right - b.left >= w
+                        && b.bottom - b.top >= h
+                        && (b.right - b.left > w || b.bottom - b.top > h)
+                };
+                let mut prev_win: Option<(i32, i32, i32, i32)> = None;
+                let mut landed_fit = false;
+                for attempt in 0..4 {
+                    attempts = attempt + 1;
+                    insets_used = insets;
+                    let (wx, wy, ww, wh) = compensated_window_rect(&target, insets);
+                    let insert_after = if raise { Some(HWND_TOP) } else { None };
+                    let _ = SetWindowPos(ex, insert_after, wx, wy, ww, wh, flags);
+                    flags |= SWP_FRAMECHANGED;
+                    let Some((after, _)) = visible_bounds(ex) else {
+                        break;
+                    };
+                    if fits(&after) {
+                        landed_fit = true;
+                        break;
+                    }
+                    let Some(win) = window_rect(ex) else { break };
+                    let win_t = rect_tuple(&win);
+                    if clamp_explained(&after) {
+                        if prev_win == Some(win_t) {
+                            // Same clamped rect twice: verified.
+                            verified_clamp = true;
+                            break;
+                        }
+                        // One confirming repeat of the identical
+                        // request proves the clamp is stable.
+                        prev_win = Some(win_t);
+                        continue;
+                    }
+                    match frame_insets(win_t, rect_tuple(&after)) {
+                        Some(fresh) if fresh != insets => insets = fresh,
+                        _ => break,
+                    }
+                }
+                if let Some(win) = window_rect(ex) {
+                    let now = std::time::Instant::now();
+                    let (verified, fails, next_retry) = if landed_fit {
+                        (true, 0, now)
+                    } else if verified_clamp {
+                        (
+                            true,
+                            0,
+                            now + std::time::Duration::from_millis(CLAMP_RECHECK_MS),
+                        )
+                    } else {
+                        let fails = mem.map(|m| m.fails).unwrap_or(0) + 1;
+                        retry_note = format!(
+                            "retry berkala backoff: percobaan berikutnya ~{}ms lagi (gagal ke-{}), tidak dikunci permanen",
+                            backoff_ms(fails),
+                            fails
+                        );
+                        (
+                            false,
+                            fails,
+                            now + std::time::Duration::from_millis(backoff_ms(fails)),
+                        )
+                    };
+                    glue_memory().lock().unwrap().insert(
+                        excel,
+                        GlueMemory {
+                            target: (x, y, w, h),
+                            win: rect_tuple(&win),
+                            show,
+                            verified,
+                            fails,
+                            next_retry,
+                        },
+                    );
+                }
+            } else if same_rect {
+                // Fit already proven by measurement this tick:
+                // refresh verified memory so a later external
+                // shift is detected against a known-good rect.
+                if let Some(win) = win0 {
+                    glue_memory().lock().unwrap().insert(
+                        excel,
+                        GlueMemory {
+                            target: (x, y, w, h),
+                            win: rect_tuple(&win),
+                            show,
+                            verified: true,
+                            fails: 0,
+                            next_retry: std::time::Instant::now(),
+                        },
+                    );
+                }
+            }
+            let focus_restored = if fg_before != 0
+                && fg_before != excel
+                && GetForegroundWindow().0 as isize == excel
+            {
+                if SetForegroundWindow(hwnd(fg_before)).as_bool()
+                    && GetForegroundWindow().0 as isize == fg_before
+                {
+                    true
+                } else {
+                    // Foreground lock refused the plain restore
+                    // (flaky in CI): attach input queues with the
+                    // Excel thread, restore, detach.
+                    use windows::Win32::System::Threading::AttachThreadInput;
+                    let fg_thread = GetWindowThreadProcessId(ex, None);
+                    let target_thread = GetWindowThreadProcessId(hwnd(fg_before), None);
+                    let attached = fg_thread != 0
+                        && target_thread != 0
+                        && fg_thread != target_thread
+                        && AttachThreadInput(target_thread, fg_thread, true).as_bool();
+                    let ok = SetForegroundWindow(hwnd(fg_before)).as_bool()
+                        && GetForegroundWindow().0 as isize == fg_before;
+                    if attached {
+                        let _ = AttachThreadInput(target_thread, fg_thread, false);
+                    }
+                    ok
+                }
+            } else {
+                false
+            };
+            let after = visible_bounds(ex);
+            let win_rect = window_rect(ex).unwrap_or_default();
+            let inset_line = match measured_insets {
+                Some((l, t, r, b)) if attempts == 0 => {
+                    format!("inset frame terukur: l={} t={} r={} b={} percobaan=0 (tick skip)", l, t, r, b)
+                }
+                Some(_) => format!(
+                    "inset frame: l={} t={} r={} b={} percobaan={}",
+                    insets_used.0, insets_used.1, insets_used.2, insets_used.3, attempts
+                ),
+                None if attempts == 0 => {
+                    "inset frame: tidak plausibel/tidak terbaca (bukan 0) percobaan=0 (tick skip)"
+                        .to_string()
+                }
+                None => format!(
+                    "inset frame: l={} t={} r={} b={} percobaan={} (awal tidak plausibel)",
+                    insets_used.0, insets_used.1, insets_used.2, insets_used.3, attempts
+                ),
+            };
+            let fit = match after {
+                Some((b, _)) if fits(&b) => "fit: OK persis pane".to_string(),
+                Some((b, _)) => format!(
+                    "fit: TIDAK BISA FIT{} target {}x{} sesudah {}x{} (Excel menolak ukuran/posisi, atau minimum jendela Excel > pane){}",
+                    if verified_clamp
+                        || (verified_settled && !same_rect)
+                    {
+                        " terverifikasi clamp"
+                    } else {
+                        ""
+                    },
+                    w,
+                    h,
+                    b.right - b.left,
+                    b.bottom - b.top,
+                    if retry_note.is_empty() {
+                        String::new()
+                    } else {
+                        format!("; {}", retry_note)
+                    }
+                ),
+                None => "fit: tidak terbaca".to_string(),
+            };
+            format!(
+                "Lokana v{} Excel diag seq={} t={} visible={}\npane JS: x={:.0} y={:.0} w={:.0} h={:.0} vw={:.0} vh={:.0} drawer={:.0} scaleJS={:.2}\npane backend logis: x={:.0} y={:.0} w={:.0} h={:.0}\nclient owner: {}x{} origin=({}, {})\nskala fisik: sx={:.3} sy={:.3}\ntarget fisik: x={} y={} w={} h={}\nExcel sesudah (terlihat): {} sumber={}\nExcel GetWindowRect: ({}, {})-({}, {})\n{}\n{}\nstyle Excel: {:#x} exstyle: {:#x} zoomed={} visible={} fokus_dikembalikan={}\n{}",
+                env!("CARGO_PKG_VERSION"), seq, now_ms, show,
+                rect.x, rect.y, rect.w, rect.h, rect.vw, rect.vh, rect.drawer_w, rect.scale,
+                target.lx, target.ly, target.lw, target.lh,
+                client_w, client_h, origin.x, origin.y,
+                target.sx, target.sy, x, y, w, h,
+                after.map(|(b, _)| format!("x={} y={} w={} h={}", b.left, b.top, b.right - b.left, b.bottom - b.top))
+                    .unwrap_or_else(|| "-".into()),
+                after.map(|(_, src)| src).unwrap_or("-"),
+                win_rect.left, win_rect.top, win_rect.right, win_rect.bottom,
+                inset_line,
+                fit,
+                get_long(excel, GWL_STYLE), get_long(excel, GWL_EXSTYLE),
+                IsZoomed(ex).as_bool(), IsWindowVisible(ex).as_bool(), focus_restored,
+                dpi_diag(owner, excel, target.sx),
+            )
+        }
+    }
+    pub fn is_visible(raw: isize) -> bool {
+        alive(raw) && unsafe { IsWindowVisible(hwnd(raw)).as_bool() }
+    }
+    pub fn show(raw: isize, visible: bool) {
+        if !alive(raw) {
+            return;
+        }
+        unsafe {
+            // SW_SHOWNOACTIVATE: showing glued Excel must never
+            // steal focus from Lokana (iterasi 2 focus assert).
+            let _ = ShowWindow(
+                hwnd(raw),
+                if visible { SW_SHOWNOACTIVATE } else { SW_HIDE },
+            );
+        }
+    }
+    pub fn focus(raw: isize) {
+        unsafe {
+            let _ = SetForegroundWindow(hwnd(raw));
+        }
+    }
+    pub fn restore(raw: isize, orig_style: isize, orig_ex: isize) {
+        forget(raw);
+        unsafe {
+            let ex = hwnd(raw);
+            set_long(raw, GWLP_HWNDPARENT, 0);
+            // orig_style 0 (placeholder / stripped capture) must
+            // never leave a yatim borderless window: fall back to
+            // a normal overlapped Excel frame.
+            let style = if orig_style == 0 {
+                (WS_OVERLAPPEDWINDOW.0 | WS_VISIBLE.0) as isize
+            } else {
+                orig_style
+            };
+            set_long(raw, GWL_STYLE, style);
+            set_long(raw, GWL_EXSTYLE, orig_ex);
+            let _ = SetWindowPos(
+                ex,
+                None,
+                80,
+                80,
+                1280,
+                820,
+                SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_NOZORDER,
+            );
+            let _ = SetForegroundWindow(ex);
+        }
+    }
+    pub fn close(raw: isize) {
+        forget(raw);
+        unsafe {
+            let _ = PostMessageW(Some(hwnd(raw)), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+/// Glued-Excel state shared by commands and the monitor thread.
+/// `gen` increments on every resize/hide/open mutation so the
+/// diagnostics prove which request won (B1: last writer wins,
+/// monitor can never resurrect a hidden Excel or an old rect).
+/// Iterasi 2: `opening`/`open_id` placeholder state is installed
+/// BEFORE the COM open runs, so a hide/resize landing during the
+/// (slow) COM call is recorded in `visible`/`rect`/`gen` and
+/// wins when the Excel window finally appears — Excel never
+/// tembus to another service/modal after a hide during open.
+/// `cancel` records detach/close requested during open.
+#[derive(Clone)]
+pub struct EmbedState {
+    pub excel_hwnd: isize,
+    pub owner_hwnd: isize,
+    pub orig_style: isize,
+    pub orig_ex_style: isize,
+    pub rect: EmbedRect,
+    pub visible: bool,
+    pub path: String,
+    pub diag: String,
+    pub gen: u64,
+    pub com_diag: String,
+    pub opening: bool,
+    pub open_id: u64,
+    pub cancel: String,
+    pub diag_hidden: bool,
+    pub prev_hwnd: isize,
+    pub prev_orig_style: isize,
+    pub prev_orig_ex_style: isize,
+}
+
+pub enum TickOutcome {
+    Running,
+    Closed(String),
+    Gone,
+}
+
+fn append_com(st: &mut EmbedState) {
+    if !st.com_diag.is_empty() {
+        st.diag = format!("{}\nCOM: {}", st.diag, st.com_diag);
+    }
+}
+
+/// Diag for a hide / resize-visible=false: seq + visible=false
+/// on the FIRST line (iterasi 2), previous rect diag kept below
+/// so one screenshot still shows the last measured rect.
+fn diag_hidden(st: &mut EmbedState, reason: &str) {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let prev = if st.diag.is_empty() {
+        "diag rect terakhir: belum ada pengukuran rect.".to_string()
+    } else {
+        format!("--- diag rect terakhir ---\n{}", st.diag)
+    };
+    st.diag = format!(
+        "Lokana v{} Excel diag seq={} t={} visible=false ({})\n{}",
+        env!("CARGO_PKG_VERSION"),
+        st.gen,
+        now_ms,
+        reason,
+        prev
+    );
+    st.diag_hidden = true;
+}
+
+/// Resize/show request: serialized with hide and monitor ticks
+/// through the state lock, generation-stamped (B1/B2 backend).
+/// During a COM open (placeholder, excel_hwnd=0) only the
+/// recorded rect/visible/gen change; open completion applies
+/// the latest recorded state.
+pub fn apply_resize(
+    state: &std::sync::Mutex<Option<EmbedState>>,
+    rect: EmbedRect,
+    visible: bool,
+) {
+    let mut guard = state.lock().unwrap();
+    if let Some(st) = guard.as_mut() {
+        st.gen += 1;
+        st.rect = rect;
+        st.visible = visible;
+        #[cfg(target_os = "windows")]
+        {
+            if st.opening && st.excel_hwnd == 0 {
+                if !visible {
+                    diag_hidden(st, "resize visible=false selama Excel dibuka (COM)");
+                }
+            } else if visible && embed_win::owner_usable(st.owner_hwnd) {
+                st.diag = embed_win::glue(
+                    st.excel_hwnd,
+                    st.owner_hwnd,
+                    st.rect,
+                    true,
+                    st.gen,
+                    true,
+                );
+                st.diag_hidden = false;
+                append_com(st);
+            } else {
+                embed_win::show(st.excel_hwnd, false);
+                diag_hidden(
+                    st,
+                    if visible {
+                        "owner minimize/tidak terlihat"
+                    } else {
+                        "resize visible=false"
+                    },
+                );
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            if !visible {
+                diag_hidden(st, "resize visible=false");
+            }
+        }
+    }
+}
+
+/// Hide request: same lock, generation-stamped. A monitor tick
+/// either runs wholly before this (then this hides) or wholly
+/// after (then it sees visible=false and keeps Excel hidden).
+/// During a COM open the hide is recorded on the placeholder
+/// and wins at completion (iterasi 2 B1).
+pub fn apply_hide(state: &std::sync::Mutex<Option<EmbedState>>) {
+    let mut guard = state.lock().unwrap();
+    if let Some(st) = guard.as_mut() {
+        st.gen += 1;
+        st.visible = false;
+        #[cfg(target_os = "windows")]
+        embed_win::show(st.excel_hwnd, false);
+        diag_hidden(
+            st,
+            if st.opening {
+                "hide selama Excel dibuka (COM)"
+            } else {
+                "hide"
+            },
+        );
+    }
+}
+
+/// One monitor tick, holding the lock across glue (B1).
+/// Monitor ticks do NOT force: an unverified miss retries on
+/// its backoff schedule instead of churning every 120ms (B3).
+pub fn monitor_tick(
+    state: &std::sync::Mutex<Option<EmbedState>>,
+    excel_hwnd: isize,
+) -> TickOutcome {
+    let mut guard = state.lock().unwrap();
+    let Some(st) = guard.as_mut() else {
+        return TickOutcome::Gone;
+    };
+    if st.excel_hwnd != excel_hwnd {
+        return TickOutcome::Gone;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if st.opening {
+            // COM open/reopen in flight: apply_hide/apply_resize
+            // record (and directly apply) the latest intent;
+            // the monitor must not resurrect or re-glue mid-COM.
+            return TickOutcome::Running;
+        }
+        if !embed_win::alive(st.excel_hwnd) {
+            // HWND may be reused by an unrelated window later:
+            // its anti-churn memory must not be inherited.
+            embed_win::forget(st.excel_hwnd);
+            let path = st.path.clone();
+            *guard = None;
+            return TickOutcome::Closed(path);
+        }
+        if st.visible && embed_win::owner_usable(st.owner_hwnd) {
+            st.diag = embed_win::glue(
+                st.excel_hwnd,
+                st.owner_hwnd,
+                st.rect,
+                true,
+                st.gen,
+                false,
+            );
+            st.diag_hidden = false;
+            append_com(st);
+        } else {
+            embed_win::show(st.excel_hwnd, false);
+            if !st.diag_hidden {
+                diag_hidden(
+                    st,
+                    if st.visible {
+                        "owner minimize/tidak terlihat"
+                    } else {
+                        "hide"
+                    },
+                );
+            }
+        }
+    }
+    TickOutcome::Running
+}
+
+/// True when the JS-derived physical scale disagrees with the
+/// owner window DPI by >2%: stale vw snapshot or DPI-unaware
+/// virtualization (B4/B5). Diagnostics flag it; mapping still
+/// uses client/vw so WebView zoom cannot break the fit.
+pub fn scale_vs_dpi_suspicious(sx: f64, dpi: u32) -> bool {
+    if dpi == 0 {
+        return false;
+    }
+    let expected = dpi as f64 / 96.0;
+    (sx - expected).abs() / expected > 0.02
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(vw: f64, vh: f64, drawer_w: f64) -> EmbedRect {
+        EmbedRect {
+            x: 76.0,
+            y: 44.0,
+            w: vw - 76.0 - drawer_w,
+            h: vh - 44.0,
+            scale: 1.0,
+            vw,
+            vh,
+            drawer_w,
+            hide_sidebar: false,
+            hide_header: false,
+        }
+    }
+
+    #[test]
+    fn closed_drawer_flush_with_client_edge_all_scales() {
+        // Physical client 1920x1040 at 100/125/150%: CSS viewport
+        // is fractional at 125/150, edges must still end flush.
+        for scale in [1.0, 1.25, 1.5] {
+            let (cw, ch) = (1920, 1040);
+            let t = pane_target(
+                &rect(cw as f64 / scale, ch as f64 / scale, 0.0),
+                100,
+                50,
+                cw,
+                ch,
+            );
+            assert_eq!(t.x + t.w, 100 + cw, "right edge scale {scale}");
+            assert_eq!(t.y + t.h, 50 + ch, "bottom edge scale {scale}");
+            assert_eq!(t.x, 100 + (76.0 * scale).round() as i32);
+            assert_eq!(t.y, 50 + (44.0 * scale).round() as i32);
+        }
+    }
+
+    #[test]
+    fn odd_client_size_no_one_px_gap() {
+        // 1919 physical px at 125% => vw 1535.2; v0.3.6 rounded
+        // x and w separately and could end 1px short.
+        let t = pane_target(&rect(1919.0 / 1.25, 1039.0 / 1.25, 0.0), 0, 0, 1919, 1039);
+        assert_eq!(t.x + t.w, 1919);
+        assert_eq!(t.y + t.h, 1039);
+    }
+
+    #[test]
+    fn drawer_strip_shrinks_pane_from_right() {
+        for drawer in [260.0, 320.0, 380.0, 480.0, 640.0] {
+            let t = pane_target(&rect(1536.0, 864.0, drawer), 0, 0, 1920, 1080);
+            // Panel left edge physical = (1536-drawer)*1.25.
+            assert_eq!(t.x + t.w, ((1536.0 - drawer) * 1.25).round() as i32);
+            assert_eq!(t.y + t.h, 1080);
+        }
+    }
+
+    #[test]
+    fn hidden_chrome_starts_at_origin() {
+        let mut r = rect(1280.0, 800.0, 0.0);
+        r.hide_sidebar = true;
+        r.hide_header = true;
+        let t = pane_target(&r, 30, 20, 1280, 800);
+        assert_eq!((t.x, t.y, t.w, t.h), (30, 20, 1280, 800));
+    }
+
+    #[test]
+    fn narrow_window_no_floor_overlap() {
+        // vw 700, drawer 380: remaining pane 244 logical, not the
+        // old 200px floor forcing overlap at even narrower sizes.
+        let t = pane_target(&rect(700.0, 600.0, 380.0), 0, 0, 700, 600);
+        assert_eq!(t.w, 244);
+        let t = pane_target(&rect(560.0, 600.0, 380.0), 0, 0, 560, 600);
+        assert_eq!(t.x + t.w, 180, "flush with panel edge, no overlap");
+    }
+
+    #[test]
+    fn insets_plausibility_and_compensation() {
+        // Invisible resize border 7px sides/bottom, 0 top.
+        assert_eq!(
+            frame_insets((93, 44, 1927, 1087), (100, 44, 1920, 1080)),
+            Some((7, 0, 7, 7))
+        );
+        // Stale DWM after a +100 move: negative inset, rejected.
+        assert_eq!(
+            frame_insets((193, 44, 2027, 1087), (100, 44, 1920, 1080)),
+            None
+        );
+        // Absurd inset rejected.
+        assert_eq!(frame_insets((0, 0, 2000, 1000), (100, 0, 1920, 1000)), None);
+        let t = pane_target(&rect(1536.0, 864.0, 0.0), 0, 0, 1920, 1080);
+        let (wx, wy, ww, wh) = compensated_window_rect(&t, (7, 0, 7, 7));
+        // Visible bounds of that window rect land on target.
+        assert_eq!(wx + 7, t.x);
+        assert_eq!(wy, t.y);
+        assert_eq!(wx + ww - 7, t.x + t.w);
+        assert_eq!(wy + wh - 7, t.y + t.h);
+    }
+
+    #[test]
+    fn stale_vw_scale_flagged_against_dpi() {
+        // JS snapshot vw=1536 (125%) but window already resized to
+        // 1600 physical at 125% (true vw 1280): sx=1.042 vs DPI
+        // scale 1.25 -> suspicious, diag must say so (B4).
+        let t = pane_target(&rect(1536.0, 864.0, 0.0), 0, 0, 1600, 900);
+        assert!(scale_vs_dpi_suspicious(t.sx, 120));
+        let t = pane_target(&rect(1280.0, 720.0, 0.0), 0, 0, 1600, 900);
+        assert!(!scale_vs_dpi_suspicious(t.sx, 120));
+        assert!(!scale_vs_dpi_suspicious(1.25, 0));
+    }
+
+    #[test]
+    fn embed_rect_roundtrip() {
+        let r = EmbedRect {
+            x: 10.0,
+            y: 20.0,
+            w: 800.0,
+            h: 600.0,
+            scale: 1.25,
+            vw: 1536.0,
+            vh: 864.0,
+            drawer_w: 380.0,
+            hide_sidebar: false,
+            hide_header: false,
+        };
+        let j = serde_json::to_string(&r).unwrap();
+        let back: EmbedRect = serde_json::from_str(&j).unwrap();
+        assert_eq!(back.w, 800.0);
+        assert_eq!(back.drawer_w, 380.0);
+    }
+}
