@@ -1146,6 +1146,7 @@ let panelSeq = 0;
 // parked, before they move back.
 let modalOpen = false;
 async function openPanel(panel) {
+  if (typeof xlEmbedHideNow === "function" && panel.classList.contains("picker")) await xlEmbedHideNow();
   // App lock (v0.15.0): while locked, NO panel may open — not
   // Settings, not the drawers, not the update prompt (it is
   // deferred until unlock). closePanels stays usable: locking
@@ -1996,7 +1997,7 @@ async function switchTo(s) {
   // asks first instead of being discarded silently.
   if (editIsDirty()) { confirmDiscardEdit(() => switchTo(s)); return; }
   if (allPanels.some(p => !p.hidden)) await closePanels();
-  if (excelMainOpen) hideExcelMain(false);
+  if (excelMainOpen) await hideExcelMain(false);
   // Drawer on a switch (v0.19.0): a temporary drawer closes
   // as it always did; downloads over the pin collapse back to
   // the pinned notifications; the pinned panel itself stays
@@ -3911,6 +3912,7 @@ window.__TAURI__.event.listen("link-clicked", async (e) => {
   linkBar.hidden = false;
   linkPopupOpen = true;
   paintLoadBars();
+  if (typeof xlEmbedHideNow === "function") await xlEmbedHideNow();
   try { await invoke("open_link_popup", { url, source }); }
   catch { /* popup failed to open; the bar still offers copy / external */ }
 });
@@ -3920,6 +3922,7 @@ async function closeLinkPopup() {
   linkBar.hidden = true;
   paintLoadBars();
   await invoke("close_link_popup");
+  if (typeof xlEmbedSync === "function") xlEmbedSync(false);
 }
 el("linkClose").addEventListener("click", closeLinkPopup);
 el("linkExternal").addEventListener("click", async () => {
@@ -5336,7 +5339,7 @@ function paintLockNote() {
 async function lockApp() {
   if (!lockConfigured || appLocked) return;
   appLocked = true;
-  if (excelMainOpen) hideExcelMain(false);
+  if (excelMainOpen) await hideExcelMain(false);
   // The drawer hides for the lock (v0.19.0): a temporary
   // drawer ends, downloads over the pin collapse back to it,
   // and the pinned panel itself waits behind the lock screen
@@ -7763,8 +7766,7 @@ async function museLoginShow() {
   museLoginOpen = true;
   await invoke("set_services_parked", { parked: true }).catch(() => {});
   // Sembunyikan Excel tertempel dulu agar dialog benar-benar di atas.
-  xlEmbedLastRect = "";
-  await xlEmbedSync(true);
+  await xlEmbedHideNow();
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
   if (dst) dst.textContent = "Membuka popup login Muse…";
   try {
@@ -8899,7 +8901,9 @@ async function showExcelMain() {
 async function hideExcelMain(restoreService = true) {
   if (!excelMainOpen) return;
   excelMainOpen = false;
-  if (typeof xlEmbedSync === "function") xlEmbedSync(true);
+  // v0.3.3: Excel owned window wajib hide dan DITUNGGU sebelum
+  // layanan lain (WA/YouTube/dll) tampil, agar tidak tembus.
+  if (typeof xlEmbedHideNow === "function") await xlEmbedHideNow();
   excelPanel.hidden = true;
   document.body.classList.remove("xlHideHeader", "xlHideSidebar", "xlPeekHeader", "xlPeekSidebar");
   const _r = el("xlChromeRestore"); if (_r) _r.hidden = true;
@@ -9164,14 +9168,22 @@ function xlEmbedModalOpen() {
   return [...document.querySelectorAll(".picker")].some(n => !n.hidden)
     || !el("scrim").hidden;
 }
+async function xlEmbedHideNow() {
+  // Hide langsung ke backend, tanpa dedupe dan tanpa bergantung
+  // flag __xlEmbedded: Excel tidak boleh tembus ke layanan lain.
+  xlEmbedLastRect = "";
+  try { await invoke("xl_excel_embed_hide"); } catch (_) {}
+}
 async function xlEmbedSync(forceHide) {
+  const visible = !forceHide && excelMainOpen && !excelPanel.hidden && !xlEmbedModalOpen() && !linkPopupOpen && !museLoginOpen;
+  if (!visible) { if (window.__xlEmbedded || forceHide) await xlEmbedHideNow(); return; }
   if (!window.__xlEmbedded) return;
-  const visible = !forceHide && excelMainOpen && !excelPanel.hidden && !xlEmbedModalOpen();
   const rect = xlEmbedRect();
   const key = JSON.stringify([rect, visible]);
   if (key === xlEmbedLastRect) return;
   xlEmbedLastRect = key;
-  try { await invoke("xl_excel_embed_resize", { rect, visible }); } catch (_) {}
+  try { await invoke("xl_excel_embed_resize", { rect, visible }); }
+  catch (_) { xlEmbedLastRect = ""; }
 }
 async function xlEmbedOpen(manual) {
   if (!xlState.wsId || !xlState.rel || xlEmbedBusy) return;
@@ -9184,6 +9196,7 @@ async function xlEmbedOpen(manual) {
       id: xlState.wsId, rel: xlState.rel, rect: xlEmbedRect(),
     });
     window.__xlEmbedded = !!st.embedded;
+    if (!excelMainOpen || xlEmbedModalOpen() || linkPopupOpen || museLoginOpen) await xlEmbedHideNow();
     if (window.__xlEmbedded) el("xlEmbedError").hidden = true;
     excelPanel.classList.toggle("xlEmbedded", window.__xlEmbedded);
     el("xlEmbedStatus").textContent = st.detail;

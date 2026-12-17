@@ -43,3 +43,6 @@ jadi popup tertutup Excel. Bukan command tidak terdaftar.
 
 ## Bersihkan tampilan utama
 Hanya Excel asli, popup Login Muse, chat Muse, input kirim, dan Buka file yang tampil. Teks teknis, token, MCP, API key, izin, chip analisis, status panjang, attach, dan menu agent di-hide dari panel utama, bukan dihapus: backend token/MCP/API key/izin/audit tetap ada dan berfungsi, akses lewat menu … → Pengaturan lanjutan/pengaturan bila perlu. Tanpa fitur baru.
+
+## Excel tembus ke layanan lain
+Foto Pak: Excel menimpa YouTube saat pindah layanan. Hide sebelumnya tidak ditunggu dan bisa tertelan dedupe/flag. Sekarang switch/lock/modal/link popup/popup login menunggu `xl_excel_embed_hide` langsung ke backend; Excel hanya tampil saat pane Excel aktif tanpa modal/popup; kembali ke Excel menampilkan lagi. Test switch Excel→YouTube→Excel di feature test (jalur kode), belum terkonfirmasi di PC Pak.

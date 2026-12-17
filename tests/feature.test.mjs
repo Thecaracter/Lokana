@@ -263,7 +263,7 @@ assert.ok(html.includes('id="xlWelcome"') && html.includes('id="xlEmptyOpen"') &
 assert.ok(!html.includes('File Anda')); // v0.3.0 panel kiri lama dihapus
 assert.ok(js.includes("async function showExcelMain") && js.includes("async function hideExcelMain"));
 assert.ok(js.includes('el("excelSideBtn").addEventListener("click", toggleExcelMain)'));
-assert.ok(js.includes("if (excelMainOpen) hideExcelMain(false)"));
+assert.ok(js.includes("if (excelMainOpen) await hideExcelMain(false)"));
 assert.ok(js.includes("!excelMainOpen) await invoke(\"set_services_parked\""));
 assert.ok(!js.includes("openPanel(excelPanel)"));
 assert.ok(css.includes(".excelMain{position:fixed;left:76px;right:0;top:44px;bottom:0"));
@@ -422,3 +422,9 @@ assert.ok(css.includes("#agentPanel .agentStatusBar") && css.includes("#agentPan
 assert.ok(!css.includes("#agentPanel #museAdvanced{") && html.includes('id="agentOpenAdvanced"') && html.includes("Pengaturan lanjutan"), "advanced hidden not deleted, access via menu");
 assert.ok(js.includes('empty.textContent = "Tanya Muse tentang Excel ini."'));
 console.log("v0.3.3 clean main view tests OK");
+// switch Excel -> YouTube/layanan lain -> Excel: Excel wajib hide
+assert.ok(js.includes("if (excelMainOpen) await hideExcelMain(false)"), "switch waits Excel hide");
+assert.ok(js.includes("await xlEmbedHideNow()") && js.includes('invoke("xl_excel_embed_hide")'), "direct backend hide, no dedupe");
+assert.ok(js.includes("!linkPopupOpen && !museLoginOpen"), "hide on link/login popup");
+assert.ok(js.includes("xlEmbedModalOpen()"), "hide on modal");
+console.log("v0.3.3 Excel hide on switch/modal/popup tests OK");
