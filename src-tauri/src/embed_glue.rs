@@ -712,7 +712,7 @@ pub mod embed_win {
             let fit = match after {
                 Some((b, _)) if fits(&b) => "fit: OK persis pane".to_string(),
                 Some((b, _)) => format!(
-                    "fit: TIDAK BISA FIT{} target {}x{} sesudah {}x{} (minimum jendela Excel > pane, atau Excel menolak ukuran){}",
+                    "fit: TIDAK BISA FIT{} target {}x{} sesudah {}x{} (Excel menolak ukuran/posisi, atau minimum jendela Excel > pane){}",
                     if verified_clamp
                         || (verified_settled && !same_rect)
                     {
