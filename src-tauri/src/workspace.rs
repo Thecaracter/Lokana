@@ -1346,7 +1346,8 @@ if ($action -eq 'sheets') {
 // tidak terpasang/gagal ditempel. Kontrol COM tetap lewat
 // xl_excel_com_action/xl_excel_com_edit (izin, backup, audit).
 #[derive(Clone, Copy, Serialize, Deserialize)]
-pub struct EmbedRect { pub x: f64, pub y: f64, pub w: f64, pub h: f64, pub scale: f64 }
+pub struct EmbedRect { pub x: f64, pub y: f64, pub w: f64, pub h: f64, pub scale: f64,
+    #[serde(default)] pub vw: f64, #[serde(default)] pub vh: f64 }
 
 #[derive(Serialize, Clone)]
 pub struct ExcelEmbedStatus {
@@ -1435,11 +1436,24 @@ mod embed_win {
             set_long(excel, GWLP_HWNDPARENT, owner);
             let mut origin = POINT { x: 0, y: 0 };
             let _ = ClientToScreen(hwnd(owner), &mut origin);
-            let s = if rect.scale > 0.0 { rect.scale } else { 1.0 };
-            let x = origin.x + (rect.x * s).round() as i32;
-            let y = origin.y + (rect.y * s).round() as i32;
-            let w = ((rect.w * s).round() as i32).max(200);
-            let h = ((rect.h * s).round() as i32).max(200);
+            // v0.3.5 DPI-proof mapping: devicePixelRatio reported 1
+            // on a 125% display, so Excel landed at ~80% of the pane
+            // with dark gaps right and below. Map CSS px to physical
+            // px from the owner client area vs the JS viewport size.
+            let mut client = windows::Win32::Foundation::RECT::default();
+            let have_client = GetClientRect(hwnd(owner), &mut client).is_ok()
+                && client.right > client.left && client.bottom > client.top;
+            let fallback = if rect.scale > 0.0 { rect.scale } else { 1.0 };
+            let sx = if have_client && rect.vw > 0.0 {
+                (client.right - client.left) as f64 / rect.vw
+            } else { fallback };
+            let sy = if have_client && rect.vh > 0.0 {
+                (client.bottom - client.top) as f64 / rect.vh
+            } else { fallback };
+            let x = origin.x + (rect.x * sx).round() as i32;
+            let y = origin.y + (rect.y * sy).round() as i32;
+            let w = ((rect.w * sx).round() as i32).max(200);
+            let h = ((rect.h * sy).round() as i32).max(200);
             // embed_monitor re-glues every 120 ms: skip SetWindowPos
             // when the rect already matches and only send
             // SWP_FRAMECHANGED when the style really changed, so
@@ -1455,6 +1469,14 @@ mod embed_win {
                     | if show { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
                 if style_changed { flags |= SWP_FRAMECHANGED; }
                 let _ = SetWindowPos(ex, Some(HWND_TOP), x, y, w, h, flags);
+                // Excel xlNormal can clamp to its stored size on the
+                // first move; verify and force once with frame change.
+                let mut after = windows::Win32::Foundation::RECT::default();
+                if show && GetWindowRect(ex, &mut after).is_ok()
+                    && (after.right - after.left != w || after.bottom - after.top != h) {
+                    let _ = SetWindowPos(ex, Some(HWND_TOP), x, y, w, h,
+                        SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED);
+                }
             }
             if show && !same_rect { let _ = BringWindowToTop(ex); }
         }
@@ -1675,7 +1697,7 @@ mod embed_tests {
     }
     #[test]
     fn embed_rect_roundtrip() {
-        let r = EmbedRect { x: 10.0, y: 20.0, w: 800.0, h: 600.0, scale: 1.25 };
+        let r = EmbedRect { x: 10.0, y: 20.0, w: 800.0, h: 600.0, scale: 1.25, vw: 1536.0, vh: 864.0 };
         let j = serde_json::to_string(&r).unwrap();
         let back: EmbedRect = serde_json::from_str(&j).unwrap();
         assert_eq!(back.w, 800.0);

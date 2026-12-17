@@ -97,9 +97,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.4");
-assert.equal(tauriConf.version, "0.3.4");
-assert.ok(cargoToml.includes('version = "0.3.4"'));
+assert.equal(pkg.version, "0.3.5");
+assert.equal(tauriConf.version, "0.3.5");
+assert.ok(cargoToml.includes('version = "0.3.5"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -447,3 +447,18 @@ assert.ok(js.includes('excelGlyph') && js.includes('title="Excel"'), "header ide
 assert.ok(css.includes(".excelMain.xlSimple .xlExcelHost{background:var(--bg)}"), "host is not a green slab");
 assert.ok(existsSync("docs/REVIEW-v0.3.4.md") && existsSync("docs/RELEASE-NOTES-v0.3.4.md"));
 console.log("v0.3.4 ribbon top-align + icon-only tests OK");
+
+// v0.3.5 Excel fills the whole pane: no right/bottom dark gap
+assert.ok(js.includes("let w = window.innerWidth - panel.left"), "Excel width to window edge, not drawer-shrunk pane");
+assert.ok(js.includes("const h = window.innerHeight - panel.top"), "Excel height to window bottom");
+assert.ok(js.includes("vw: window.innerWidth, vh: window.innerHeight"), "viewport sent for backend DPI mapping");
+assert.ok(css.includes("body.drawerOccupied .excelMain{right:0}"), "drawer strip does not shrink Excel pane");
+assert.ok(wsRs.includes("GetClientRect") && wsRs.includes("rect.vw") && wsRs.includes("rect.vh"), "backend maps CSS to physical from client area");
+assert.ok(wsRs.includes("after.right - after.left != w"), "verify Excel size, force if clamped");
+assert.ok(existsSync("docs/REVIEW-v0.3.5.md") && existsSync("docs/RELEASE-NOTES-v0.3.5.md"));
+console.log("v0.3.5 Excel full pane tests OK");
+
+assert.ok(js.includes("Excel rect = WA service pane rect exactly"), "Excel fits like WA pane");
+assert.ok(js.includes("panel Muse open/closed -> Excel refits remaining pane"), "drawer open/close refits Excel");
+assert.ok(js.includes('handle.addEventListener("pointermove"') && js.includes("xlEmbedSync(false)"), "drag-resize refits Excel");
+console.log("v0.3.5 panel open/closed/drag refit tests OK");

@@ -1274,3 +1274,8 @@ body.excelOpen.xlHideSidebar .xlEdgeLeft{display:block;left:0;top:0;bottom:0;wid
 /* v0.3.4: host is never a green slab; Excel ribbon top-aligns to pane */
 .excelMain.xlSimple .xlExcelHost{background:var(--bg)}
 .excelMain.xlEmbedded .xlExcelHostMsg{display:none}
+
+/* v0.3.5: Excel pane always reaches the window edge; the drawer
+   strip reservation must not shrink it while Muse is hidden.
+   xlEmbedRect shrinks Excel to the visible Muse panel only. */
+body.drawerOccupied .excelMain{right:0}

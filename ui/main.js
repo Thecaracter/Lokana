@@ -1298,6 +1298,8 @@ async function syncDrawerStrip() {
   layoutSplitChrome();
   paintCrashPanel();
   paintLoadBars();
+  // v0.3.5: panel Muse open/closed -> Excel refits remaining pane
+  if (typeof xlEmbedSync === "function") { xlEmbedSync(false); setTimeout(() => xlEmbedSync(false), 200); }
 }
 // Show a drawer state. `animate` is false for content swaps
 // (notifications <-> downloads over the pin) and for panels
@@ -9177,15 +9179,20 @@ function xlEmbedRect() {
   // Excel) down, leaving the green host slab above the formula bar
   // after login/modal/service switches.
   const panel = el("excelPanel").getBoundingClientRect();
-  let w = panel.width;
-  const h = Math.max(panel.height, window.innerHeight - panel.top);
+  // v0.3.5: Excel rect = WA service pane rect exactly
+  // (Rust service_bounds: x=SIDEBAR_W 76, y=TOPBAR_H 44, to the
+  // drawer/window edge and window bottom; 0 when header/sidebar
+  // hidden). Panel Muse open, closed, or drag-resized: Excel
+  // always fits the remaining pane, no gap, no offset.
+  let w = window.innerWidth - panel.left;
+  const h = window.innerHeight - panel.top;
   // Rect Excel mengikuti satu AI controller kanan (agentPanel) saja.
   const agent = el("agentPanel");
   if (agent && !agent.hidden) {
     const a = agent.getBoundingClientRect();
     if (a.left < panel.left + w && a.right > panel.left) w = Math.max(320, a.left - panel.left);
   }
-  return { x: panel.left, y: panel.top, w, h, scale: window.devicePixelRatio || 1 };
+  return { x: panel.left, y: panel.top, w, h, scale: window.devicePixelRatio || 1, vw: window.innerWidth, vh: window.innerHeight };
 }
 function xlEmbedModalOpen() {
   return [...document.querySelectorAll(".picker")].some(n => !n.hidden)
