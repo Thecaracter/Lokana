@@ -55,21 +55,21 @@ function DirEntries([int]$off) {
     $eo = $off + 16 + ($i * 8)
     $entries += @{ Name = U32 $eo; Offset = U32 ($eo + 4) }
   }
-  return ,$entries
+  return $entries
 }
 # Level 1: resource type 24 = RT_MANIFEST.
 $manifestEntry = $null
-foreach ($e in DirEntries $rsrcOff) {
+foreach ($e in @(DirEntries $rsrcOff)) {
   if (($e.Name -band 0x7fffffff) -eq 24) { $manifestEntry = $e; break }
 }
 if (-not $manifestEntry) { throw "RT_MANIFEST: resource type 24 absent in exe" }
 if (($manifestEntry.Offset -band 0x80000000) -eq 0) { throw "RT_MANIFEST: type entry is not a directory" }
 # Level 2: manifest id (1 = CREATEPROCESS_MANIFEST_RESOURCE_ID), take first.
-$level2 = DirEntries ($rsrcOff + ($manifestEntry.Offset -band 0x7fffffff))
+$level2 = @(DirEntries ($rsrcOff + ($manifestEntry.Offset -band 0x7fffffff)))
 if ($level2.Count -eq 0) { throw "RT_MANIFEST: no manifest id entry" }
 Write-Host "MANIFEST_RT id=$($level2[0].Name -band 0x7fffffff)"
 # Level 3: language, take first; then the data entry.
-$level3 = DirEntries ($rsrcOff + ($level2[0].Offset -band 0x7fffffff))
+$level3 = @(DirEntries ($rsrcOff + ($level2[0].Offset -band 0x7fffffff)))
 if ($level3.Count -eq 0) { throw "RT_MANIFEST: no language entry" }
 $dataOff = $rsrcOff + ($level3[0].Offset -band 0x7fffffff)
 $dataRva = U32 $dataOff; $dataSize = U32 ($dataOff + 4)
