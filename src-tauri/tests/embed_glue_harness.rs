@@ -38,12 +38,33 @@ static POS_CHANGED: AtomicI32 = AtomicI32::new(0);
 static STYLE_CHANGED: AtomicI32 = AtomicI32::new(0);
 static MIN_W: AtomicI32 = AtomicI32::new(0);
 static MIN_H: AtomicI32 = AtomicI32::new(0);
+// Iterasi 2 dummy behaviours (veto B3/B5-harness):
+// CUSTOM_INSET: WM_NCCALCSIZE insets the client rect after the
+// frame strip, so compensation must execute with nonzero inset.
+// INSET_ARM: enable CUSTOM_INSET on the NEXT window-pos change,
+// so glue attempt 1 measures inset 0 and attempt 2 must
+// compensate (percobaan>1 terbukti).
+// REJECT: refuse the next N SetWindowPos moves (restore current
+// rect in WM_WINDOWPOSCHANGING) — glue must retry on backoff.
+// SHIFT_LEFT: shift own window +37,+23 after the next N glue
+// moves — glue must recover, then churn zero.
+static CUSTOM_INSET: AtomicBool = AtomicBool::new(false);
+static INSET_ARM: AtomicBool = AtomicBool::new(false);
+static REJECT: AtomicI32 = AtomicI32::new(0);
+static SHIFT_LEFT: AtomicI32 = AtomicI32::new(0);
+static SHIFTING: AtomicBool = AtomicBool::new(false);
 static STATS_FILE: OnceLock<String> = OnceLock::new();
 
 const WM_HARNESS_MIN: u32 = WM_APP + 2;
 const WM_HARNESS_FRAME: u32 = WM_APP + 3;
 const WM_HARNESS_MAXIMIZE: u32 = WM_APP + 4;
 const WM_HARNESS_STATS: u32 = WM_APP + 5;
+const WM_HARNESS_INSET_ARM: u32 = WM_APP + 6;
+const WM_HARNESS_INSET_OFF: u32 = WM_APP + 7;
+const WM_HARNESS_REJECT: u32 = WM_APP + 8;
+const WM_HARNESS_SHIFT_ARM: u32 = WM_APP + 9;
+const WM_HARNESS_FRAMECHANGED: u32 = WM_APP + 10;
+const WM_HARNESS_SHIFT: u32 = WM_APP + 11;
 
 #[cfg(target_pointer_width = "64")]
 unsafe fn set_long_harness(hwnd: HWND, idx: WINDOW_LONG_PTR_INDEX, val: isize) {
@@ -76,6 +97,36 @@ unsafe extern "system" fn dummy_proc(
     match msg {
         WM_WINDOWPOSCHANGED => {
             POS_CHANGED.fetch_add(1, Ordering::SeqCst);
+            if !SHIFTING.load(Ordering::SeqCst)
+                && SHIFT_LEFT.load(Ordering::SeqCst) > 0
+            {
+                SHIFT_LEFT.fetch_sub(1, Ordering::SeqCst);
+                let _ = PostMessageW(Some(hwnd), WM_HARNESS_SHIFT, WPARAM(0), LPARAM(0));
+            }
+        }
+        WM_NCCALCSIZE => {
+            let r = DefWindowProcW(hwnd, msg, wparam, lparam);
+            if CUSTOM_INSET.load(Ordering::SeqCst) {
+                // Nonzero NC inset AFTER strip (8,6,8,6): the
+                // client/content rect sits inside the window
+                // rect, like an Excel custom frame. Production
+                // content bounds (DWM+client) must measure this
+                // inset and compensate for it.
+                if wparam.0 != 0 {
+                    let params = &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS);
+                    params.rgrc[0].left += 8;
+                    params.rgrc[0].top += 6;
+                    params.rgrc[0].right -= 8;
+                    params.rgrc[0].bottom -= 6;
+                } else {
+                    let rect = &mut *(lparam.0 as *mut RECT);
+                    rect.left += 8;
+                    rect.top += 6;
+                    rect.right -= 8;
+                    rect.bottom -= 6;
+                }
+            }
+            return r;
         }
         WM_STYLECHANGED => {
             STYLE_CHANGED.fetch_add(1, Ordering::SeqCst);
@@ -99,6 +150,33 @@ unsafe extern "system" fn dummy_proc(
             // here. Imitate that clamp explicitly (B3).
             let r = DefWindowProcW(hwnd, msg, wparam, lparam);
             let pos = &mut *(lparam.0 as *mut WINDOWPOS);
+            if INSET_ARM.load(Ordering::SeqCst)
+                && !pos.flags.contains(SWP_NOMOVE)
+                && !pos.flags.contains(SWP_NOSIZE)
+            {
+                // Inset appears DURING this move: glue measured
+                // inset 0 before it, so its first attempt lands
+                // content-inset and the retry must compensate.
+                INSET_ARM.store(false, Ordering::SeqCst);
+                CUSTOM_INSET.store(true, Ordering::SeqCst);
+            }
+            if REJECT.load(Ordering::SeqCst) > 0
+                && !pos.flags.contains(SWP_NOMOVE)
+                && !pos.flags.contains(SWP_NOSIZE)
+            {
+                // SetWindowPos ditolak sekali: window stays where
+                // it was. Glue must not lock this wrong landing
+                // in anti-churn memory; backoff retry recovers.
+                REJECT.fetch_sub(1, Ordering::SeqCst);
+                let mut cur = RECT::default();
+                if GetWindowRect(hwnd, &mut cur).is_ok() {
+                    pos.x = cur.left;
+                    pos.y = cur.top;
+                    pos.cx = cur.right - cur.left;
+                    pos.cy = cur.bottom - cur.top;
+                }
+                return r;
+            }
             if !pos.flags.contains(SWP_NOSIZE) {
                 pos.cx = pos.cx.max(MIN_W.load(Ordering::SeqCst));
                 pos.cy = pos.cy.max(MIN_H.load(Ordering::SeqCst));
@@ -141,6 +219,46 @@ unsafe extern "system" fn dummy_proc(
         }
         WM_HARNESS_STATS => {
             write_stats();
+            return LRESULT(0);
+        }
+        WM_HARNESS_INSET_ARM => {
+            INSET_ARM.store(true, Ordering::SeqCst);
+            return LRESULT(0);
+        }
+        WM_HARNESS_INSET_OFF => {
+            INSET_ARM.store(false, Ordering::SeqCst);
+            CUSTOM_INSET.store(false, Ordering::SeqCst);
+            let _ = SetWindowPos(
+                hwnd, None, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+            return LRESULT(0);
+        }
+        WM_HARNESS_REJECT => {
+            REJECT.store(wparam.0 as i32, Ordering::SeqCst);
+            return LRESULT(0);
+        }
+        WM_HARNESS_SHIFT_ARM => {
+            SHIFT_LEFT.store(wparam.0 as i32, Ordering::SeqCst);
+            return LRESULT(0);
+        }
+        WM_HARNESS_FRAMECHANGED => {
+            let _ = SetWindowPos(
+                hwnd, None, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+            return LRESULT(0);
+        }
+        WM_HARNESS_SHIFT => {
+            SHIFTING.store(true, Ordering::SeqCst);
+            let mut cur = RECT::default();
+            if GetWindowRect(hwnd, &mut cur).is_ok() {
+                let _ = SetWindowPos(
+                    hwnd, None, cur.left + 37, cur.top + 23, 0, 0,
+                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+            SHIFTING.store(false, Ordering::SeqCst);
             return LRESULT(0);
         }
         _ => {}
@@ -268,7 +386,7 @@ fn settle(owner: HWND, dummy: isize, rect: EmbedRect, label: &str) -> String {
     let mut ticks = 0;
     for tick in 1..=8 {
         ticks = tick;
-        diag = embed_win::glue(dummy, owner.0 as isize, rect, true, tick);
+        diag = embed_win::glue(dummy, owner.0 as isize, rect, true, tick, false);
         pump();
         std::thread::sleep(std::time::Duration::from_millis(60));
         pump();
@@ -285,13 +403,14 @@ fn settle(owner: HWND, dummy: isize, rect: EmbedRect, label: &str) -> String {
     }
     let win = embed_win::window_rect(embed_win::hwnd(dummy)).unwrap();
     println!(
-        "HARNESS {label} target=({},{},{}x{}) visible=({},{},{}x{}) win=({},{})-({},{}) inset=({},{},{},{}) src={src} ticks={ticks} edges_d=({},{},{},{})",
+        "HARNESS {label} target=({},{},{}x{}) visible=({},{},{}x{}) win=({},{})-({},{}) inset=({},{},{},{}) src={src} ticks={ticks} edges_d=({},{},{},{}) diag_inset=[{}]",
         target.x, target.y, target.w, target.h,
         vis.left, vis.top, vis.right - vis.left, vis.bottom - vis.top,
         win.left, win.top, win.right, win.bottom,
         vis.left - win.left, vis.top - win.top, win.right - vis.right, win.bottom - vis.bottom,
         vis.left - target.x, vis.top - target.y,
         vis.right - (target.x + target.w), vis.bottom - (target.y + target.h),
+        diag.lines().find(|l| l.starts_with("inset frame")).unwrap_or("-"),
     );
     assert!(
         (vis.left - target.x).abs() <= 1
@@ -330,6 +449,88 @@ fn child_stats(dummy: isize, stats_file: &str) -> (i32, i32) {
             .unwrap_or(-1)
     };
     (get("poschanged="), get("stylechanged="))
+}
+
+fn foreground() -> isize {
+    unsafe { GetForegroundWindow().0 as isize }
+}
+
+/// Z-order index from the top (0 = topmost), -1 if not found.
+fn z_index(target: isize) -> i32 {
+    unsafe {
+        let mut cur = GetTopWindow(None).unwrap_or(HWND(std::ptr::null_mut()));
+        for i in 0..400 {
+            if cur.0 as isize == target {
+                return i;
+            }
+            match GetWindow(cur, GW_HWNDNEXT) {
+                Ok(next) if !next.0.is_null() => cur = next,
+                _ => return -1,
+            }
+        }
+        -1
+    }
+}
+
+fn post(dummy: isize, msg: u32, w: usize) {
+    unsafe {
+        let _ = PostMessageW(Some(embed_win::hwnd(dummy)), msg, WPARAM(w), LPARAM(0));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(120));
+}
+
+/// Monitor-tick recovery loop (force=false, 60ms ticks like the
+/// 120ms production monitor but faster): glue until visible
+/// fits target, return (ticks, last diag). Asserts recovery
+/// within max_ticks — a permanently locked wrong landing fails.
+fn recover(owner: HWND, dummy: isize, rect: EmbedRect, label: &str, max_ticks: u64) -> (u64, String) {
+    let (origin, cw, ch) = owner_client(owner);
+    let target = pane_target(&rect, origin.x, origin.y, cw, ch);
+    let mut diag = String::new();
+    for tick in 1..=max_ticks {
+        diag = embed_win::glue(dummy, owner.0 as isize, rect, true, 1000 + tick, false);
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        pump();
+        let (vis, src) = embed_win::visible_bounds(embed_win::hwnd(dummy)).unwrap();
+        let win = embed_win::window_rect(embed_win::hwnd(dummy)).unwrap();
+        println!(
+            "HARNESS {label} tick={tick} target=({},{},{}x{}) visible=({},{},{}x{}) win=({},{})-({},{}) inset=({},{},{},{}) src={src} edges_d=({},{},{},{}) diag_inset=[{}] fit=[{}]",
+            target.x, target.y, target.w, target.h,
+            vis.left, vis.top, vis.right - vis.left, vis.bottom - vis.top,
+            win.left, win.top, win.right, win.bottom,
+            vis.left - win.left, vis.top - win.top, win.right - vis.right, win.bottom - vis.bottom,
+            vis.left - target.x, vis.top - target.y,
+            vis.right - (target.x + target.w), vis.bottom - (target.y + target.h),
+            diag.lines().find(|l| l.starts_with("inset frame")).unwrap_or("-"),
+            diag.lines().find(|l| l.starts_with("fit:")).unwrap_or("-"),
+        );
+        if (vis.left - target.x).abs() <= 1
+            && (vis.top - target.y).abs() <= 1
+            && (vis.right - (target.x + target.w)).abs() <= 1
+            && (vis.bottom - (target.y + target.h)).abs() <= 1
+            && embed_win::is_visible(dummy)
+        {
+            return (tick, diag);
+        }
+    }
+    panic!("{label}: tidak pulih dalam {max_ticks} tick\ndiag terakhir:\n{diag}");
+}
+
+/// After recovery, further monitor ticks must churn zero:
+/// no WM_WINDOWPOSCHANGED, no style change, no focus steal.
+fn assert_churn_zero(owner: HWND, dummy: isize, rect: EmbedRect, stats_path: &str, label: &str) {
+    let (pos1, style1) = child_stats(dummy, stats_path);
+    let fg1 = foreground();
+    for tick in 0..5 {
+        let _ = embed_win::glue(dummy, owner.0 as isize, rect, true, 2000 + tick, false);
+        std::thread::sleep(std::time::Duration::from_millis(60));
+    }
+    let (pos2, style2) = child_stats(dummy, stats_path);
+    let fg2 = foreground();
+    println!("HARNESS {label} churn poschanged {pos1}->{pos2} stylechanged {style1}->{style2} fg {fg1}->{fg2}");
+    assert_eq!(pos1, pos2, "{label}: zero poschanged churn after recovery");
+    assert_eq!(style1, style2, "{label}: zero style churn after recovery");
+    assert_eq!(fg1, fg2, "{label}: glue ticks do not steal focus");
 }
 
 #[test]
@@ -417,7 +618,7 @@ fn embed_glue_harness_windows() {
     // Drag simulation: 20 steps 260 -> 640, final must win (B2).
     for step in 0..20 {
         let drawer = 260.0 + (640.0 - 260.0) * step as f64 / 19.0;
-        let _ = embed_win::glue(dummy, owner.0 as isize, make_rect(owner, 1.0, drawer), true, step);
+        let _ = embed_win::glue(dummy, owner.0 as isize, make_rect(owner, 1.0, drawer), true, step, true);
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     settle(owner, dummy, make_rect(owner, 1.0, 640.0), "drag20-final640 s1.0");
@@ -453,14 +654,39 @@ fn embed_glue_harness_windows() {
     settle(owner, dummy, make_rect(owner, 1.0, 380.0), "origin-60,80");
     move_owner(owner, 60, 40, 1400, 900);
     settle(owner, dummy, make_rect(owner, 1.0, 380.0), "origin-back");
+    // Target negatif sungguhan (monitor kiri/atas): pane target
+    // x AND y negative, visible edges must still match exactly.
+    move_owner(owner, -500, -200, 1200, 800);
+    {
+        let (origin, cw, ch) = owner_client(owner);
+        let t = pane_target(&make_rect(owner, 1.0, 380.0), origin.x, origin.y, cw, ch);
+        println!("HARNESS negative-target target=({},{},{}x{})", t.x, t.y, t.w, t.h);
+        assert!(t.x < 0 && t.y < 0, "target truly negative: {t:?}");
+    }
+    settle(owner, dummy, make_rect(owner, 1.0, 380.0), "negative-target-500,-200");
+    move_owner(owner, 60, 40, 1400, 900);
+    settle(owner, dummy, make_rect(owner, 1.0, 380.0), "negative-back");
 
     // Hide/show (popup/modal path).
     let rect = make_rect(owner, 1.0, 380.0);
-    let _ = embed_win::glue(dummy, owner.0 as isize, rect, false, 90);
+    let _ = embed_win::glue(dummy, owner.0 as isize, rect, false, 90, true);
     std::thread::sleep(std::time::Duration::from_millis(100));
     assert!(!embed_win::is_visible(dummy), "hidden after glue show=false");
     println!("HARNESS hide ok visible=false");
+    // Show must not steal focus, and glued Excel sits above its
+    // owner in z-order (owned window) without becoming foreground.
+    unsafe {
+        let _ = SetForegroundWindow(owner);
+    }
+    pump();
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    let fg_before = foreground();
     settle(owner, dummy, rect, "show-again");
+    let fg_after = foreground();
+    let (z_dummy, z_owner) = (z_index(dummy), z_index(owner.0 as isize));
+    println!("HARNESS show focus fg {fg_before}->{fg_after} owner={} z dummy={z_dummy} owner={z_owner}", owner.0 as isize);
+    assert_eq!(fg_before, fg_after, "show does not steal focus");
+    assert!(z_dummy >= 0 && z_owner >= 0 && z_dummy < z_owner, "glued Excel above owner in z-order");
 
     // Maximized dummy -> glue restores + fits.
     unsafe {
@@ -468,7 +694,20 @@ fn embed_glue_harness_windows() {
     }
     std::thread::sleep(std::time::Duration::from_millis(200));
     pump();
+    // Un-maximize inside glue must not steal focus (no
+    // SW_RESTORE activation) and must keep z-order above owner.
+    unsafe {
+        let _ = SetForegroundWindow(owner);
+    }
+    pump();
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    let fg_before = foreground();
     settle(owner, dummy, make_rect(owner, 1.0, 380.0), "after-maximized");
+    let fg_after = foreground();
+    let (z_dummy, z_owner) = (z_index(dummy), z_index(owner.0 as isize));
+    println!("HARNESS un-maximize focus fg {fg_before}->{fg_after} z dummy={z_dummy} owner={z_owner}");
+    assert_eq!(fg_before, fg_after, "un-maximize does not steal focus");
+    assert!(z_dummy >= 0 && z_owner >= 0 && z_dummy < z_owner, "z-order above owner after un-maximize");
     unsafe {
         assert!(!IsZoomed(embed_win::hwnd(dummy)).as_bool(), "un-maximized by glue");
     }
@@ -480,6 +719,63 @@ fn embed_glue_harness_windows() {
     std::thread::sleep(std::time::Duration::from_millis(150));
     settle(owner, dummy, make_rect(owner, 1.0, 380.0), "after-frame-restore");
     assert_eq!(embed_win::ex_style(dummy) as u32 & WS_EX_APPWINDOW.0, 0);
+
+    // ---- Iterasi 2 B3 recovery: wrong landings must recover
+    // on monitor ticks (backoff), never lock permanently, and
+    // churn zero once recovered.
+    let stats_path = stats_file.to_string_lossy().to_string();
+    move_owner(owner, 60, 40, 1400, 900);
+    settle(owner, dummy, make_rect(owner, 1.0, 380.0), "recovery-base380");
+
+    // D1. Inset nonzero SESUDAH strip (WM_NCCALCSIZE kustom
+    // dummy, armed to appear on the next glue move): attempt 1
+    // measures inset 0, the inset appears, attempt 2 must
+    // compensate (percobaan>1, inset diag nonzero, source
+    // client/DWM+client) and land content flush on the pane.
+    post(dummy, WM_HARNESS_INSET_ARM, 0);
+    let (ticks, diag) = recover(owner, dummy, make_rect(owner, 1.0, 260.0), "inset-custom-after-strip", 8);
+    println!("HARNESS inset-custom recovered ticks={ticks}");
+    assert!(
+        diag.contains("percobaan=2") || diag.contains("percobaan=3") || diag.contains("percobaan=4"),
+        "compensation retry executed percobaan>1:\n{diag}"
+    );
+    assert!(
+        diag.contains("inset frame: l=8 t=6 r=8 b=6"),
+        "nonzero inset compensated:\n{diag}"
+    );
+    assert_churn_zero(owner, dummy, make_rect(owner, 1.0, 260.0), &stats_path, "inset-custom");
+    post(dummy, WM_HARNESS_INSET_OFF, 0);
+    settle(owner, dummy, make_rect(owner, 1.0, 380.0), "inset-custom-off");
+
+    // D2. SetWindowPos ditolak sekali: first glue to the new
+    // target is refused, diag must say TIDAK BISA FIT + retry
+    // backoff (not verified clamp), then a later tick recovers.
+    move_owner(owner, 120, 90, 1400, 900);
+    post(dummy, WM_HARNESS_REJECT, 1);
+    let reject_rect = make_rect(owner, 1.0, 260.0);
+    let first = embed_win::glue(dummy, owner.0 as isize, reject_rect, true, 3001, false);
+    println!(
+        "HARNESS reject-once first fit=[{}] inset=[{}]",
+        first.lines().find(|l| l.starts_with("fit:")).unwrap_or("-"),
+        first.lines().find(|l| l.starts_with("inset frame")).unwrap_or("-"),
+    );
+    assert!(first.contains("TIDAK BISA FIT"), "rejected landing reported:\n{first}");
+    assert!(first.contains("retry berkala backoff"), "backoff retry scheduled:\n{first}");
+    assert!(!first.contains("terverifikasi clamp"), "rejected landing is NOT verified clamp:\n{first}");
+    let (ticks, _diag) = recover(owner, dummy, reject_rect, "reject-once-recover", 10);
+    println!("HARNESS reject-once recovered ticks={ticks}");
+    assert_churn_zero(owner, dummy, reject_rect, &stats_path, "reject-once");
+    move_owner(owner, 60, 40, 1400, 900);
+    settle(owner, dummy, make_rect(owner, 1.0, 380.0), "reject-back380");
+
+    // D3. Dummy geser diri sesudah glue (2x): each glue lands
+    // fit, dummy shifts +37,+23, next tick must re-glue; after
+    // the shifts stop, fit holds and churn is zero.
+    post(dummy, WM_HARNESS_SHIFT_ARM, 2);
+    let (ticks, _diag) = recover(owner, dummy, make_rect(owner, 1.0, 260.0), "self-shift-recover", 10);
+    println!("HARNESS self-shift recovered ticks={ticks}");
+    assert_churn_zero(owner, dummy, make_rect(owner, 1.0, 260.0), &stats_path, "self-shift");
+    settle(owner, dummy, make_rect(owner, 1.0, 380.0), "self-shift-back380");
 
     // B3 min-track clamp 480x320, target smaller: defined
     // behaviour = clamped size, diag TIDAK BISA FIT, no churn.
@@ -496,7 +792,7 @@ fn embed_glue_harness_windows() {
     let clamp_rect = make_rect(owner, 1.0, 640.0);
     let mut clamp_diag = String::new();
     for tick in 1..=4 {
-        clamp_diag = embed_win::glue(dummy, owner.0 as isize, clamp_rect, true, tick);
+        clamp_diag = embed_win::glue(dummy, owner.0 as isize, clamp_rect, true, tick, false);
         std::thread::sleep(std::time::Duration::from_millis(60));
     }
     let (cvis, _) = embed_win::visible_bounds(embed_win::hwnd(dummy)).unwrap();
@@ -508,11 +804,12 @@ fn embed_glue_harness_windows() {
     );
     assert!(cvis.right - cvis.left >= 479, "clamped to min track width");
     assert!(clamp_diag.contains("TIDAK BISA FIT"), "diag reports clamp: {clamp_diag}");
+    assert!(clamp_diag.contains("terverifikasi clamp"), "clamp verified, not just stored: {clamp_diag}");
     let stats_path = stats_file.to_string_lossy().to_string();
     let (pos1, style1) = child_stats(dummy, &stats_path);
     let fg1 = unsafe { GetForegroundWindow().0 as isize };
     for tick in 5..=9 {
-        let _ = embed_win::glue(dummy, owner.0 as isize, clamp_rect, true, tick);
+        let _ = embed_win::glue(dummy, owner.0 as isize, clamp_rect, true, tick, false);
         std::thread::sleep(std::time::Duration::from_millis(60));
     }
     let (pos2, style2) = child_stats(dummy, &stats_path);
@@ -525,6 +822,11 @@ fn embed_glue_harness_windows() {
         let _ = PostMessageW(Some(embed_win::hwnd(dummy)), WM_HARNESS_MIN, WPARAM(0), LPARAM(0));
     }
     std::thread::sleep(std::time::Duration::from_millis(100));
+    // Minimum cleared, SAME target: verified-clamp memory must
+    // not lock forever — the slow recheck (5s) re-glues to fit.
+    let (ticks, diag) = recover(owner, dummy, clamp_rect, "clamp-cleared-same-target", 140);
+    println!("HARNESS clamp-cleared-same-target recovered ticks={ticks} fit=[{}]",
+        diag.lines().find(|l| l.starts_with("fit:")).unwrap_or("-"));
     move_owner(owner, 60, 40, 1400, 900);
     settle(owner, dummy, make_rect(owner, 1.0, 380.0), "clamp-cleared");
 
@@ -540,6 +842,13 @@ fn embed_glue_harness_windows() {
         diag: String::new(),
         gen: 1,
         com_diag: String::new(),
+        opening: false,
+        open_id: 0,
+        cancel: String::new(),
+        diag_hidden: false,
+        prev_hwnd: 0,
+        prev_orig_style: 0,
+        prev_orig_ex_style: 0,
     })));
     let stop = std::sync::Arc::new(AtomicBool::new(false));
     let mon = {
@@ -579,6 +888,58 @@ fn embed_glue_harness_windows() {
     );
     assert!((vis.right - (target.x + target.w)).abs() <= 1, "last resize wins");
     assert!(diag.contains(&format!("seq={gen}")), "diag is from last generation: {diag}");
+    // Race hammer: hide/resize bergantian melawan monitor tick
+    // 10ms. Final hide must stay hidden; final resize must fit
+    // exactly with diag seq = final generation.
+    for i in 0..60 {
+        if i % 2 == 0 {
+            apply_hide(&state);
+        } else {
+            let drawer = if i % 4 == 1 { 260.0 } else { 380.0 };
+            apply_resize(&state, make_rect(owner, 1.0, drawer), true);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(7));
+    }
+    apply_hide(&state);
+    for _ in 0..6 {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(!embed_win::is_visible(dummy), "hammer final hide stays hidden");
+    }
+    let (gen_h, diag_h) = {
+        let guard = state.lock().unwrap();
+        let st = guard.as_ref().unwrap();
+        (st.gen, st.diag.clone())
+    };
+    println!("HARNESS race hammer final-hide hidden=true gen={gen_h} diag_first=[{}]",
+        diag_h.lines().next().unwrap_or("-"));
+    assert!(diag_h.contains(&format!("seq={gen_h}")) && diag_h.contains("visible=false"),
+        "hide diag seq/visible updated: {diag_h}");
+    apply_resize(&state, make_rect(owner, 1.0, 320.0), true);
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    let (origin, cw, ch) = owner_client(owner);
+    let target = pane_target(&make_rect(owner, 1.0, 320.0), origin.x, origin.y, cw, ch);
+    let (vis, _) = embed_win::visible_bounds(embed_win::hwnd(dummy)).unwrap();
+    let (gen_h, diag_h) = {
+        let guard = state.lock().unwrap();
+        let st = guard.as_ref().unwrap();
+        (st.gen, st.diag.clone())
+    };
+    println!(
+        "HARNESS race hammer final drawer320 visible=({},{},{}x{}) target=({},{},{}x{}) edges_d=({},{},{},{}) gen={gen_h}",
+        vis.left, vis.top, vis.right - vis.left, vis.bottom - vis.top,
+        target.x, target.y, target.w, target.h,
+        vis.left - target.x, vis.top - target.y,
+        vis.right - (target.x + target.w), vis.bottom - (target.y + target.h),
+    );
+    assert!(embed_win::is_visible(dummy), "hammer final resize visible");
+    assert!(
+        (vis.left - target.x).abs() <= 1
+            && (vis.top - target.y).abs() <= 1
+            && (vis.right - (target.x + target.w)).abs() <= 1
+            && (vis.bottom - (target.y + target.h)).abs() <= 1,
+        "hammer final resize fits exactly"
+    );
+    assert!(diag_h.contains(&format!("seq={gen_h}")), "hammer diag final generation: {diag_h}");
     // Owner minimize -> tick hides; restore -> tick shows+fits.
     unsafe {
         let _ = ShowWindow(owner, SW_MINIMIZE);
@@ -591,7 +952,24 @@ fn embed_glue_harness_windows() {
     std::thread::sleep(std::time::Duration::from_millis(400));
     pump();
     assert!(embed_win::is_visible(dummy), "owner restored shows Excel");
-    println!("HARNESS minimize/restore ok");
+    // Minimize/restore assert FIT, bukan hanya visible.
+    let (origin, cw, ch) = owner_client(owner);
+    let target = pane_target(&make_rect(owner, 1.0, 320.0), origin.x, origin.y, cw, ch);
+    let (vis, _) = embed_win::visible_bounds(embed_win::hwnd(dummy)).unwrap();
+    println!(
+        "HARNESS minimize/restore visible=({},{},{}x{}) target=({},{},{}x{}) edges_d=({},{},{},{})",
+        vis.left, vis.top, vis.right - vis.left, vis.bottom - vis.top,
+        target.x, target.y, target.w, target.h,
+        vis.left - target.x, vis.top - target.y,
+        vis.right - (target.x + target.w), vis.bottom - (target.y + target.h),
+    );
+    assert!(
+        (vis.left - target.x).abs() <= 1
+            && (vis.top - target.y).abs() <= 1
+            && (vis.right - (target.x + target.w)).abs() <= 1
+            && (vis.bottom - (target.y + target.h)).abs() <= 1,
+        "owner restored: Excel fits pane exactly, not just visible"
+    );
     stop.store(true, Ordering::SeqCst);
     let _ = mon.join();
 

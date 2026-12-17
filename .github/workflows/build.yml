@@ -52,7 +52,11 @@ jobs:
           Get-ChildItem "src-tauri/icons" | Select-Object Name
       - name: Feature tests (UI/update/theme/logo)
         if: matrix.arch == 'x64'
-        run: node tests/feature.test.mjs
+        shell: powershell
+        run: |
+          node tests/feature.test.mjs
+          Write-Host "RUN_EXIT=$LASTEXITCODE"
+          exit $LASTEXITCODE
       - name: Rust unit tests (run x64, compile-check other arch)
         shell: powershell
         run: |
@@ -61,14 +65,23 @@ jobs:
           } else {
             cargo test --manifest-path src-tauri/Cargo.toml --target ${{ matrix.target }} --no-run
           }
+          Write-Host "RUN_EXIT=$LASTEXITCODE"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Excel glue harness (dummy window, production glue)
         if: matrix.arch == 'x64'
-        run: cargo test --manifest-path src-tauri/Cargo.toml --target ${{ matrix.target }} --test embed_glue_harness -- --nocapture
+        shell: powershell
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml --target ${{ matrix.target }} --test embed_glue_harness -- --nocapture
+          Write-Host "RUN_EXIT=$LASTEXITCODE"
+          exit $LASTEXITCODE
       - name: Build installers (${{ matrix.arch }})
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-        run: npx tauri build --target ${{ matrix.target }} --bundles nsis,msi
+        shell: powershell
+        run: |
+          npx tauri build --target ${{ matrix.target }} --bundles nsis,msi
+          Write-Host "BUILD_EXIT=$LASTEXITCODE"
+          exit $LASTEXITCODE
       - name: Verify installer artifact, PE arch, silent install test
         shell: powershell
         run: |
@@ -112,28 +125,21 @@ jobs:
             Write-Host "Passive update-install exit code: $($proc2.ExitCode)"
             if (-not (Test-Path $installed)) { throw "Lokana.exe missing after passive update install" }
           }
-      - name: Dump exe DPI manifest (B5 evidence)
-        if: matrix.arch == 'x64'
+      - name: Assert exe RT_MANIFEST dpiAwareness=PerMonitorV2 (B5)
         shell: powershell
         run: |
           $exe = "src-tauri/target/${{ matrix.target }}/release/lokana.exe"
-          $bytes = [System.IO.File]::ReadAllBytes($exe)
-          $text = [System.Text.Encoding]::ASCII.GetString($bytes)
-          $found = $false
-          foreach ($needle in @("dpiAwareness","dpiAware","PerMonitor","supportedOS")) {
-            $idx = 0; $count = 0
-            while ($count -lt 3) {
-              $idx = $text.IndexOf($needle, $idx)
-              if ($idx -lt 0) { break }
-              $found = $true; $count++
-              $start = [Math]::Max(0, $idx - 60)
-              $len = [Math]::Min(160, $text.Length - $start)
-              $snippet = $text.Substring($start, $len) -replace "[^\x20-\x7E]","."
-              Write-Host "MANIFEST_DPI: $snippet"
-              $idx += $needle.Length
+          try {
+            if ("${{ matrix.arch }}" -eq "x64") {
+              .\.github\scripts\check-exe-manifest.ps1 -Exe $exe -Runtime
+            } else {
+              .\.github\scripts\check-exe-manifest.ps1 -Exe $exe
             }
+          } catch {
+            Write-Host "RUN_EXIT=1"
+            throw
           }
-          if (-not $found) { Write-Host "MANIFEST_DPI: no dpiAware/dpiAwareness string in exe" }
+          Write-Host "RUN_EXIT=0"
       - uses: actions/upload-artifact@v4
         with:
           name: lokana-windows-${{ matrix.arch }}
@@ -244,7 +250,12 @@ jobs:
       - name: Build only (Fase 0, no release)
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-        run: npx tauri build --bundles ${{ matrix.bundles }}
+        run: |
+          set +e
+          npx tauri build --bundles ${{ matrix.bundles }}
+          code=$?
+          echo "BUILD_EXIT=$code"
+          exit $code
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}

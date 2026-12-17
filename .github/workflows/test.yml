@@ -30,10 +30,22 @@ jobs:
           if (!(Test-Path "src-tauri/icons/icon.ico")) { throw "icon.ico not found in src-tauri/icons after generation" }
           Get-ChildItem "src-tauri/icons" | Select-Object Name
       - name: Run feature tests (UI/update/theme/logo)
-        run: node tests/feature.test.mjs
+        shell: powershell
+        run: |
+          node tests/feature.test.mjs
+          Write-Host "RUN_EXIT=$LASTEXITCODE"
+          exit $LASTEXITCODE
       - name: Run Rust unit tests (agent)
         working-directory: src-tauri
-        run: cargo test --lib
+        shell: powershell
+        run: |
+          cargo test --lib
+          Write-Host "RUN_EXIT=$LASTEXITCODE"
+          exit $LASTEXITCODE
       - name: Excel glue harness (dummy window, production glue)
         working-directory: src-tauri
-        run: cargo test --test embed_glue_harness -- --nocapture
+        shell: powershell
+        run: |
+          cargo test --test embed_glue_harness -- --nocapture
+          Write-Host "RUN_EXIT=$LASTEXITCODE"
+          exit $LASTEXITCODE

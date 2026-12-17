@@ -821,7 +821,13 @@ body{font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;letter-spac
 .tile:hover{transform:translateY(-2px);border-color:var(--border-strong)}
 .setCard{border-radius:16px}.setNavItem{border-radius:12px}
 input,select,textarea{outline:none}input:focus-visible,select:focus-visible,textarea:focus-visible{border-color:var(--accent)!important;box-shadow:var(--focus-ring)}
-@media (max-width:900px){#welcome{padding-inline:18px}.featureCards{gap:10px}.fCard{flex-basis:100%;max-width:520px}.drawer{width:min(360px,calc(100vw - 92px))}}
+@media (max-width:900px){#welcome{padding-inline:18px}.featureCards{gap:10px}.fCard{flex-basis:100%;max-width:520px}}
+/* v0.3.7 iterasi 2 cascade: .drawer used to shrink to 360px at
+   <=900px while Rust drawer_width (WA pane) and #agentPanel
+   stayed 380px, so inbox/downloads panels left a 20px strip
+   disagreement. All drawers now use the one formula
+   min(380px,100vw-108px) at every width; Excel follows the
+   real offsetWidth and the WA pane matches at the 380 default. */
 @media (max-width:680px){.zoomCtl{display:none}#updateBtn{padding-inline:8px}.topTools{gap:4px}#activeName{max-width:34vw}}
 @media (prefers-reduced-motion:reduce){.svc:hover,.fCard:hover,.tile:hover,.inboxRow.clickable:hover,#addBtn:hover,#parkedBtn:hover,#settingsBtn:hover,#lockBtn:hover{transform:none}}
 
