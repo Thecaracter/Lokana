@@ -93,6 +93,18 @@ unsafe extern "system" fn dummy_proc(
             info.ptMaxSize.y = 10000;
             return r;
         }
+        WM_WINDOWPOSCHANGING => {
+            // SetWindowPos alone does not enforce ptMinTrackSize;
+            // an app that clamps its xlNormal size (Excel) does it
+            // here. Imitate that clamp explicitly (B3).
+            let r = DefWindowProcW(hwnd, msg, wparam, lparam);
+            let pos = &mut *(lparam.0 as *mut WINDOWPOS);
+            if !pos.flags.contains(SWP_NOSIZE) {
+                pos.cx = pos.cx.max(MIN_W.load(Ordering::SeqCst));
+                pos.cy = pos.cy.max(MIN_H.load(Ordering::SeqCst));
+            }
+            return r;
+        }
         WM_HARNESS_MIN => {
             MIN_W.store(wparam.0 as i32, Ordering::SeqCst);
             MIN_H.store(lparam.0 as i32, Ordering::SeqCst);
