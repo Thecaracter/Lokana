@@ -407,7 +407,7 @@ assert.ok(html.includes('id="museLoginBody"') && html.includes('id="museLoginClo
 assert.ok(css.includes(".museLoginDialog{") && css.includes("z-index:40"));
 assert.ok(js.includes('invoke("open_muse_login", { rect: museLoginRect() })'), "dialog body rect to backend");
 assert.ok(js.includes("museLoginHide") && js.includes('invoke("close_muse_login")') && js.includes("xlEmbedSync(false)"), "close returns to same Excel");
-assert.ok(js.includes("xlEmbedSync(true)") && js.includes('set_services_parked'), "Excel/services behind dialog");
+assert.ok(js.includes("xlEmbedHideNow()") && js.includes('set_services_parked'), "Excel/services behind dialog");
 const museHandler = js.slice(js.indexOf("// v0.3.3 popup dialog"), js.indexOf("paintMuseLogin();", js.indexOf("// v0.3.3 popup dialog")));
 assert.ok(!museHandler.includes('invoke("open_link_popup"'), "not covered child popup route");
 assert.ok(museHandler.includes("Klik Coba lagi") || museHandler.includes("Coba lagi"), "error + retry");
