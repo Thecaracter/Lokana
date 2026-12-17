@@ -117,10 +117,23 @@ jobs:
         shell: powershell
         run: |
           $exe = "src-tauri/target/${{ matrix.target }}/release/lokana.exe"
-          $text = [System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($exe))
-          $hits = [regex]::Matches($text, ".{0,80}(dpiAware|dpiAwareness|PerMonitor|supportedOS).{0,80}")
-          if ($hits.Count -eq 0) { Write-Host "MANIFEST_DPI: no dpiAware/dpiAwareness string in exe" }
-          foreach ($h in $hits) { Write-Host ("MANIFEST_DPI: " + ($h.Value -replace "[^\x20-\x7E]",".")) }
+          $bytes = [System.IO.File]::ReadAllBytes($exe)
+          $text = [System.Text.Encoding]::ASCII.GetString($bytes)
+          $found = $false
+          foreach ($needle in @("dpiAwareness","dpiAware","PerMonitor","supportedOS")) {
+            $idx = 0; $count = 0
+            while ($count -lt 3) {
+              $idx = $text.IndexOf($needle, $idx)
+              if ($idx -lt 0) { break }
+              $found = $true; $count++
+              $start = [Math]::Max(0, $idx - 60)
+              $len = [Math]::Min(160, $text.Length - $start)
+              $snippet = $text.Substring($start, $len) -replace "[^\x20-\x7E]","."
+              Write-Host "MANIFEST_DPI: $snippet"
+              $idx += $needle.Length
+            }
+          }
+          if (-not $found) { Write-Host "MANIFEST_DPI: no dpiAware/dpiAwareness string in exe" }
       - uses: actions/upload-artifact@v4
         with:
           name: lokana-windows-${{ matrix.arch }}

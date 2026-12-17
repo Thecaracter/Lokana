@@ -4,7 +4,8 @@ Papah: Excel v0.3.6 masih tidak fit seperti pane WA. Dua worker:
 Syifa ngoding (dokumen ini) + Syifa korektor dengan veto release.
 Tidak merge/tag/release sebelum korektor sign-off tertulis.
 
-Basis main: `4da5423` (PR #18 v0.3.6). PR v0.3.7: _diisi setelah push_.
+Basis main: `4da542346fa1ec2b3b9d9691d88a18ddcf1da186` (PR #18 v0.3.6).
+PR v0.3.7: https://github.com/Thecaracter/Lokana/pull/19
 
 ## Akar masalah yang terbukti di kode v0.3.6
 
@@ -71,7 +72,36 @@ visible == target toleransi maks 1px (rounding/DWM).
 Invisible border pre-glue dicetak; delta=0 → log INCONCLUSIVE,
 bukan lulus diam-diam.
 
-Angka CI: _diisi dari log run PR (target vs visible per skenario)_.
+Angka CI (Test run 50061718995, screen CI 1024x768, dummy style
+awal 0x14cf0000 exstyle 0x40100, pre-glue inset DWM (7,0,7,7)
+delta>0 terukur; sesudah glue style 0x94000000 exstyle 0x0).
+Semua skenario fit: edges_d=(0,0,0,0) ticks=1, visible == target
+persis (toleransi assert 1px, hasil 0px):
+
+| skenario | target (x,y,wxh) | visible |
+|---|---|---|
+| panel tutup s1.0 | 144,115 1308x817 | sama |
+| panel buka 380 | 144,115 928x817 | sama |
+| drag 260/320/480/640 | 1048/988/828/668 x817 | sama |
+| drag 20 langkah final 640 | 144,115 668x817 | sama |
+| matriks 900 drawer 0/260/380/640 | 808/548/428/168 x717 | sama |
+| matriks 1280 drawer 0/260/380/640 | 1188/928/808/548 x817 | sama |
+| matriks 1920 drawer 0/260/380/640 | 1828/1568/1448/1188 x917 | sama |
+| ganjil1401 s1.25 drawer 260/380/640 | 965/815/490 x807 | sama |
+| ganjil1401 s1.5 drawer 260/380/640 | 881/701/311 x796 | sama |
+| origin 260,170 / -60,80 | 344,245 / 24,155 728x717 | sama |
+| hide/show, maximized, frame-restore | 144,115 928x817 | sama |
+| clamp min 480x320 target 168x617 | visible 480x617, diag TIDAK BISA FIT, churn poschanged 58->58 stylechanged 6->6 fg tetap | terdefinisi |
+| race monitor hide | hidden tetap, gen=2 | lulus |
+| race final drawer260 | 144,115 1048x817 gen=3 diag seq=3 | lulus |
+| minimize/restore owner | hide lalu show+fit | lulus |
+
+Diag produksi contoh (panel tutup): seq=1, client owner
+1384x861 origin (68,71), sx=sy=1.000, target 144,115 1308x817,
+sesudah sama sumber=DWM, inset 0, percobaan=1, fit OK,
+DPI owner=96 excel=96 awareness=PerMonitorV2, monitor
+(0,0)-(1024,768) work (0,0)-(1024,720).
+Unit tests: 112 passed. Harness: 1 passed, ALL PASS.
 
 ## Keputusan B7 (workbook state)
 
