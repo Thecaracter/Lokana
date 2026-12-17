@@ -7742,7 +7742,7 @@ el("agentClose").addEventListener("click", () => { if (drawerState === "museOver
 // sebagai popup muse.ai; Lokana tidak membaca/menyimpan password.
 function paintMuseLogin() {
   const st = el("museLoginStatus");
-  if (st) st.textContent = "Login resmi muse.ai lewat popup. Lokana tidak menyimpan password.";
+  if (st) st.textContent = "Login resmi muse.ai lewat popup.";
 }
 el("museLoginBtn")?.addEventListener("click", async () => {
   currentLink = "https://muse.ai/";
@@ -7770,6 +7770,11 @@ el("agentOpenSkills").addEventListener("click", async () => {
 el("agentOpenSettings").addEventListener("click", async () => {
   hideAgentMenu();
   await openSettings("agent");
+});
+el("agentOpenAdvanced")?.addEventListener("click", () => {
+  hideAgentMenu();
+  const adv = el("museAdvanced");
+  if (adv) { adv.hidden = !adv.hidden; adv.open = !adv.hidden; }
 });
 el("agentClearBtn").addEventListener("click", async () => {
   hideAgentMenu();
@@ -9094,14 +9099,18 @@ let xlEmbedLastRect = "";
 function xlEmbedRect() {
   const host = el("xlExcelHost");
   const r = host.getBoundingClientRect();
-  let w = r.width;
+  // v0.3.2 full height, no bottom gap: Excel fills the pane to the
+  // very bottom of the window, whatever the host box measured.
+  const panel = el("excelPanel").getBoundingClientRect();
+  let w = Math.max(r.width, panel.right - r.left);
+  const h = Math.max(r.height, panel.bottom - r.top, window.innerHeight - r.top);
   // Rect Excel mengikuti satu AI controller kanan (agentPanel) saja.
   const agent = el("agentPanel");
   if (agent && !agent.hidden) {
     const a = agent.getBoundingClientRect();
-    if (a.left < r.right && a.right > r.left) w = Math.max(320, a.left - r.left - 8);
+    if (a.left < r.left + w && a.right > r.left) w = Math.max(320, a.left - r.left);
   }
-  return { x: r.left, y: r.top, w, h: r.height, scale: window.devicePixelRatio || 1 };
+  return { x: r.left, y: r.top, w, h, scale: window.devicePixelRatio || 1 };
 }
 function xlEmbedModalOpen() {
   return [...document.querySelectorAll(".picker")].some(n => !n.hidden)

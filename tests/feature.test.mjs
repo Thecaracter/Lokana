@@ -45,7 +45,7 @@ assert.ok(css.includes('.healthDot.ok'));
 assert.ok(css.includes('.healthDot.bad'));
 assert.ok(js.includes('health.className = "healthDot "'));
 assert.ok(js.includes('iconVisual(s, svcGlyphPx())'));
-assert.ok(html.includes('Muse · AI Controller'));
+assert.ok(html.includes('Muse'));
 // Friendly UX: shortcut hints, agent safety copy, generous targets
 assert.ok(html.includes('shortcutChips'));
 assert.ok(html.includes('agentHint'));
@@ -97,9 +97,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.1");
-assert.equal(tauriConf.version, "0.3.1");
-assert.ok(cargoToml.includes('version = "0.3.1"'));
+assert.equal(pkg.version, "0.3.2");
+assert.equal(tauriConf.version, "0.3.2");
+assert.ok(cargoToml.includes('version = "0.3.2"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -371,7 +371,7 @@ assert.ok(!html.includes('id="xlFilesPane"') && !html.includes('xlSimpleFiles') 
 assert.ok(!html.includes('id="xlSidebarStyle"') && !js.includes("xlFilesToggle"));
 assert.ok(html.includes('id="xlOpenFileBtn"') && html.includes('id="xlFilePopup"') && html.includes('role="dialog" aria-label="Buka file Excel"'));
 assert.ok((html.match(/id="agentPanel"/g)||[]).length===1 && (html.match(/id="museLoginBtn"/g)||[]).length===1);
-assert.ok(html.includes('Muse · AI Controller') && html.includes('id="xlMuseAnalyzeBtn"'));
+assert.ok(html.includes('<h2>Muse</h2>') && html.includes('id="xlMuseAnalyzeBtn"'));
 assert.ok(js.includes("function xlFilePopupToggle") && js.includes("openAgentDrawer") && js.includes('https://muse.ai/'));
 assert.ok(js.includes("Rect Excel mengikuti satu AI controller kanan"));
 assert.ok(css.includes(".xlSimpleBody{grid-template-columns:minmax(0,1fr)!important"));
@@ -383,3 +383,18 @@ assert.ok(css.includes("@media (max-width:820px)") && css.includes("@media (max-
 assert.ok(css.includes("overflow-wrap:anywhere") && css.includes("flex-wrap:wrap"));
 console.log("v0.3.1 responsive AI controller resize/collapse tests OK");
 console.log("v0.3.1 no left sidebar, one AI controller right tests OK");
+
+// v0.3.2 Excel full height, chat-first Muse, satu AI saja
+assert.ok(css.includes(".excelMain.xlSimple .xlExcelHost{flex:1 1 auto;height:auto;min-height:0!important"));
+assert.ok(css.includes("grid-template-rows:minmax(0,1fr)!important;align-items:stretch"));
+assert.ok(js.includes("no bottom gap") && js.includes("panel.bottom - r.top") && js.includes("window.innerHeight - r.top"));
+assert.ok(html.includes('id="museAdvanced"') && html.includes("Pengaturan lanjutan") && html.includes('id="agentOpenAdvanced"'));
+assert.ok(/<details id="museAdvanced"[^>]*hidden>/.test(html), "advanced hidden by default");
+const mainPanel = html.slice(html.indexOf('id="agentPanel"'), html.indexOf('id="museAdvanced"'));
+assert.ok(!mainPanel.includes("Batas token") && !mainPanel.includes("MCP lokal") && !mainPanel.includes("Kelola izin"), "no API/token/MCP UI in main panel");
+assert.ok(html.indexOf('id="agentList"') < html.indexOf('id="agentForm"'), "chat above input at bottom");
+assert.ok(html.includes('class="museQuickRow"') && html.includes('id="museLoginBtn"') && js.includes('https://muse.ai/'));
+assert.ok(css.includes("#agentPanel .agentChatList{flex:1") && css.includes("@media (max-width:560px)"));
+assert.ok(existsSync("docs/REVIEW-v0.3.2.md") && existsSync("docs/RELEASE-NOTES-v0.3.2.md"));
+assert.ok(existsSync("docs/preview-excel-muse-v0.3.2.html"));
+console.log("v0.3.2 full-height Excel + chat-first one Muse tests OK");
