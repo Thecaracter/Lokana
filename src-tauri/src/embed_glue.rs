@@ -445,10 +445,15 @@ pub mod embed_win {
             }
             // Iterasi 2: no ShowWindow(SW_RESTORE) for a maximized
             // Excel — SW_RESTORE activates and can steal focus /
-            // churn z-order. The style strip below removes
-            // WS_MAXIMIZE and the SWP_NOACTIVATE move to the pane
-            // un-maximizes it without activation (harness asserts
-            // foreground + z-order across show and un-maximize).
+            // churn z-order. Hide it first, then the style strip
+            // removes WS_MAXIMIZE and the SWP_NOACTIVATE show to
+            // the pane un-maximizes it; stripping a VISIBLE
+            // maximized window activated it in the harness even
+            // with SWP_NOACTIVATE (flaky focus steal). The focus
+            // guard at the end is the second line of defence.
+            if show && IsZoomed(ex).as_bool() {
+                let _ = ShowWindow(ex, SW_HIDE);
+            }
             let strip = (WS_CAPTION.0
                 | WS_THICKFRAME.0
                 | WS_SYSMENU.0
@@ -686,10 +691,35 @@ pub mod embed_win {
                     );
                 }
             }
-            let focus_restored = fg_before != 0
+            let focus_restored = if fg_before != 0
                 && fg_before != excel
                 && GetForegroundWindow().0 as isize == excel
-                && SetForegroundWindow(hwnd(fg_before)).as_bool();
+            {
+                if SetForegroundWindow(hwnd(fg_before)).as_bool()
+                    && GetForegroundWindow().0 as isize == fg_before
+                {
+                    true
+                } else {
+                    // Foreground lock refused the plain restore
+                    // (flaky in CI): attach input queues with the
+                    // Excel thread, restore, detach.
+                    use windows::Win32::System::Threading::AttachThreadInput;
+                    let fg_thread = GetWindowThreadProcessId(ex, None);
+                    let target_thread = GetWindowThreadProcessId(hwnd(fg_before), None);
+                    let attached = fg_thread != 0
+                        && target_thread != 0
+                        && fg_thread != target_thread
+                        && AttachThreadInput(target_thread, fg_thread, true).as_bool();
+                    let ok = SetForegroundWindow(hwnd(fg_before)).as_bool()
+                        && GetForegroundWindow().0 as isize == fg_before;
+                    if attached {
+                        let _ = AttachThreadInput(target_thread, fg_thread, false);
+                    }
+                    ok
+                }
+            } else {
+                false
+            };
             let after = visible_bounds(ex);
             let win_rect = window_rect(ex).unwrap_or_default();
             let inset_line = match measured_insets {
