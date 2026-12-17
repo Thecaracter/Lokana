@@ -26,6 +26,11 @@ Foto PC Pak v0.3.0 menunjukkan sidebar kiri File jelek dan dua panel Muse
 5. Regresi: feature test v0.3.1 (tidak ada sidebar kiri, satu controller,
    popup, login, rect, palette), node --check, CI PR/main/tag.
 
+- Responsive semua ukuran jendela: panel kanan collapse via tombol Muse,
+  drag-resize tepi kiri panel (260–640px, tersimpan), media query
+  1100/820/560px, teks wrap, tombol Buka file/Muse tetap terjangkau,
+  Excel rect mengikuti lebar panel kanan dan resize jendela.
+
 ## Batasan jujur
 - Belum terkonfirmasi di PC Pak; CI tidak punya Excel berlisensi.
 - Installer belum Authenticode-signed; ARM64 belum run-test hardware asli.

@@ -378,4 +378,8 @@ assert.ok(css.includes(".xlSimpleBody{grid-template-columns:minmax(0,1fr)!import
 assert.ok(css.includes("#16324F") && css.includes("#0B1020") && css.includes("#38BDF8"));
 assert.ok(existsSync("docs/REVIEW-v0.3.1.md") && existsSync("docs/RELEASE-NOTES-v0.3.1.md"));
 assert.ok(existsSync("docs/preview-excel-ai-controller-v0.3.1.html"));
+assert.ok(html.includes('id="agentResize"') && js.includes("lokana.agentW") && js.includes("pointermove"));
+assert.ok(css.includes("@media (max-width:820px)") && css.includes("@media (max-width:560px)") && css.includes(".agentResize{"));
+assert.ok(css.includes("overflow-wrap:anywhere") && css.includes("flex-wrap:wrap"));
+console.log("v0.3.1 responsive AI controller resize/collapse tests OK");
 console.log("v0.3.1 no left sidebar, one AI controller right tests OK");

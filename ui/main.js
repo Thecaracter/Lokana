@@ -9190,3 +9190,15 @@ try {
     showToast("Excel asli ditutup.");
   });
 } catch (_) {}
+
+// v0.3.1 responsive AI controller: drag-resize right panel, persisted,
+// Excel rect follows via xlEmbedSync. Collapse via Muse toggle/agentClose.
+(function(){
+  const panel=el("agentPanel"), handle=el("agentResize"); if(!panel||!handle) return;
+  try{ const w=Number(localStorage.getItem("lokana.agentW")); if(w>=260&&w<=640) panel.style.width=w+"px"; }catch(_){}
+  let drag=null;
+  handle.addEventListener("pointerdown",e=>{drag={x:e.clientX,w:panel.getBoundingClientRect().width};handle.setPointerCapture(e.pointerId);e.preventDefault();});
+  handle.addEventListener("pointermove",e=>{if(!drag)return;const max=Math.max(260,window.innerWidth-220);const w=Math.max(260,Math.min(max,drag.w-(e.clientX-drag.x)));panel.style.width=w+"px";if(typeof xlEmbedSync==="function")xlEmbedSync(false);});
+  handle.addEventListener("pointerup",()=>{if(!drag)return;drag=null;try{localStorage.setItem("lokana.agentW",String(Math.round(panel.getBoundingClientRect().width)));}catch(_){} if(typeof xlEmbedSync==="function")xlEmbedSync(false);});
+  window.addEventListener("resize",()=>{const max=Math.max(260,window.innerWidth-160);if(panel.getBoundingClientRect().width>max)panel.style.width=max+"px";if(typeof xlEmbedSync==="function")xlEmbedSync(false);});
+})();
