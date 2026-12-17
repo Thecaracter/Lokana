@@ -580,6 +580,11 @@
       </div>
     </div>
     <p id="agentHint" class="agentHint srOnly">Muse mengontrol Excel asli. Kirim, edit, dan hapus selalu menunggu konfirmasi Anda.</p>
+    <div class="aiModeSwitch" role="tablist" aria-label="Mode AI">
+      <button id="aiModeClaude" type="button" role="tab" aria-selected="true">Muse</button>
+      <button id="aiModeApiKey" type="button" role="tab" aria-selected="false">API Key</button>
+    </div>
+    <section id="apiKeyRow" class="apiKeyRow" hidden><span>Chat agent API key</span><button id="apiKeySettingsBtn" type="button" class="btnGhost">Pengaturan</button></section>
     <section class="museLoginCard"><div><strong>Muse</strong><span id="museLoginStatus">Login resmi muse.ai lewat popup.</span></div><button id="museLoginBtn" type="button" class="btnPrimary">Login Muse</button></section>
     <div class="agentStatusBar">
       <span id="agentStatusDot" class="agentDot"></span>

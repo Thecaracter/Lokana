@@ -431,3 +431,6 @@ console.log("v0.3.3 Excel hide on switch/modal/popup tests OK");
 assert.ok(css.includes("panel kanan seperti Muse extension") && css.includes(".musePlusBtn") || html.includes("musePlusBtn"));
 assert.ok(html.includes('id="agentAttachBtn"') && html.includes("＋"));
 console.log("v0.3.3 Muse extension-like panel tests OK");
+assert.ok(html.includes('class="aiModeSwitch"') && html.includes('id="aiModeClaude"') && html.includes('id="aiModeApiKey"'));
+assert.ok(js.includes('localStorage.getItem("lokana.aiMode")') && js.includes("function applyAiMode"));
+console.log("v0.3.3 Muse/API Key switch tests OK");

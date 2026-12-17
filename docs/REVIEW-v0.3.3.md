@@ -48,3 +48,5 @@ Hanya Excel asli, popup Login Muse, chat Muse, input kirim, dan Buka file yang t
 Foto Pak: Excel menimpa YouTube saat pindah layanan. Hide sebelumnya tidak ditunggu dan bisa tertelan dedupe/flag. Sekarang switch/lock/modal/link popup/popup login menunggu `xl_excel_embed_hide` langsung ke backend; Excel hanya tampil saat pane Excel aktif tanpa modal/popup; kembali ke Excel menampilkan lagi. Test switch Excel→YouTube→Excel di feature test (jalur kode), belum terkonfirmasi di PC Pak.
 
 Panel kanan ditiru bentuk Muse extension: sempit gelap bersih, header Muse ringkas, status kecil, bubble percakapan dominan, input membulat di bawah dengan + dan Kirim, palette Lokana, tanpa kartu teknis tampil.
+
+Switch segmented Muse | API Key tersimpan (`lokana.aiMode`): mode Muse tampil login/chat Muse, mode API Key tampil chat agent API key ringkas + Pengaturan; backend keduanya tetap, yang tidak dipilih di-hide, tidak bertumpuk.

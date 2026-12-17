@@ -7805,6 +7805,25 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && museLoginOpen) museLoginHide();
 });
 paintMuseLogin();
+// Switch Muse | API Key (tersimpan): mode terpilih saja yang
+// tampil, backend keduanya tetap ada, tidak bertumpuk.
+let aiMode = localStorage.getItem("lokana.aiMode") === "apikey" ? "apikey" : "Muse";
+function applyAiMode() {
+  const Muse = aiMode === "Muse";
+  el("aiModeClaude")?.setAttribute("aria-selected", Muse ? "true" : "false");
+  el("aiModeApiKey")?.setAttribute("aria-selected", Muse ? "false" : "true");
+  const login = document.querySelector(".museLoginCard");
+  if (login) login.style.display = Muse ? "" : "none";
+  const row = el("apiKeyRow");
+  if (row) row.hidden = Muse;
+  if (Muse) { const adv = el("museAdvanced"); if (adv) { adv.hidden = true; adv.open = false; } }
+  localStorage.setItem("lokana.aiMode", aiMode);
+}
+el("aiModeClaude")?.addEventListener("click", () => { aiMode = "Muse"; applyAiMode(); });
+el("aiModeApiKey")?.addEventListener("click", () => { aiMode = "apikey"; applyAiMode(); });
+el("apiKeySettingsBtn")?.addEventListener("click", async () => { await openSettings("agent"); });
+applyAiMode();
+
 
 el("agentMenuBtn").addEventListener("click", (e) => {
   e.stopPropagation();
