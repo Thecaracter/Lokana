@@ -7703,7 +7703,7 @@ function renderAgentMessages() {
   if (!agentMessages.length) {
     const empty = document.createElement("div");
     empty.className = "dlEmpty";
-    empty.className = "agentEmpty"; empty.textContent = "Belum ada percakapan. Minta Muse membaca layanan aktif, menyiapkan draft balasan, atau melampirkan Excel untuk dianalisis. Aksi kirim/edit selalu menunggu konfirmasi.";
+    empty.className = "agentEmpty"; empty.textContent = "Tanya Muse tentang Excel ini.";
     agentList.appendChild(empty);
     return;
   }
@@ -7774,7 +7774,7 @@ async function museLoginShow() {
   } catch (e) {
     const detail = "Popup Muse gagal dibuka: " + e + " Klik Coba lagi.";
     if (dst) dst.textContent = detail;
-    if (st) st.textContent = detail;
+    if (st) { st.textContent = detail; st.style.display = "block"; st.parentElement.style.display = "block"; }
     el("museLoginRetry").hidden = false;
     showToast(detail);
   }

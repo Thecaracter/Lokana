@@ -1228,3 +1228,15 @@ body.excelOpen.xlHideSidebar .xlEdgeLeft{display:block;left:0;top:0;bottom:0;wid
 .museLoginBody{flex:1;min-height:320px;background:#0F2238}
 .museLoginFoot{padding:12px 18px;border-top:1px solid var(--border,#1e3a5f);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
 @media (max-width:560px){.museLoginDialog{width:calc(100vw - 24px);height:calc(100vh - 24px);max-height:calc(100vh - 24px)}}
+
+/* v0.3.3 bersihkan tampilan utama: hanya Excel, Login Muse, chat,
+   input kirim, Buka file. Teknis/token/MCP/API key/izin/analisis/
+   status panjang disembunyikan dari tampilan utama. */
+#agentPanel .museHeadSub,#agentPanel #agentMenuBtn,#agentPanel .agentStatusBar,
+#agentPanel #museAdvanced,#agentPanel .museQuickRow,#agentPanel #agentAttachBtn,
+#agentPanel #agentAttachPill,#xlFocusBtn,.xlMore,#wsFileCount,.xlDropHint,
+#xlEmbedStatus{display:none!important}
+#agentPanel .museLoginCard{justify-content:stretch}
+#agentPanel .museLoginCard>div{display:none}
+#agentPanel #museLoginBtn{flex:1}
+#museLoginStatus{display:none}

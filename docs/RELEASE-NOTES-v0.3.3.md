@@ -14,3 +14,7 @@ Excel and the Muse panel, containing the official muse.ai page.
 Close it with the ✕ button, Done/Close, Esc, or clicking outside,
 and you return to the same Excel pane. Failures show a clear error
 with retry. Lokana never reads or stores your password.
+
+Tampilan utama dibersihkan: hanya Excel asli, Login Muse, chat, input kirim, dan Buka file.
+
+The main view is cleaned up: only real Excel, Login Muse, chat, the send input, and Open file.

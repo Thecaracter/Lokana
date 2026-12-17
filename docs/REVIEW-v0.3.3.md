@@ -40,3 +40,6 @@ jadi popup tertutup Excel. Bukan command tidak terdaftar.
   audit/consent), bukan sesi web Muse.
 - Installer belum Authenticode-signed; ARM64 belum run-test asli;
   nama Lokana belum clearance trademark/domain/legal.
+
+## Bersihkan tampilan utama
+Hanya Excel asli, popup Login Muse, chat Muse, input kirim, dan Buka file yang tampil. Teks teknis, token, MCP, API key, izin, chip analisis, status panjang, attach, dan menu agent disembunyikan dari tampilan utama (backend tidak berubah, tanpa fitur baru).
