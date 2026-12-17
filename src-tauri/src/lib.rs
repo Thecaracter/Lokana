@@ -4581,6 +4581,80 @@ async fn open_link_popup(
     Ok(())
 }
 
+
+/// v0.3.3: Login Muse sebagai popup dialog melayang DI DALAM
+/// Lokana (bukan jendela terpisah, bukan halaman layanan penuh).
+/// Akar "popup tidak muncul" v0.3.2: tombol memakai
+/// open_link_popup, child webview di rect pane tengah yang sama
+/// dengan Excel owned window; embed_monitor menempel Excel ulang
+/// HWND_TOP + BringWindowToTop tiap 120 ms sehingga popup tertutup.
+/// Perbaikan: UI membuka dialog modal (scrim + kartu melayang);
+/// selama dialog terbuka xlEmbedModalOpen menyembunyikan Excel
+/// tertempel, dan webview login ini ditempatkan persis di badan
+/// dialog. Tutup dialog -> webview ditutup, Excel tampil lagi di
+/// pane yang sama, tanpa mengganti pane/layanan. Tanpa capability
+/// IPC untuk label ini (capabilities hanya "main"); password tidak
+/// dibaca/disimpan, login resmi langsung ke Meta.
+const MUSE_LOGIN_LABEL: &str = "muse-login";
+#[derive(serde::Deserialize)]
+struct MuseLoginRect { x: f64, y: f64, w: f64, h: f64 }
+fn muse_login_bounds(r: &MuseLoginRect) -> (LogicalPosition<f64>, LogicalSize<f64>) {
+    (LogicalPosition::new(r.x.max(0.0), r.y.max(0.0)),
+     LogicalSize::new(r.w.max(320.0), r.h.max(320.0)))
+}
+#[tauri::command]
+async fn open_muse_login(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    rect: MuseLoginRect,
+) -> Result<String, String> {
+    let window = state.main_window.lock().unwrap().clone()
+        .ok_or("Jendela utama Lokana tidak ditemukan.")?;
+    let url = tauri::Url::parse("https://muse.ai/").map_err(|e| e.to_string())?;
+    let (pos, size) = muse_login_bounds(&rect);
+    if let Some(wv) = app.get_webview(MUSE_LOGIN_LABEL) {
+        let _ = wv.navigate(url);
+        set_bounds_logical(&wv, pos, size);
+        let _ = wv.show();
+        wv.set_focus().map_err(|e| format!("Popup login Muse gagal difokuskan: {e}"))?;
+        return Ok("Popup login Muse terbuka di dalam Lokana.".into());
+    }
+    let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?
+        .join("profiles").join("muse-login");
+    std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
+    let app_for_links = app.clone();
+    let builder = WebviewBuilder::new(MUSE_LOGIN_LABEL, WebviewUrl::External(url))
+        .data_directory(data_dir)
+        .disable_drag_drop_handler()
+        // window.open/target=_blank dari alur login tetap di dalam
+        // popup dialog yang sama, bukan jendela terpisah.
+        .on_new_window(move |u, _features| {
+            if let Some(wv) = app_for_links.get_webview(MUSE_LOGIN_LABEL) {
+                let _ = wv.navigate(u);
+            }
+            NewWindowResponse::Deny
+        });
+    let wv = window.add_child(builder, pos, size)
+        .map_err(|e| format!("Popup login Muse gagal dibuat: {e}"))?;
+    let _ = wv.show();
+    wv.set_focus().map_err(|e| format!("Popup login Muse gagal difokuskan: {e}"))?;
+    Ok("Popup login Muse terbuka di dalam Lokana. Login langsung ke Meta.".into())
+}
+#[tauri::command]
+fn muse_login_resize(app: tauri::AppHandle, rect: MuseLoginRect) {
+    if let Some(wv) = app.get_webview(MUSE_LOGIN_LABEL) {
+        let (pos, size) = muse_login_bounds(&rect);
+        set_bounds_logical(&wv, pos, size);
+        let _ = wv.show();
+    }
+}
+#[tauri::command]
+fn close_muse_login(app: tauri::AppHandle) {
+    if let Some(wv) = app.get_webview(MUSE_LOGIN_LABEL) {
+        let _ = wv.close();
+    }
+}
+
 /// Close the link popup and bring the service layout back
 /// (single mode or both split panes, via the layout pass).
 ///
@@ -6719,6 +6793,9 @@ pub fn run() {
             ocr_status,
             ocr_pick_and_read,
             open_link_popup,
+            open_muse_login,
+            muse_login_resize,
+            close_muse_login,
             close_link_popup,
             open_external,
             run_installer,

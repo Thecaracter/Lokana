@@ -97,9 +97,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.2");
-assert.equal(tauriConf.version, "0.3.2");
-assert.ok(cargoToml.includes('version = "0.3.2"'));
+assert.equal(pkg.version, "0.3.3");
+assert.equal(tauriConf.version, "0.3.3");
+assert.ok(cargoToml.includes('version = "0.3.3"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -263,7 +263,7 @@ assert.ok(html.includes('id="xlWelcome"') && html.includes('id="xlEmptyOpen"') &
 assert.ok(!html.includes('File Anda')); // v0.3.0 panel kiri lama dihapus
 assert.ok(js.includes("async function showExcelMain") && js.includes("async function hideExcelMain"));
 assert.ok(js.includes('el("excelSideBtn").addEventListener("click", toggleExcelMain)'));
-assert.ok(js.includes("if (excelMainOpen) hideExcelMain(false)"));
+assert.ok(js.includes("if (excelMainOpen) await hideExcelMain(false)"));
 assert.ok(js.includes("!excelMainOpen) await invoke(\"set_services_parked\""));
 assert.ok(!js.includes("openPanel(excelPanel)"));
 assert.ok(css.includes(".excelMain{position:fixed;left:76px;right:0;top:44px;bottom:0"));
@@ -372,7 +372,7 @@ assert.ok(!html.includes('id="xlSidebarStyle"') && !js.includes("xlFilesToggle")
 assert.ok(html.includes('id="xlOpenFileBtn"') && html.includes('id="xlFilePopup"') && html.includes('role="dialog" aria-label="Buka file Excel"'));
 assert.ok((html.match(/id="agentPanel"/g)||[]).length===1 && (html.match(/id="museLoginBtn"/g)||[]).length===1);
 assert.ok(html.includes('<h2>Muse</h2>') && html.includes('id="xlMuseAnalyzeBtn"'));
-assert.ok(js.includes("function xlFilePopupToggle") && js.includes("openAgentDrawer") && js.includes('https://muse.ai/'));
+assert.ok(js.includes("function xlFilePopupToggle") && js.includes("openAgentDrawer") && js.includes('open_muse_login'));
 assert.ok(js.includes("Rect Excel mengikuti satu AI controller kanan"));
 assert.ok(css.includes(".xlSimpleBody{grid-template-columns:minmax(0,1fr)!important"));
 assert.ok(css.includes("#16324F") && css.includes("#0B1020") && css.includes("#38BDF8"));
@@ -393,8 +393,44 @@ assert.ok(/<details id="museAdvanced"[^>]*hidden>/.test(html), "advanced hidden 
 const mainPanel = html.slice(html.indexOf('id="agentPanel"'), html.indexOf('id="museAdvanced"'));
 assert.ok(!mainPanel.includes("Batas token") && !mainPanel.includes("MCP lokal") && !mainPanel.includes("Kelola izin"), "no API/token/MCP UI in main panel");
 assert.ok(html.indexOf('id="agentList"') < html.indexOf('id="agentForm"'), "chat above input at bottom");
-assert.ok(html.includes('class="museQuickRow"') && html.includes('id="museLoginBtn"') && js.includes('https://muse.ai/'));
+assert.ok(html.includes('class="museQuickRow"') && html.includes('id="museLoginBtn"') && js.includes('open_muse_login'));
 assert.ok(css.includes("#agentPanel .agentChatList{flex:1") && css.includes("@media (max-width:560px)"));
 assert.ok(existsSync("docs/REVIEW-v0.3.2.md") && existsSync("docs/RELEASE-NOTES-v0.3.2.md"));
 assert.ok(existsSync("docs/preview-excel-muse-v0.3.2.html"));
 console.log("v0.3.2 full-height Excel + chat-first one Muse tests OK");
+
+// v0.3.3 popup dialog Login Muse melayang di dalam Lokana
+const libRs033 = readFileSync("src-tauri/src/lib.rs", "utf8");
+const cap033 = readFileSync("src-tauri/capabilities/default.json", "utf8");
+assert.ok(html.includes('id="museLoginDialog"') && html.includes('class="picker museLoginDialog"') && html.includes('role="dialog" aria-modal="true"'), "floating dialog in Lokana");
+assert.ok(html.includes('id="museLoginBody"') && html.includes('id="museLoginClose"') && html.includes('id="museLoginDone"') && html.includes('id="museLoginRetry"'));
+assert.ok(css.includes(".museLoginDialog{") && css.includes("z-index:40"));
+assert.ok(js.includes('invoke("open_muse_login", { rect: museLoginRect() })'), "dialog body rect to backend");
+assert.ok(js.includes("museLoginHide") && js.includes('invoke("close_muse_login")') && js.includes("xlEmbedSync(false)"), "close returns to same Excel");
+assert.ok(js.includes("xlEmbedHideNow()") && js.includes('set_services_parked'), "Excel/services behind dialog");
+const museHandler = js.slice(js.indexOf("// v0.3.3 popup dialog"), js.indexOf("paintMuseLogin();", js.indexOf("// v0.3.3 popup dialog")));
+assert.ok(!museHandler.includes('invoke("open_link_popup"'), "not covered child popup route");
+assert.ok(museHandler.includes("Klik Coba lagi") || museHandler.includes("Coba lagi"), "error + retry");
+assert.ok(libRs033.includes('const MUSE_LOGIN_LABEL: &str = "muse-login"'));
+assert.ok(libRs033.includes("WebviewBuilder::new(MUSE_LOGIN_LABEL") && libRs033.includes("window.add_child(builder, pos, size)"), "in-app dialog webview, not separate window");
+assert.ok(!libRs033.includes("WebviewWindowBuilder::new(&app, MUSE_LOGIN_LABEL"), "not separate window");
+assert.ok(libRs033.includes("open_muse_login,") && libRs033.includes("close_muse_login,") && libRs033.includes("muse_login_resize,"));
+assert.ok(!cap033.includes("muse-login"), "remote muse.ai gets no Tauri IPC");
+assert.ok(existsSync("docs/REVIEW-v0.3.3.md") && existsSync("docs/RELEASE-NOTES-v0.3.3.md"));
+console.log("v0.3.3 Muse login popup dialog in Lokana + error/retry tests OK");
+assert.ok(css.includes("#agentPanel .agentStatusBar") && css.includes("#agentPanel .museQuickRow"), "technical UI hidden from main view");
+assert.ok(!css.includes("#agentPanel #museAdvanced{") && html.includes('id="agentOpenAdvanced"') && html.includes("Pengaturan lanjutan"), "advanced hidden not deleted, access via menu");
+assert.ok(js.includes('empty.textContent = "Tanya Muse tentang Excel ini."'));
+console.log("v0.3.3 clean main view tests OK");
+// switch Excel -> YouTube/layanan lain -> Excel: Excel wajib hide
+assert.ok(js.includes("if (excelMainOpen) await hideExcelMain(false)"), "switch waits Excel hide");
+assert.ok(js.includes("await xlEmbedHideNow()") && js.includes('invoke("xl_excel_embed_hide")'), "direct backend hide, no dedupe");
+assert.ok(js.includes("!linkPopupOpen && !museLoginOpen"), "hide on link/login popup");
+assert.ok(js.includes("xlEmbedModalOpen()"), "hide on modal");
+console.log("v0.3.3 Excel hide on switch/modal/popup tests OK");
+assert.ok(css.includes("panel kanan seperti Muse extension") && css.includes(".musePlusBtn") || html.includes("musePlusBtn"));
+assert.ok(html.includes('id="agentAttachBtn"') && html.includes("＋"));
+console.log("v0.3.3 Muse extension-like panel tests OK");
+assert.ok(html.includes('class="aiModeSwitch"') && html.includes('id="aiModeClaude"') && html.includes('id="aiModeApiKey"'));
+assert.ok(js.includes('localStorage.getItem("lokana.aiMode")') && js.includes("function applyAiMode"));
+console.log("v0.3.3 Muse/API Key switch tests OK");

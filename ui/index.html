@@ -580,6 +580,11 @@
       </div>
     </div>
     <p id="agentHint" class="agentHint srOnly">Muse mengontrol Excel asli. Kirim, edit, dan hapus selalu menunggu konfirmasi Anda.</p>
+    <div class="aiModeSwitch" role="tablist" aria-label="Mode AI">
+      <button id="aiModeClaude" type="button" role="tab" aria-selected="true">Muse</button>
+      <button id="aiModeApiKey" type="button" role="tab" aria-selected="false">API Key</button>
+    </div>
+    <section id="apiKeyRow" class="apiKeyRow" hidden><span>Chat agent API key</span><button id="apiKeySettingsBtn" type="button" class="btnGhost">Pengaturan</button></section>
     <section class="museLoginCard"><div><strong>Muse</strong><span id="museLoginStatus">Login resmi muse.ai lewat popup.</span></div><button id="museLoginBtn" type="button" class="btnPrimary">Login Muse</button></section>
     <div class="agentStatusBar">
       <span id="agentStatusDot" class="agentDot"></span>
@@ -603,8 +608,8 @@
     </div>
     <form id="agentForm" class="agentInputBar">
       <input id="agentFileInput" type="file" accept=".xlsx,.csv,.tsv,.txt,.json,.md" hidden/>
-      <button id="agentAttachBtn" type="button" class="toolBtn" title="Lampirkan Excel / CSV / teks" aria-label="Lampirkan file untuk dianalisis"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
-      <input id="agentInput" type="text" autocomplete="off" aria-label="Perintah untuk Muse" aria-describedby="agentHint" placeholder="Tanya Muse atau lampirkan Excel…"/>
+      <button id="agentAttachBtn" type="button" class="toolBtn musePlusBtn" title="Tambah lampiran" aria-label="Tambah lampiran">＋</button>
+      <input id="agentInput" type="text" autocomplete="off" aria-label="Perintah untuk Muse" aria-describedby="agentHint" placeholder="Tanya Muse…"/>
       <button id="agentSendBtn" type="submit" class="btnPrimary">Kirim</button>
     </form>
   </div>
@@ -634,7 +639,7 @@
       </div>
       <section class="xlPreview xlSimplePreview" aria-label="Microsoft Excel asli">
         <div id="wsStoppedBanner" class="wsStoppedBanner" role="alert" hidden><div><strong>Akses file sedang berhenti.</strong></div><button id="wsResumeBtn" type="button" class="btnPrimary">Lanjutkan</button></div>
-        <div id="xlWelcome" class="xlWelcome"><span class="excelGlyph huge" aria-hidden="true">X</span><h3>Mau membuka file apa?</h3><p>Klik Buka file. Microsoft Excel asli terbuka di tengah, AI controller Muse di kanan.</p><div class="xlWelcomeBtns"><button id="xlEmptyOpen" type="button" class="btnPrimary btnLarge">Buka file Excel</button><button id="xlEmptyFolder" type="button" class="btnGhost btnLarge">Pilih folder</button></div><p class="xlDropHint">Tarik file ke sini juga bisa.</p></div>
+        <div id="xlWelcome" class="xlWelcome"><span class="excelGlyph huge" aria-hidden="true">X</span><h3>Mau membuka file apa?</h3><p>Klik Buka file.</p><div class="xlWelcomeBtns"><button id="xlEmptyOpen" type="button" class="btnPrimary btnLarge">Buka file Excel</button><button id="xlEmptyFolder" type="button" class="btnGhost btnLarge">Pilih folder</button></div><p class="xlDropHint">Tarik file ke sini juga bisa.</p></div>
         <div id="xlEmbedError" class="xlEmbedError" role="alert" hidden><strong>Excel asli belum muncul di dalam Lokana.</strong><span id="xlEmbedErrorText"></span><button id="xlEmbedRetryBtn" type="button" class="btnPrimary">Coba lagi buka Excel asli</button></div>
         <div id="xlExcelHost" class="xlExcelHost" aria-label="Microsoft Excel asli di dalam Lokana" hidden><div class="xlExcelHostMsg"><strong>Microsoft Excel asli</strong><span id="xlEmbedStatus">Menyiapkan Excel asli di dalam Lokana…</span></div></div>
       </section>
@@ -645,6 +650,15 @@
   <div id="xlEdgeLeft" class="xlEdge xlEdgeLeft" aria-hidden="true"></div>
   <button type="button" id="xlChromeRestore" class="xlChromeRestore" hidden title="Tampilkan header dan sidebar Lokana (Esc)" aria-label="Tampilkan header dan sidebar Lokana">☰ Lokana</button>
 
+
+  <div id="museLoginDialog" class="picker museLoginDialog" role="dialog" aria-modal="true" aria-labelledby="museLoginTitle" hidden>
+    <div class="pickerHead museLoginHead"><div><h2 id="museLoginTitle">Login Muse</h2><span>muse.ai resmi — login langsung ke Meta, Lokana tidak menyimpan password.</span></div>
+      <button id="museLoginClose" type="button" class="toolBtn" aria-label="Tutup popup login Muse" title="Tutup">✕</button></div>
+    <div id="museLoginBody" class="museLoginBody"></div>
+    <div class="pickerFoot museLoginFoot"><span id="museLoginDialogStatus">Membuka popup login Muse…</span>
+      <span><button id="museLoginRetry" type="button" class="btnGhost" hidden>Coba lagi</button>
+      <button id="museLoginDone" type="button" class="btnPrimary">Selesai / Tutup</button></span></div>
+  </div>
   <div id="mcpConsentPanel" class="picker" role="alertdialog" aria-modal="true" aria-labelledby="mcpConsentTitle" aria-describedby="mcpConsentBody" hidden>
     <div class="pickerHead"><h2 id="mcpConsentTitle">Izin tool tulis MCP</h2></div>
     <p id="mcpConsentBody" class="confirmBody"></p>
