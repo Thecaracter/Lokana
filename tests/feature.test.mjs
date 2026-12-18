@@ -97,9 +97,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.11");
-assert.equal(tauriConf.version, "0.3.11");
-assert.ok(cargoToml.includes('version = "0.3.11"'));
+assert.equal(pkg.version, "0.3.12");
+assert.equal(tauriConf.version, "0.3.12");
+assert.ok(cargoToml.includes('version = "0.3.12"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -846,5 +846,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && harness2.includes("popup glued di atas owner dalam z-order")
     && harness2.includes("popup show does not steal focus"),
     "harness popup glue/hide/fit/z-order/fokus terkunci");
+  assert.ok(existsSync("docs/REVIEW-v0.3.12.md") && existsSync("docs/RELEASE-NOTES-v0.3.12.md"),
+    "REVIEW + release notes v0.3.12 ada");
   console.log("korektor veto iterasi2 PR24 tests OK");
 }

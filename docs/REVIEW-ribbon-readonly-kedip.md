@@ -180,3 +180,15 @@ alasan tertulis, bukan berkedip terus.
    tetap harness ≠ Excel asli berlisensi (bukti PC Papah
    tetap wajib, versi tetap 0.3.11, tidak merge/tag/release
    sebelum korektor sign-off).
+
+
+## Status akhir: korektor SIGN-OFF + release uji v0.3.12
+
+Korektor memberi SIGN-OFF pada head PR #24 `a467881`.
+PR #24 di-merge ke main (`6b00dd0`), lalu versi dinaikkan
+0.3.11 -> 0.3.12 khusus sebagai nomor teknis release uji
+(lihat `docs/REVIEW-v0.3.12.md`): tag v0.3.10/v0.3.11 sudah
+ada dan updater hanya menerima versi lebih tinggi dari yang
+terpasang, jadi nomor lama tidak bisa dipakai ulang untuk
+installer uji. Ini bukan klaim ribbon sembuh — bukti PC
+Papah tetap wajib dan belum ada saat release uji dibuat.
