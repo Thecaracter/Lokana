@@ -776,8 +776,9 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "DWM corner tidak disentuh lagi");
   assert.ok(!glueRs.includes("cur_ex & !ex_strip"),
     "APPWINDOW tidak di-strip lagi");
-  const visAt = wsRs.indexOf("$excel.Visible = $true\ntry { $excel.Interactive");
-  const openAt = wsRs.indexOf("$wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH, 0, $false, 5, '', '', $true)\n} finally {");
+  const wsN = wsRs.replace(/\r\n/g, "\n"); // checkout Windows CRLF
+  const visAt = wsN.indexOf("$excel.Visible = $true\ntry { $excel.Interactive");
+  const openAt = wsN.indexOf("$wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH, 0, $false, 5, '', '', $true)\n} finally {");
   assert.ok(visAt > 0 && openAt > visAt, "Visible sebelum Workbooks.Open (embed)");
   assert.ok(wsRs.includes("wait_top_mso") && wsRs.includes("msoWaitMs="),
     "tunggu MsoCommandBar terukur sebelum glue");
