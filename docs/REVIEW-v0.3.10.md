@@ -143,3 +143,30 @@ menunjukkan persis lapis mana yang gagal.
   bila banyak instance; diag menyebut hwnd-nya.
 - Installer belum Authenticode-signed; ARM64 belum run-test
   hardware asli; nama Lokana belum clearance trademark.
+
+## Scope-2 (screenshot PC Papah): mode Muse ≠ agent API key
+
+Panel Muse toggle Muse aktif, ada tombol Tutup aneh, chat
+"halo" dibalas "API Base URL/Model belum diatur". Akar:
+mode Muse hanya menampilkan kartu login DI ATAS chat agent
+lokal yang tetap aktif; submit selalu `agent_send` tanpa
+cek mode; tombol `museLoginClose` sisa modal masih ada;
+event login-done menutup webview alih-alih menjadikannya chat.
+
+Perbaikan:
+- Mode Muse: chat agent lokal (list/form/quick/status)
+  disembunyikan; panel = kartu Login/Chat Muse + webview
+  muse.ai resmi mengisi badan side-panel kanan (profil
+  persisten `profiles/muse-login`), bukan modal/popup.
+- Login selesai: webview TIDAK ditutup — panel jadi chat
+  Muse; flag `lokana.museLoggedIn` membuat panel dibuka
+  langsung menampilkan chat; sesi persisten restart.
+- Submit form agent di mode Muse tidak pernah memanggil
+  `agent_send`: diarahkan login/chat panel. Error API Base
+  URL hanya milik mode API Key.
+- Tombol Tutup sisa modal dihapus (HTML+JS+assert lama).
+- Gagal buka webview: error verbatim screenshot-able +
+  tombol Coba lagi. Panel ditutup/service switch: webview
+  ikut tutup (paintDrawer), Excel hide/refit tetap.
+- Feature test: guard mode sebelum agent_send, tidak ada
+  museLoginClose, login-done tidak menutup webview.

@@ -7752,7 +7752,14 @@ async function openAgentDrawer() {
   paintAgentStatus();
   paintTokenBudget(); refreshMcpInfo();
   await showDrawer(inboxPinnedPref && window.innerWidth >= INBOX_PIN_MIN_W ? "museOverPin" : "muse", { focus: true });
-  agentInput.focus();
+  if (aiMode === "Muse") {
+    // Sudah login: panel langsung jadi chat Muse (webview
+    // persisten). Belum login: kartu Login Muse saja, tanpa
+    // chat agent lokal.
+    if (museLoggedIn && !museLoginOpen) museLoginShow();
+  } else {
+    agentInput.focus();
+  }
 }
 
 function toggleMuseSidePanel() {
@@ -7775,7 +7782,7 @@ el("agentClose").addEventListener("click", () => { if (drawerState === "museOver
 // sebagai popup muse.ai; Lokana tidak membaca/menyimpan password.
 function paintMuseLogin() {
   const st = el("museLoginStatus");
-  if (st) st.textContent = "Login resmi muse.ai di panel ini — sesi tersimpan, otomatis tertutup setelah login.";
+  if (st) st.textContent = "Login resmi muse.ai di panel ini — setelah login panel ini jadi chat Muse, sesi tersimpan.";
 }
 // v0.3.8 login Muse gaya ekstensi: TIDAK ada modal tengah dan
 // tidak ada tombol Selesai/Tutup. Webview muse.ai resmi dibuka
@@ -7785,6 +7792,11 @@ function paintMuseLogin() {
 // dan mengirim event muse-login-done: panel login otomatis
 // tertutup + status refresh. Password tidak dibaca/disimpan.
 let museLoginOpen = false;
+let museLoggedIn = localStorage.getItem("lokana.museLoggedIn") === "1";
+function paintMuseLoginBtn() {
+  const b = el("museLoginBtn");
+  if (b) b.textContent = museLoggedIn ? "Chat Muse" : "Login Muse";
+}
 function museLoginRect() {
   const r = el("museLoginBody").getBoundingClientRect();
   return { x: r.left, y: r.top, w: r.width, h: r.height };
@@ -7802,11 +7814,11 @@ async function museLoginShow() {
   if (dst) dst.textContent = "Membuka login Muse di panel ini…";
   try {
     const msg = await invoke("open_muse_login", { rect: museLoginRect() });
-    if (dst) dst.textContent = msg || "Login langsung ke Meta di panel ini; otomatis tertutup setelah berhasil.";
-    if (st) st.textContent = "Login Muse terbuka di panel kanan.";
+    if (dst) dst.textContent = msg || "Login langsung ke Meta di panel ini; setelah berhasil panel ini jadi chat Muse.";
+    if (st) st.textContent = museLoggedIn ? "Chat Muse terbuka di panel kanan." : "Login Muse terbuka di panel kanan.";
     xlEmbedSync(false);
   } catch (e) {
-    const detail = "Login Muse gagal dibuka: " + e + " Klik Coba lagi.";
+    const detail = "Muse gagal dibuka di panel: " + e + " Klik Coba lagi. (Screenshot baris ini bila tetap gagal.)";
     if (dst) dst.textContent = detail;
     if (st) st.textContent = detail;
     el("museLoginRetry").hidden = false;
@@ -7830,10 +7842,22 @@ async function museLoginHide(auto) {
   el("museLoginBtn")?.focus();
 }
 el("museLoginBtn")?.addEventListener("click", museLoginShow);
-el("museLoginClose")?.addEventListener("click", () => museLoginHide(false));
 el("museLoginRetry")?.addEventListener("click", museLoginShow);
 window.__museLoginHide = () => museLoginHide(false);
-window.__TAURI__.event.listen("muse-login-done", () => { museLoginHide(true); });
+window.__TAURI__.event.listen("muse-login-done", () => {
+  // v0.3.10: login selesai -> webview TIDAK ditutup; panel ini
+  // jadi chat Muse (sesi persisten profiles/muse-login).
+  museLoggedIn = true;
+  localStorage.setItem("lokana.museLoggedIn", "1");
+  paintMuseLoginBtn();
+  const dst = el("museLoginDialogStatus");
+  if (dst) dst.textContent = "Sudah login — chat Muse di panel ini. Sesi tersimpan, tetap login setelah restart.";
+  const st = el("museLoginStatus");
+  if (st) st.textContent = "Sudah login Muse — chat di panel ini.";
+  showToast("Login Muse berhasil — chat Muse di panel ini.");
+  if (museLoginOpen) invoke("muse_login_resize", { rect: museLoginRect() }).catch(() => {});
+  xlEmbedSync(false);
+});
 window.addEventListener("resize", () => {
   if (museLoginOpen) invoke("muse_login_resize", { rect: museLoginRect() }).catch(() => {});
 });
@@ -7841,6 +7865,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && museLoginOpen) museLoginHide(false);
 });
 paintMuseLogin();
+paintMuseLoginBtn();
 // Switch Muse | API Key (tersimpan): mode terpilih saja yang
 // tampil, backend keduanya tetap ada, tidak bertumpuk.
 let aiMode = localStorage.getItem("lokana.aiMode") === "apikey" ? "apikey" : "Muse";
@@ -7850,6 +7875,14 @@ function applyAiMode() {
   el("aiModeApiKey")?.setAttribute("aria-selected", Muse ? "false" : "true");
   const login = document.querySelector(".museLoginCard");
   if (login) login.style.display = Muse ? "" : "none";
+  // v0.3.10 routing tegas: mode Muse = webview muse.ai saja.
+  // Chat agent lokal (list/input/quick) hanya milik mode API
+  // Key; di mode Muse elemen itu disembunyikan supaya tidak
+  // ada jalur kirim ke agent API key (error API Base URL).
+  for (const sel of ["#agentList", "#agentForm", ".museQuickRow", "#agentAttachPill", ".agentStatusBar"]) {
+    const n = document.querySelector(sel);
+    if (n) n.style.display = Muse ? "none" : "";
+  }
   const row = el("apiKeyRow");
   if (row) row.hidden = Muse;
   if (!Muse) {
@@ -8089,6 +8122,14 @@ el("copilotExcelBtn").addEventListener("click", () => showExcelMain());
 
 el("agentForm").addEventListener("submit", async (e) => {
   e.preventDefault();
+  // v0.3.10: mode Muse TIDAK PERNAH memanggil agent API key.
+  // Chat Muse adalah webview muse.ai di panel; bila belum
+  // login arahkan login, bukan error API Base URL/Model.
+  if (aiMode !== "apikey") {
+    showToast(museLoggedIn ? "Chat Muse ada di panel ini — ketik di sana." : "Login Muse dulu di panel ini untuk chat.");
+    museLoginShow();
+    return;
+  }
   let text = agentInput.value.trim();
   const att = agentAttachment;
   if (!text && !att) return;
