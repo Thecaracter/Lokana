@@ -11,6 +11,12 @@
 // logic is reimplemented here; targets come from the production
 // pane_target too.
 //
+// Korektor iterasi 2: varian dummy WS_POPUP native (style
+// yang dipertahankan glued_style) dijalankan di akhir test
+// yang sama (serial, tidak balapan fokus/z-order dengan test
+// lain): glue/fit panel, hide/show, z-order di atas owner,
+// fokus tidak dicuri, churn nol, popup+captions dipertahankan.
+//
 // Honest limits: DPI scale 1.25/1.5 scenarios simulate the
 // CSS->physical mapping arithmetic (vw = client/scale) on a
 // 100% CI display; they do not prove real per-monitor DPI
@@ -367,10 +373,21 @@ fn child_main() {
     let _ = STATS_FILE.set(std::env::var("LOKANA_HARNESS_STATS_FILE").unwrap());
     // Excel's starting frame: caption + thickframe + sysmenu +
     // min/max boxes, APPWINDOW + WINDOWEDGE ex-style.
+    // Korektor iterasi 2: LOKANA_HARNESS_POPUP=1 = varian
+    // WS_POPUP native. glued_style mempertahankan WS_POPUP
+    // persis, jadi glue/hide/fit/z-order WAJIB terbukti pada
+    // dummy popup juga, bukan hanya overlapped — dummy lama
+    // tidak pernah punya popup sehingga jalur itu tak teruji.
+    let popup = std::env::var("LOKANA_HARNESS_POPUP").is_ok();
+    let dummy_style = if popup {
+        WS_POPUP | WS_OVERLAPPEDWINDOW | WS_VISIBLE
+    } else {
+        WS_OVERLAPPEDWINDOW | WS_VISIBLE
+    };
     let dummy = create_window(
         "LokanaHarnessDummy",
         WS_EX_APPWINDOW | WS_EX_WINDOWEDGE,
-        WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+        dummy_style,
         200,
         200,
         900,
@@ -666,15 +683,17 @@ fn embed_glue_harness_windows() {
     move_owner(owner, 60, 40, 1400, 900);
     let diag = settle(owner, dummy, make_rect(owner, 1.0, 0.0), "panel-closed s1.0");
     println!("HARNESS-DIAG\n{diag}");
-    // v0.3.10: frame INTACT after glue (caption strip deleted
-    // the ribbon on Papah's PC); only APPWINDOW ex-style goes.
+    // Frame native persis: caption/thickframe/sysmenu/popup/
+    // APPWINDOW tidak disentuh; hanya max/min box dicabut.
     let st = embed_win::style(dummy) as u32;
     let ex = embed_win::ex_style(dummy) as u32;
     println!("HARNESS post-glue style={st:#x} exstyle={ex:#x}");
     assert_ne!(st & WS_CAPTION.0, 0, "caption KEPT (ribbon frame)");
     assert_ne!(st & WS_THICKFRAME.0, 0, "thickframe KEPT");
-    assert_eq!(st & WS_POPUP.0, 0, "popup cleared");
-    assert_eq!(ex & WS_EX_APPWINDOW.0, 0, "APPWINDOW stripped (no taskbar button)");
+    assert_eq!(st & WS_POPUP.0, 0, "popup native dummy memang tidak ada");
+    assert_eq!(st & WS_MAXIMIZEBOX.0, 0, "maxbox dicabut");
+    assert_eq!(st & WS_MINIMIZEBOX.0, 0, "minbox dicabut");
+    assert_ne!(ex & WS_EX_APPWINDOW.0, 0, "APPWINDOW native dibiarkan (deviasi strip dihapus)");
     assert!(diag.contains("caption=1"), "diag style flags caption=1:\n{diag}");
     assert!(diag.contains("child Excel:"), "diag child enum:\n{diag}");
     // v0.3.11 veto diag: verdict from top MsoCommandBar h>=100,
@@ -685,6 +704,8 @@ fn embed_glue_harness_windows() {
     assert!(diag.contains("orig_style native:"), "orig diag:\n{diag}");
     assert!(diag.contains("deviasiDariNative:"), "deviation diag:\n{diag}");
     assert!(diag.contains("glueFight:"), "fight diag:\n{diag}");
+    assert!(diag.contains("excelPid=") && diag.contains("jumlahEXCEL.EXE="),
+        "diag PID + jumlah EXCEL.EXE:\n{diag}");
     assert!(diag.contains("fit: OK persis pane + ribbon penuh"), "fit verified:\n{diag}");
     assert_ne!(embed_win::excel7_child(dummy), 0, "EXCEL7 child found for nativeOM");
     settle(owner, dummy, make_rect(owner, 1.0, 380.0), "panel-open380 s1.0");
@@ -794,10 +815,11 @@ fn embed_glue_harness_windows() {
     }
     std::thread::sleep(std::time::Duration::from_millis(150));
     settle(owner, dummy, make_rect(owner, 1.0, 380.0), "after-frame-restore");
-    assert_eq!(embed_win::ex_style(dummy) as u32 & WS_EX_APPWINDOW.0, 0);
+    assert_ne!(embed_win::ex_style(dummy) as u32 & WS_EX_APPWINDOW.0, 0,
+        "APPWINDOW native dibiarkan sesudah frame-restore");
     let st = embed_win::style(dummy) as u32;
     assert_ne!(st & WS_CAPTION.0, 0, "caption restored from v0.3.9 strip");
-    assert_eq!(st & WS_POPUP.0, 0, "popup cleared from v0.3.9 strip");
+    assert_eq!(st & WS_POPUP.0, 0, "popup sisa strip ikut orig native");
 
     // ---- Iterasi 2 B3 recovery: wrong landings must recover
     // on monitor ticks (backoff), never lock permanently, and
@@ -1094,10 +1116,121 @@ fn embed_glue_harness_windows() {
     stop.store(true, Ordering::SeqCst);
     let _ = mon.join();
 
+    // ---- Korektor iterasi 2: varian dummy WS_POPUP native.
+    // Serial di test yang sama sesudah dummy overlapped mati,
+    // supaya assert fokus/z-order tidak balapan antar-test.
+    // Membuktikan glue/hide/fit/z-order pada style yang
+    // benar-benar dipertahankan glued_style (WS_POPUP+captions),
+    // bukan hanya dummy overlapped tanpa popup.
+    let _ = child.kill();
+    let _ = child.wait();
+    move_owner(owner, 60, 40, 1400, 900);
+    let popup_hwnd_file = dir.join("hwnd-popup.txt");
+    let popup_stats_file = dir.join("stats-popup.txt");
+    let mut popup_child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["embed_glue_harness_windows", "--exact", "--nocapture"])
+        .env("LOKANA_HARNESS_CHILD", "1")
+        .env("LOKANA_HARNESS_POPUP", "1")
+        .env("LOKANA_HARNESS_HWND_FILE", &popup_hwnd_file)
+        .env("LOKANA_HARNESS_STATS_FILE", &popup_stats_file)
+        .spawn()
+        .expect("spawn popup dummy child process");
+    let popup_dummy: isize = loop {
+        if let Ok(text) = std::fs::read_to_string(&popup_hwnd_file) {
+            if let Ok(v) = text.trim().parse::<isize>() {
+                if v != 0 {
+                    break v;
+                }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    pump();
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    pump();
+    let popup_native_style =
+        (WS_POPUP.0 | WS_OVERLAPPEDWINDOW.0 | WS_VISIBLE.0) as isize;
+    let st0 = embed_win::style(popup_dummy) as u32;
+    println!(
+        "HARNESS popup-variant native style={st0:#x} popup={} caption={}",
+        (st0 & WS_POPUP.0 != 0) as u8,
+        (st0 & WS_CAPTION.0 != 0) as u8
+    );
+    assert_ne!(st0 & WS_POPUP.0, 0, "dummy popup memang WS_POPUP native");
+    assert_ne!(st0 & WS_CAPTION.0, 0, "dummy popup caption native");
+    embed_win::set_orig(
+        popup_dummy,
+        popup_native_style,
+        (WS_EX_APPWINDOW.0 | WS_EX_WINDOWEDGE.0) as isize,
+    );
+    // Glue + fit: panel terbuka 380 lalu drag 260, tepi
+    // visible persis target (settle mengassert <=1px).
+    let popup_diag = settle(
+        owner,
+        popup_dummy,
+        make_rect(owner, 1.0, 380.0),
+        "popup-panel-open380",
+    );
+    println!("HARNESS-DIAG popup-variant\n{popup_diag}");
+    let st = embed_win::style(popup_dummy) as u32;
+    println!("HARNESS popup-variant post-glue style={st:#x}");
+    assert_ne!(st & WS_POPUP.0, 0, "WS_POPUP native DIPERTAHANKAN glue");
+    assert_ne!(st & WS_CAPTION.0, 0, "caption popup dipertahankan");
+    assert_ne!(st & WS_THICKFRAME.0, 0, "thickframe popup dipertahankan");
+    assert_eq!(st & WS_MAXIMIZEBOX.0, 0, "maxbox popup dicabut");
+    assert_eq!(st & WS_MINIMIZEBOX.0, 0, "minbox popup dicabut");
+    assert!(popup_diag.contains("popup=1"), "diag popup=1:\n{popup_diag}");
+    assert!(popup_diag.contains("popup=ADA(native)"),
+        "deviasi popup ADA(native):\n{popup_diag}");
+    assert!(popup_diag.contains("RIBBON: OK penuh"),
+        "popup ribbon verdict full:\n{popup_diag}");
+    assert!(popup_diag.contains("fit: OK persis pane + ribbon penuh"),
+        "popup fit terverifikasi:\n{popup_diag}");
+    settle(owner, popup_dummy, make_rect(owner, 1.0, 260.0), "popup-drag260");
+    settle(owner, popup_dummy, make_rect(owner, 1.0, 0.0), "popup-panel-closed");
+    // Hide (service switch/modal): popup harus benar-benar
+    // hilang, bukan tembus di atas layanan lain.
+    let popup_rect = make_rect(owner, 1.0, 380.0);
+    let _ = embed_win::glue(popup_dummy, owner.0 as isize, popup_rect, false, 910, true);
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert!(!embed_win::is_visible(popup_dummy), "popup hidden after glue show=false");
+    println!("HARNESS popup-variant hide ok visible=false");
+    // Show lagi: fit persis, fokus tidak dicuri, z-order
+    // popup di atas owner (owned window) tanpa foreground.
+    unsafe {
+        let _ = SetForegroundWindow(owner);
+    }
+    pump();
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    let fg_before = foreground();
+    settle(owner, popup_dummy, popup_rect, "popup-show-again380");
+    let fg_after = foreground();
+    let (z_popup, z_owner) = (z_index(popup_dummy), z_index(owner.0 as isize));
+    println!(
+        "HARNESS popup-variant show focus fg {fg_before}->{fg_after} owner={} z popup={z_popup} owner={z_owner}",
+        owner.0 as isize
+    );
+    assert!(embed_win::is_visible(popup_dummy), "popup visible sesudah show");
+    assert_eq!(fg_before, fg_after, "popup show does not steal focus");
+    assert!(z_popup >= 0 && z_owner >= 0 && z_popup < z_owner,
+        "popup glued di atas owner dalam z-order");
+    let st = embed_win::style(popup_dummy) as u32;
+    assert_ne!(st & WS_POPUP.0, 0, "WS_POPUP tetap sesudah hide/show");
+    // Churn nol sesudah settle: tick monitor tidak mengubah
+    // posisi/style/fokus dummy popup.
+    assert_churn_zero(
+        owner,
+        popup_dummy,
+        popup_rect,
+        &popup_stats_file.to_string_lossy(),
+        "popup-variant",
+    );
+    println!("HARNESS popup-variant PASS glue/hide/fit/z-order");
+    let _ = popup_child.kill();
+    let _ = popup_child.wait();
+
     unsafe {
         let _ = DestroyWindow(owner);
     }
-    let _ = child.kill();
-    let _ = child.wait();
     println!("HARNESS ALL PASS");
 }

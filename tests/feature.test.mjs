@@ -687,8 +687,8 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "shared ungated ribbon restore");
   assert.ok(wsRs.includes("GetPressedMso('HideRibbon')") && wsRs.includes("ExecuteMso('HideRibbon')"),
     "HideRibbon probe + toggle hanya bila pressed");
-  assert.ok(wsRs.includes("RibbonDisplayOptionsShowTabsAndCommands"),
-    "display-options probe");
+  assert.ok(!wsRs.includes("RibbonDisplayOptionsShowTabsAndCommands"),
+    "id display-options tak terverifikasi dibuang");
   assert.ok(wsRs.includes("Start-Sleep -Milliseconds 400") && wsRs.includes("settleMs=400"),
     "settle re-probe sesudah restore");
   assert.ok(wsRs.includes("AccessibleObjectFromWindow") && wsRs.includes("nativeOM"),
@@ -717,4 +717,134 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "harness dummy MsoCommandBar + verdict");
   assert.ok(existsSync("docs/REVIEW-v0.3.11.md") && existsSync("docs/RELEASE-NOTES-v0.3.11.md"));
   console.log("v0.3.11 ribbon ungated/watchdog tests OK");
+}
+
+// Ribbon host 0 + read-only + kedip (sesudah v0.3.11, versi
+// TIDAK dinaikkan di branch: Papah minta kembali 0.3.10
+// sampai bisa, tag lama konflik; patch berikut hanya bila
+// release teknis wajib sesudah korektor + bukti PC).
+{
+  const { readdirSync } = await import("node:fs");
+  // 1 Kedip: semua spawn lewat hidden_command CREATE_NO_WINDOW.
+  const hiddenRs = readFileSync("src-tauri/src/hidden_cmd.rs", "utf8");
+  assert.ok(hiddenRs.includes("0x0800_0000") && hiddenRs.includes("creation_flags"),
+    "hidden_command memasang CREATE_NO_WINDOW");
+  for (const f of readdirSync("src-tauri/src").filter(f => f.endsWith(".rs"))) {
+    if (f === "hidden_cmd.rs") continue;
+    const src = readFileSync("src-tauri/src/" + f, "utf8");
+    assert.ok(!src.includes("Command::new"),
+      f + ": spawn wajib lewat hidden_command, bukan Command::new");
+  }
+  assert.ok(!wsRs.includes('hidden_command("cmd")'),
+    "cmd /C start diganti ShellExecuteW");
+  assert.ok(wsRs.includes("ShellExecuteW"), "xl_open_external ShellExecuteW");
+
+  // 2 Read-only: finally Close/Quit/Release, DisplayAlerts
+  // restore, cek ReadOnly langsung, diag target, reopen
+  // tanpa open ulang, tunggu lock, dedupe JS.
+  assert.ok(wsRs.includes("Close-LokanaExcel") && wsRs.includes("$wb.Close($false)")
+    && wsRs.includes("$excel.Quit()") && wsRs.includes("ReleaseComObject"),
+    "COM sekali-jalan finally Close/Quit/Release");
+  assert.ok((wsRs.match(/finally \{ Close-LokanaExcel/g) || []).length >= 3,
+    "edit + action + status semua finally cleanup");
+  assert.ok(wsRs.includes("$excel.DisplayAlerts = $alerts0"),
+    "DisplayAlerts dipulihkan, tidak menelan File in Use");
+  assert.ok(wsRs.includes("if ($wb.ReadOnly) { throw")
+    && wsRs.includes("if ($isWrite -and $wb.ReadOnly) { throw"),
+    "cek wb.ReadOnly langsung sesudah Open");
+  assert.ok(wsRs.includes("wbFullName=[") && wsRs.includes("writeReserved=")
+    && wsRs.includes("ownerFile=") && wsRs.includes("zoneId="),
+    "diag FullName/WriteReserved/owner ~$/Zone");
+  assert.ok(!wsRs.includes("$excel.ActiveWorkbook.ReadOnly"),
+    "diag bukan ActiveWorkbook");
+  assert.ok(wsRs.includes("reopen tanpa open ulang (instance persis)"),
+    "Reopen tidak open ulang instance kedua");
+  assert.ok(wsRs.includes("tungguLockLepasMs="),
+    "ganti file tunggu lock lepas");
+  assert.ok(js.includes("xlEmbedOpenKey") && js.includes("if (!manual && window.__xlEmbedded"),
+    "dedupe xlEmbedOpen ganda di JS");
+  assert.ok(wsRs.includes('s.com_diag.contains("wbReadOnly=True")'),
+    "status read-only terlihat, bukan hijau diam");
+
+  // 3 Ribbon: style native persis, Visible sebelum Open,
+  // tunggu MsoCommandBar, aktivasi sekali, HideRibbon gate
+  // child h=0, watchdog berhenti spawn, diag PID/jumlah.
+  assert.ok(glueRs.includes("glued_style(cur: isize, orig: isize)")
+    && glueRs.includes("popup native tidak dicabut"),
+    "glued_style pertahankan native termasuk WS_POPUP");
+  assert.ok(!glueRs.includes("DWMWA_WINDOW_CORNER_PREFERENCE"),
+    "DWM corner tidak disentuh lagi");
+  assert.ok(!glueRs.includes("cur_ex & !ex_strip"),
+    "APPWINDOW tidak di-strip lagi");
+  const wsN = wsRs.replace(/\r\n/g, "\n"); // checkout Windows CRLF
+  const visAt = wsN.indexOf("$excel.Visible = $true\ntry { $excel.Interactive");
+  const openAt = wsN.indexOf("$wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH, 0, $false, 5, '', '', $true)\n} finally {");
+  assert.ok(visAt > 0 && openAt > visAt, "Visible sebelum Workbooks.Open (embed)");
+  assert.ok(wsRs.includes("wait_top_mso") && wsRs.includes("msoWaitMs="),
+    "tunggu MsoCommandBar terukur sebelum glue");
+  assert.ok(wsRs.includes("hideRibbonGateChildH=") && wsRs.includes("$childH -eq 0"),
+    "HideRibbon gate child h=0 terukur");
+  assert.ok(glueRs.includes("watchdog_should_stop")
+    && wsRs.includes("watchdog BERHENTI spawn"),
+    "watchdog berhenti spawn bila COM sehat child 0");
+  assert.ok(wsRs.includes("excel_com_ribbon_reassert(excel_hwnd, &path, false)"),
+    "watchdog tidak aktivasi (aktivasi sekali saat open)");
+  assert.ok(glueRs.includes("excelPid=") && glueRs.includes("jumlahEXCEL.EXE=")
+    && glueRs.includes("orig_style native:") && glueRs.includes("glueFight:"),
+    "diag orig/glueFight/PID/jumlah EXCEL.EXE");
+  assert.ok(existsSync("docs/REVIEW-ribbon-readonly-kedip.md"),
+    "review ribbon/read-only/kedip ada");
+  console.log("ribbon/read-only/kedip tests OK");
+}
+
+// Korektor VETO iterasi 2 (PR #24): 4 syarat wajib terkunci.
+{
+  const wsN2 = wsRs.replace(/\r\n/g, "\n");
+  // 1 Watchdog-stop reset hide->visible + Reopen: keputusan
+  // murni menangani !visible sebelum stopped; reset di
+  // Fresh DAN Reopen (bukan hanya spawn_monitor); inflight
+  // basi tidak memasang STOPPED sesudah reset.
+  assert.ok(glueRs.includes("watchdog_tick_decision")
+    && glueRs.includes("watchdog_stop_resets_on_hide_then_visible"),
+    "unit kunci watchdog stop reset hide->visible");
+  assert.ok(wsRs.includes("watchdog_tick_decision(")
+    && wsRs.includes("WatchdogTick::Hidden | WatchdogTick::Stopped"),
+    "tick memakai keputusan murni, hide sebelum stopped");
+  assert.ok(!wsN2.includes("if RIBBON_STOPPED.load(Ordering::SeqCst) {\n        return;\n    }\n    if !visible"),
+    "urutan lama STOPPED-sebelum-!visible sudah hilang");
+  assert.ok(wsN2.includes("ribbon_watchdog_reset();\n        if spawn_monitor {"),
+    "reset watchdog Fresh + Reopen, monitor hanya Fresh");
+  assert.ok(wsRs.includes("still_current && watchdog_should_stop"),
+    "inflight basi tidak memasang STOPPED sesudah reset Reopen");
+  // 2 Reopen reassert WindowState app xlNormal workbook
+  // xlMaximized, di jalur reassert yang dipakai Reopen.
+  const reassertAt = wsN2.indexOf("fn excel_com_ribbon_reassert");
+  const openAt2 = wsN2.indexOf("pub fn xl_excel_embed_open", reassertAt);
+  const reassertSeg = wsN2.slice(reassertAt, openAt2);
+  assert.ok(reassertAt > 0 && openAt2 > reassertAt
+    && reassertSeg.includes("$excel.WindowState = -4143")
+    && reassertSeg.includes("$wb.Windows.Item(1).WindowState = -4137")
+    && reassertSeg.includes("appWindowState=") && reassertSeg.includes("wbWindowState="),
+    "reassert WindowState app xlNormal + workbook xlMaximized + diag");
+  assert.ok(wsRs.includes("excel_com_ribbon_reassert(hwnd, &target_s, true)"),
+    "Reopen lewat reassert (WindowState ikut ter-reassert)");
+  // 3 Gate HideRibbon absent None jangan jadi h0.
+  assert.ok(glueRs.includes("hide_ribbon_gate_child_h")
+    && glueRs.includes("hide_ribbon_gate_absent_is_minus_one_not_zero"),
+    "unit kunci gate absent = -1");
+  assert.ok(wsRs.includes("hide_ribbon_gate_child_h(embed_win::ribbon_health_of(expect_hwnd).1)"),
+    "reassert gate childH dari fungsi murni");
+  assert.ok(!wsN2.includes(".map(|(h, _, _)| h)\n        .unwrap_or(0)"),
+    "absent tidak lagi unwrap_or(0) jadi h0");
+  // 4 Harness dummy WS_POPUP varian glue/hide/fit/z-order.
+  assert.ok(harness2.includes("LOKANA_HARNESS_POPUP")
+    && harness2.includes("WS_POPUP | WS_OVERLAPPEDWINDOW")
+    && harness2.includes("popup-variant PASS glue/hide/fit/z-order"),
+    "harness varian WS_POPUP ada");
+  assert.ok(harness2.includes("WS_POPUP native DIPERTAHANKAN glue")
+    && harness2.includes("popup hidden after glue show=false")
+    && harness2.includes("popup glued di atas owner dalam z-order")
+    && harness2.includes("popup show does not steal focus"),
+    "harness popup glue/hide/fit/z-order/fokus terkunci");
+  console.log("korektor veto iterasi2 PR24 tests OK");
 }

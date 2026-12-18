@@ -1,4 +1,17 @@
-// Lokana v0.3.11: rect glue for the real Microsoft Excel window.
+// Lokana: rect glue for the real Microsoft Excel window.
+//
+// RIBBON + READ-ONLY + KEDIP (sesudah v0.3.11, belum terbukti
+// di PC Papah): frame caption kembali di v0.3.10 tapi host
+// MsoCommandBar tetap h=0. Deviasi glue dari native yang belum
+// pernah A/B — cabut WS_POPUP, strip WS_EX_APPWINDOW, DWM
+// corner donotround — dihapus: style native dipertahankan
+// persis (termasuk WS_POPUP), hanya maximize/minimize
+// (state + box) yang dicabut supaya pane tidak ditinggalkan.
+// Owner + SWP_NOACTIVATE dipertahankan karena fungsional
+// (hide/minimize/z-order/fokus), aktivasi Excel sekali saat
+// open. Diag kini memuat PID + jumlah proses EXCEL.EXE,
+// orig_style, glueFight. Lihat
+// docs/REVIEW-ribbon-readonly-kedip.md.
 //
 // v0.3.11 RIBBON STILL 0 (Papah's PC v0.3.10: Excel title bar
 // VISIBLE, then straight to Name Box, no File/Home/Insert, sheet
@@ -232,20 +245,32 @@ pub const WS_THICKFRAME_BIT: isize = 0x0004_0000;
 pub const WS_MINIMIZEBOX_BIT: isize = 0x0002_0000;
 pub const WS_MAXIMIZEBOX_BIT: isize = 0x0001_0000;
 
-/// Style for glued Excel (v0.3.10): frame INTACT. Office's
-/// ribbon lives in the caption NC frame, so WS_CAPTION /
-/// WS_THICKFRAME / WS_SYSMENU / min/max boxes are kept AND
-/// restored when a previous version stripped them; only the
-/// popup/child kind and the maximized/minimized STATE bits are
-/// cleared so SetWindowPos to the pane sticks. WS_VISIBLE and
-/// every other bit pass through untouched.
-pub fn glued_style(cur: isize) -> isize {
-    (cur & !(WS_POPUP_BIT | WS_CHILD_BIT | WS_MAXIMIZE_BIT | WS_MINIMIZE_BIT))
-        | WS_CAPTION_BIT
-        | WS_THICKFRAME_BIT
-        | WS_SYSMENU_BIT
-        | WS_MINIMIZEBOX_BIT
-        | WS_MAXIMIZEBOX_BIT
+pub const WS_VISIBLE_BIT: isize = 0x1000_0000;
+
+/// Style for glued Excel: native frame dipertahankan PERSIS,
+/// termasuk WS_POPUP bila Excel memilikinya. Satu-satunya
+/// cabutan: maximize/minimize state + box, supaya Excel tidak
+/// meninggalkan pane. Caption/thickframe/sysmenu/popup dan
+/// bit lain tidak ditambah, tidak dicabut — deviasi v0.3.10
+/// (cabut WS_POPUP, paksa caption) belum pernah A/B terhadap
+/// host ribbon h=0, jadi dihapus sebagai variabel.
+///
+/// Satu pengecualian sempit: sisa strip versi lama (orig
+/// native punya caption, cur kehilangan caption) dipulihkan
+/// dari orig, karena itu kerusakan Lokana sendiri, bukan
+/// pilihan Excel. WS_VISIBLE selalu dari cur (show/hide
+/// dikendalikan SWP_SHOWWINDOW/HIDEWINDOW, bukan style).
+pub fn glued_style(cur: isize, orig: isize) -> isize {
+    let stripped_leftover =
+        orig != 0 && orig & WS_CAPTION_BIT != 0 && cur & WS_CAPTION_BIT == 0;
+    let base = if stripped_leftover { orig } else { cur };
+    (base
+        & !(WS_MAXIMIZE_BIT
+            | WS_MINIMIZE_BIT
+            | WS_MAXIMIZEBOX_BIT
+            | WS_MINIMIZEBOX_BIT
+            | WS_VISIBLE_BIT))
+        | (cur & WS_VISIBLE_BIT)
 }
 
 /// Screenshot-able ribbon verdict from the measured NC strip
@@ -352,6 +377,11 @@ pub struct RibbonProbe {
     pub minimized: Option<bool>,
     pub hide_ribbon: Option<bool>,
     pub fullscreen: Option<bool>,
+    /// Tinggi terukur child MsoCommandBar atas; None = belum
+    /// terukur (sebelum glue). HideRibbon hanya di-toggle
+    /// bila child terukur h=0 — toggle buta bisa justru
+    /// menyembunyikan ribbon yang sehat.
+    pub child_h: Option<i32>,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RibbonRestorePlan {
@@ -368,7 +398,8 @@ pub fn ribbon_restore_plan(probe: RibbonProbe) -> RibbonRestorePlan {
         set_visible: true,
         clear_fullscreen: true,
         toggle_minimize: probe.minimized == Some(true),
-        toggle_hide_ribbon: probe.hide_ribbon == Some(true),
+        toggle_hide_ribbon: probe.hide_ribbon == Some(true)
+            && probe.child_h == Some(0),
         settle_reprobe: true,
     }
 }
@@ -379,14 +410,85 @@ pub fn reassert_accepted(attach_hwnd: isize, glued_hwnd: isize) -> bool {
     attach_hwnd != 0 && attach_hwnd == glued_hwnd
 }
 
-/// Anti-fight (veto inventory): if Office keeps re-adding
-/// WS_EX_APPWINDOW (SDI taskbar button) after we strip it, stop
-/// stripping after this many re-strips — FRAMECHANGED thrash
-/// every 120ms can keep the ribbon host at 0; taskbar button is
-/// the lesser evil, ribbon wins (same rule as the title bar).
-pub const APPWINDOW_FIGHT_MAX: u32 = 8;
-pub fn should_strip_appwindow(ex_changes_so_far: u32) -> bool {
-    ex_changes_so_far <= APPWINDOW_FIGHT_MAX
+/// Watchdog berhenti spawn (pure, unit-tested): bila COM
+/// melaporkan ribbon sehat (Height akhir >=100 dan
+/// Visible akhir True) tapi child MsoCommandBar terukur
+/// tetap Hilang (h=0/absent), restore COM berikutnya tidak
+/// akan mengubah apa pun — spawn powershell berulang hanya
+/// kedip + risiko lock. Berhenti sampai open/transisi
+/// visible berikutnya; diag menyebut alasannya.
+pub fn com_ribbon_healthy(com_diag: &str) -> bool {
+    // Format diag: ribbonHeight={a}->{b} ribbonVisible={a}->{b}
+    let height_ok = com_diag
+        .split("ribbonHeight=")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .and_then(|pair| pair.split("->").nth(1))
+        .and_then(|b| b.parse::<i32>().ok())
+        .map(|h| h >= 100)
+        .unwrap_or(false);
+    let visible_ok = com_diag
+        .split("ribbonVisible=")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .map(|pair| pair.ends_with("->True"))
+        .unwrap_or(false);
+    height_ok && visible_ok
+}
+
+pub fn watchdog_should_stop(com_diag: &str, health: RibbonHealth) -> bool {
+    health == RibbonHealth::Hilang && com_ribbon_healthy(com_diag)
+}
+
+/// Gate HideRibbon (korektor iterasi 2): tinggi child untuk
+/// PowerShell $childH. Child ABSENT (None, belum terukur /
+/// tidak ditemukan) WAJIB -1, BUKAN 0: 0 berarti "terukur
+/// h=0" dan membuka gate toggle HideRibbon, padahal desain
+/// childH=-1 = belum terukur = jangan toggle buta (toggle
+/// bisa menyembunyikan ribbon yang sebenarnya sehat).
+/// Samakan persis dengan ribbon_restore_plan: toggle hanya
+/// child_h == Some(0).
+pub fn hide_ribbon_gate_child_h(top_mso: Option<(i32, i32, bool)>) -> i32 {
+    top_mso.map(|(h, _, _)| h).unwrap_or(-1)
+}
+
+/// Keputusan tick watchdog ribbon (murni, unit-tested;
+/// korektor iterasi 2). Urutan WAJIB: !visible ditangani
+/// SEBELUM stopped. Bug lama: tick memeriksa STOPPED dulu,
+/// jadi hide saat stopped tidak pernah mengosongkan
+/// was_visible; show berikutnya terlihat "sudah visible"
+/// dan budget/stopped tidak pernah reset — watchdog mati
+/// permanen sesudah satu kali stop + pindah layanan.
+/// Reset (budget baru + stopped dibersihkan pemanggil)
+/// hanya pada transisi hidden->visible yang sungguhan.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WatchdogTick {
+    /// Sedang hidden: was_visible dikosongkan, tidak spawn.
+    Hidden,
+    /// Visible tapi stopped dan bukan transisi baru.
+    Stopped,
+    /// Boleh memeriksa ribbon / spawn reassert. reset=true
+    /// pada transisi hidden->visible (budget segar).
+    Run { reset: bool },
+}
+
+pub fn watchdog_tick_decision(
+    visible: bool,
+    was_visible: bool,
+    stopped: bool,
+) -> (WatchdogTick, bool) {
+    if !visible {
+        // SEBELUM stopped: hide selalu mengosongkan
+        // was_visible supaya show berikut = transisi baru.
+        return (WatchdogTick::Hidden, false);
+    }
+    if !was_visible {
+        return (WatchdogTick::Run { reset: true }, true);
+    }
+    if stopped {
+        return (WatchdogTick::Stopped, true);
+    }
+    (WatchdogTick::Run { reset: false }, true)
 }
 
 /// Window rect to pass to SetWindowPos so the VISIBLE bounds land
@@ -630,6 +732,86 @@ pub mod embed_win {
         orig_map().lock().unwrap().get(&raw).copied().unwrap_or((0, 0))
     }
 
+    /// PID proses pemilik jendela Excel tertempel (diag:
+    /// membedakan instance tertempel dari EXCEL.EXE lain).
+    pub fn excel_pid(raw: isize) -> u32 {
+        let mut pid: u32 = 0;
+        unsafe {
+            GetWindowThreadProcessId(hwnd(raw), Some(&mut pid as *mut u32));
+        }
+        pid
+    }
+
+    /// Jumlah proses EXCEL.EXE berjalan (diag read-only:
+    /// instance kedua yang memegang lock file terlihat di
+    /// sini). Snapshot ToolHelp di-cache 2 detik supaya tick
+    /// monitor 120ms tidak enumerasi proses terus-menerus.
+    pub fn count_excel_processes() -> u32 {
+        fn count_now() -> u32 {
+            use windows::Win32::Foundation::CloseHandle;
+            use windows::Win32::System::Diagnostics::ToolHelp::{
+                CreateToolhelp32Snapshot, Process32FirstW, Process32NextW,
+                PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+            };
+            unsafe {
+                let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+                    return 0;
+                };
+                let mut entry = PROCESSENTRY32W {
+                    dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+                    ..Default::default()
+                };
+                let mut n = 0u32;
+                if Process32FirstW(snap, &mut entry).is_ok() {
+                    loop {
+                        let name: String = entry
+                            .szExeFile
+                            .iter()
+                            .take_while(|c| **c != 0)
+                            .map(|c| *c as u8 as char)
+                            .collect();
+                        if name.eq_ignore_ascii_case("EXCEL.EXE") {
+                            n += 1;
+                        }
+                        if Process32NextW(snap, &mut entry).is_err() {
+                            break;
+                        }
+                    }
+                }
+                let _ = CloseHandle(snap);
+                n
+            }
+        }
+        static CACHE: OnceLock<Mutex<(std::time::Instant, u32)>> = OnceLock::new();
+        let cache = CACHE.get_or_init(|| {
+            Mutex::new((std::time::Instant::now() - std::time::Duration::from_secs(10), 0))
+        });
+        let mut guard = cache.lock().unwrap();
+        if guard.0.elapsed() >= std::time::Duration::from_secs(2) {
+            *guard = (std::time::Instant::now(), count_now());
+        }
+        guard.1
+    }
+
+    /// Tunggu host ribbon MsoCommandBar atas muncul terukur
+    /// (h>=40) sesudah COM open, sebelum glue: Excel yang
+    /// baru Visible bisa belum selesai layout, dan glue ke
+    /// pane sempit di tengah layout adalah variabel yang
+    /// belum pernah dihilangkan. Timeout jujur di diag
+    /// (msoWaitMs/msoTopH), tidak memblokir selamanya.
+    pub fn wait_top_mso(raw: isize, timeout_ms: u64) -> (Option<i32>, u64) {
+        let start = std::time::Instant::now();
+        loop {
+            let rows = child_rows(hwnd(raw));
+            let top_h = top_mso(&rows).map(|(h, _, _)| h);
+            let waited = start.elapsed().as_millis() as u64;
+            if top_h.map(|h| h >= 40).unwrap_or(false) || waited >= timeout_ms {
+                return (top_h, waited);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+
     pub fn window_rect(ex: HWND) -> Option<RECT> {
         unsafe {
             let mut r = RECT::default();
@@ -814,44 +996,22 @@ pub mod embed_win {
             if show && IsZoomed(ex).as_bool() {
                 let _ = ShowWindow(ex, SW_HIDE);
             }
-            // v0.3.10: frame INTACT (see header). Stripping
-            // WS_CAPTION deleted Office's NC ribbon strip; the
-            // v0.3.8 geometry fix then positioned a ribbon that
-            // no longer existed. glued_style also RESTORES the
-            // caption on a window stripped by v0.3.9, so the
-            // ribbon returns on the first tick after upgrade.
-            // v0.3.11 fight inventory: cumulative change counts
-            // from previous ticks; this tick adds its own.
-            let (mut style_changes, mut ex_changes, mut owner_changes, mut corner_applied) =
+            // Style native persis (lihat header): hanya
+            // maximize/minimize dicabut, WS_POPUP/caption/
+            // ex-style (APPWINDOW) tidak disentuh lagi —
+            // deviasi belum A/B terhadap ribbon host h=0.
+            // Fight inventory tetap dicatat.
+            let (mut style_changes, ex_changes, mut owner_changes, corner_applied) =
                 fight_counts(excel);
             let cur = get_long(excel, GWL_STYLE);
             let style_before = cur;
-            let want = super::glued_style(cur);
+            let want = super::glued_style(cur, orig_of(excel).0);
             let style_changed = want != cur;
             if style_changed {
                 set_long(excel, GWL_STYLE, want);
                 style_changes += 1;
             }
-            // Ex-style: strip APPWINDOW only (own taskbar
-            // button). WINDOWEDGE/CLIENTEDGE stay. v0.3.11
-            // anti-fight: if Office keeps re-adding APPWINDOW
-            // (SDI taskbar button), stop stripping after
-            // APPWINDOW_FIGHT_MAX re-strips instead of
-            // FRAMECHANGED-thrashing every 120ms over the
-            // ribbon host; diag counts prove the fight.
-            let ex_strip = WS_EX_APPWINDOW.0 as isize;
-            let cur_ex = get_long(excel, GWL_EXSTYLE);
-            let appwindow_giveup = !super::should_strip_appwindow(ex_changes);
-            let want_ex = if appwindow_giveup {
-                cur_ex
-            } else {
-                cur_ex & !ex_strip
-            };
-            let ex_changed = want_ex != cur_ex;
-            if ex_changed {
-                set_long(excel, GWL_EXSTYLE, want_ex);
-                ex_changes += 1;
-            }
+            let ex_changed = false;
             // B6: set owner only when it changes; re-setting
             // GWLP_HWNDPARENT every 120ms churns z-order.
             let owner_changed = get_long(excel, GWLP_HWNDPARENT) != owner;
@@ -950,18 +1110,12 @@ pub mod embed_win {
                     } else {
                         SWP_HIDEWINDOW
                     };
-                if style_changed || ex_changed {
+                if style_changed {
                     flags |= SWP_FRAMECHANGED;
-                    // Square corners flush with the pane (no DWM
-                    // rounded-corner gap). Best effort.
-                    corner_applied = true;
-                    let corner: i32 = 1; // DWMWCP_DONOTROUND
-                    let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
-                        ex,
-                        windows::Win32::Graphics::Dwm::DWMWA_WINDOW_CORNER_PREFERENCE,
-                        &corner as *const i32 as *const std::ffi::c_void,
-                        4,
-                    );
+                    // DWM corner preference TIDAK disentuh lagi
+                    // (deviasi donotround belum A/B; sudut
+                    // membulat native lebih jujur daripada
+                    // variabel tambahan di host ribbon).
                 }
                 // Insets from the SETTLED pre-move bounds. After a
                 // style strip the frame recalculates on the first
@@ -1207,31 +1361,33 @@ pub mod embed_win {
                 )
             };
             let deviation_line = format!(
-                "deviasiDariNative: popup={} maximize={} minimize={} appwindow={}{} owner={} corner={} noactivate=selalu(SWP_NOACTIVATE+SW_SHOWNOACTIVATE) framechanged={}",
-                if style_now & WS_POPUP.0 != 0 { "ADA" } else { "dibersihkan" },
-                if style_now & WS_MAXIMIZE.0 != 0 { "ADA" } else { "dibersihkan" },
-                if style_now & WS_MINIMIZE.0 != 0 { "ADA" } else { "dibersihkan" },
+                "deviasiDariNative: popup={} maximize={} minimize={} maxbox={} minbox={} appwindow={}(native,dibiarkan) owner={} corner=native noactivate=selalu(SWP_NOACTIVATE+SW_SHOWNOACTIVATE) framechanged={}",
+                if style_now & WS_POPUP.0 != 0 { "ADA(native)" } else { "tidak-ada" },
+                if style_now & WS_MAXIMIZE.0 != 0 { "ADA" } else { "dicabut" },
+                if style_now & WS_MINIMIZE.0 != 0 { "ADA" } else { "dicabut" },
+                if style_now & WS_MAXIMIZEBOX.0 != 0 { "ADA" } else { "dicabut" },
+                if style_now & WS_MINIMIZEBOX.0 != 0 { "ADA" } else { "dicabut" },
                 if (get_long(excel, GWL_EXSTYLE) as u32) & WS_EX_APPWINDOW.0 != 0 {
-                    "ADA(taskbar)"
+                    "ADA"
                 } else {
-                    "dicabut"
-                },
-                if appwindow_giveup {
-                    " appwindowFightMenyerah=1(Office terus menambah, berhenti mencabut)"
-                } else {
-                    ""
+                    "tidak-ada"
                 },
                 if get_long(excel, GWLP_HWNDPARENT) == owner {
                     "Lokana"
                 } else {
                     "BUKAN-Lokana"
                 },
-                if corner_applied { "donotround" } else { "native" },
-                if style_changed || ex_changed { "tick-ini" } else { "tidak" },
+                if style_changed { "tick-ini" } else { "tidak" },
             );
             let fight_line = format!(
-                "glueFight: styleChanges={} exChanges={} ownerChanges={} (naik tiap tick = Office melawan glue, FRAMECHANGED thrash)",
-                style_changes, ex_changes, owner_changes
+                "glueFight: styleChanges={} exChanges={} ownerChanges={} (naik tiap tick = Office melawan glue, FRAMECHANGED thrash)\nexcelPid={} jumlahEXCEL.EXE={} hwndExcel={} hwndOwner={}",
+                style_changes,
+                ex_changes,
+                owner_changes,
+                excel_pid(excel),
+                count_excel_processes(),
+                excel,
+                owner
             );
             let inset_line = match measured_insets {
                 Some((l, t, r, b)) if attempts == 0 => {
@@ -1703,23 +1859,46 @@ mod tests {
     }
 
     #[test]
-    fn glued_style_keeps_and_restores_caption_frame() {
+    fn glued_style_preserves_native_exactly() {
         use super::*;
-        // Normal Excel frame passes through (only state bits go).
+        // Native Excel frame: hanya max/min box dicabut.
         let excel = WS_CAPTION_BIT | WS_THICKFRAME_BIT | WS_SYSMENU_BIT
-            | WS_MINIMIZEBOX_BIT | WS_MAXIMIZEBOX_BIT | 0x1000_0000; // WS_VISIBLE
-        assert_eq!(glued_style(excel), excel);
-        assert_eq!(glued_style(excel | WS_MAXIMIZE_BIT), excel);
-        // v0.3.9 stripped leftover: popup, no caption -> restored.
-        let stripped = WS_POPUP_BIT | 0x1000_0000;
-        let fixed = glued_style(stripped);
-        assert_eq!(fixed & WS_CAPTION_BIT, WS_CAPTION_BIT, "caption restored");
-        assert_eq!(fixed & WS_THICKFRAME_BIT, WS_THICKFRAME_BIT);
-        assert_eq!(fixed & WS_POPUP_BIT, 0, "popup cleared");
-        assert_eq!(fixed & WS_CHILD_BIT, 0);
-        assert_eq!(fixed & 0x1000_0000, 0x1000_0000, "visible kept");
-        // Idempotent: glue ticks must not churn style.
-        assert_eq!(glued_style(fixed), fixed);
+            | WS_MINIMIZEBOX_BIT | WS_MAXIMIZEBOX_BIT | WS_VISIBLE_BIT;
+        let want = glued_style(excel, excel);
+        assert_eq!(want & WS_CAPTION_BIT, WS_CAPTION_BIT, "caption native kept");
+        assert_eq!(want & WS_THICKFRAME_BIT, WS_THICKFRAME_BIT);
+        assert_eq!(want & WS_SYSMENU_BIT, WS_SYSMENU_BIT);
+        assert_eq!(want & WS_MAXIMIZEBOX_BIT, 0, "maxbox dicabut");
+        assert_eq!(want & WS_MINIMIZEBOX_BIT, 0, "minbox dicabut");
+        assert_eq!(want & WS_VISIBLE_BIT, WS_VISIBLE_BIT, "visible dari cur");
+        // WS_POPUP native DIPERTAHANKAN (deviasi cabut popup
+        // v0.3.10 belum A/B terhadap ribbon host h=0).
+        let popup_native = excel | WS_POPUP_BIT;
+        assert_eq!(
+            glued_style(popup_native, popup_native) & WS_POPUP_BIT,
+            WS_POPUP_BIT,
+            "popup native tidak dicabut"
+        );
+        // State maximized/minimized dicabut, bit lain utuh.
+        let other = 0x0000_8000isize; // WS_CLIPCHILDREN-ish bit asing
+        let maxed = excel | WS_MAXIMIZE_BIT | other;
+        let want = glued_style(maxed, excel);
+        assert_eq!(want & WS_MAXIMIZE_BIT, 0);
+        assert_eq!(want & other, other, "bit asing tidak disentuh");
+        // Hidden cur: visible tidak dipaksa dari orig.
+        let hidden = excel & !WS_VISIBLE_BIT;
+        assert_eq!(glued_style(hidden, excel) & WS_VISIBLE_BIT, 0);
+        // Sisa strip versi lama (orig caption ada, cur
+        // kehilangan caption): dipulihkan dari orig.
+        let stripped = WS_POPUP_BIT | WS_VISIBLE_BIT;
+        let fixed = glued_style(stripped, excel);
+        assert_eq!(fixed & WS_CAPTION_BIT, WS_CAPTION_BIT, "caption dipulihkan");
+        assert_eq!(fixed & WS_POPUP_BIT, 0, "popup sisa strip ikut orig");
+        // Orig belum tercatat: cur apa adanya minus max/min.
+        assert_eq!(glued_style(popup_native, 0) & WS_POPUP_BIT, WS_POPUP_BIT);
+        // Idempotent: tick glue tidak churn style.
+        assert_eq!(glued_style(want, excel), want);
+        assert_eq!(glued_style(fixed, excel), fixed);
     }
 
     #[test]
@@ -1765,7 +1944,7 @@ mod tests {
         // Probe throws entirely (all None): restore still runs.
         let plan = ribbon_restore_plan(RibbonProbe {
             height: None, visible: None, minimized: None,
-            hide_ribbon: None, fullscreen: None,
+            hide_ribbon: None, fullscreen: None, child_h: None,
         });
         assert!(plan.show_toolbar && plan.set_visible && plan.clear_fullscreen);
         assert!(plan.settle_reprobe);
@@ -1774,15 +1953,25 @@ mod tests {
         // SHOW.TOOLBAR + Visible tetap jalan, tidak di-gate.
         let plan = ribbon_restore_plan(RibbonProbe {
             height: Some(178), visible: Some(true), minimized: Some(false),
-            hide_ribbon: Some(false), fullscreen: Some(false),
+            hide_ribbon: Some(false), fullscreen: Some(false), child_h: Some(0),
         });
         assert!(plan.show_toolbar && plan.set_visible && plan.settle_reprobe);
         // HideRibbon pressed: toggle it back; minimized too.
         let plan = ribbon_restore_plan(RibbonProbe {
             height: Some(0), visible: Some(false), minimized: Some(true),
-            hide_ribbon: Some(true), fullscreen: Some(true),
+            hide_ribbon: Some(true), fullscreen: Some(true), child_h: Some(0),
         });
         assert!(plan.toggle_hide_ribbon && plan.toggle_minimize);
+        // HideRibbon pressed tapi child terukur sehat/belum
+        // terukur: JANGAN toggle (toggle buta bisa
+        // menyembunyikan ribbon sehat).
+        for child_h in [Some(110), Some(62), None] {
+            let plan = ribbon_restore_plan(RibbonProbe {
+                height: Some(178), visible: Some(true), minimized: Some(false),
+                hide_ribbon: Some(true), fullscreen: Some(false), child_h,
+            });
+            assert!(!plan.toggle_hide_ribbon, "child_h={child_h:?} tidak toggle HideRibbon");
+        }
         assert!(plan.show_toolbar && plan.set_visible && plan.clear_fullscreen);
     }
 
@@ -1807,11 +1996,66 @@ mod tests {
     }
 
     #[test]
-    fn appwindow_fight_gives_up() {
-        use super::{should_strip_appwindow, APPWINDOW_FIGHT_MAX};
-        assert!(should_strip_appwindow(0));
-        assert!(should_strip_appwindow(APPWINDOW_FIGHT_MAX));
-        assert!(!should_strip_appwindow(APPWINDOW_FIGHT_MAX + 1));
+    fn watchdog_stops_when_com_healthy_child_zero() {
+        use super::{com_ribbon_healthy, watchdog_should_stop, RibbonHealth};
+        let sehat = "ribbonHeight=178->178 ribbonVisible=True->True hideRibbon=False->False";
+        assert!(com_ribbon_healthy(sehat));
+        assert!(watchdog_should_stop(sehat, RibbonHealth::Hilang),
+            "COM sehat + child 0 = berhenti spawn");
+        assert!(!watchdog_should_stop(sehat, RibbonHealth::Full));
+        assert!(!watchdog_should_stop(sehat, RibbonHealth::BelumPenuh),
+            "tabs-only masih boleh dicoba pulihkan");
+        let sakit = "ribbonHeight=0->0 ribbonVisible=False->False";
+        assert!(!com_ribbon_healthy(sakit));
+        assert!(!watchdog_should_stop(sakit, RibbonHealth::Hilang),
+            "COM sakit = restore masih masuk akal");
+        assert!(!com_ribbon_healthy("attach=gagal restore TIDAK diterapkan"));
+        assert!(!com_ribbon_healthy("ribbonHeight=?->? ribbonVisible=?->?"));
+    }
+
+    #[test]
+    fn hide_ribbon_gate_absent_is_minus_one_not_zero() {
+        use super::hide_ribbon_gate_child_h;
+        // Korektor iterasi 2: absent None JANGAN jadi h0 —
+        // h0 membuka gate toggle HideRibbon, padahal desain
+        // childH=-1 = belum terukur = jangan toggle buta.
+        assert_eq!(hide_ribbon_gate_child_h(None), -1, "absent = -1 belum terukur");
+        assert_eq!(hide_ribbon_gate_child_h(Some((0, 1200, true))), 0,
+            "terukur h=0 membuka gate");
+        assert_eq!(hide_ribbon_gate_child_h(Some((110, 1200, true))), 110);
+        assert_eq!(hide_ribbon_gate_child_h(Some((62, 1200, false))), 62);
+    }
+
+    #[test]
+    fn watchdog_stop_resets_on_hide_then_visible() {
+        use super::{watchdog_tick_decision, WatchdogTick};
+        // Skenario veto persis: watchdog stopped saat visible,
+        // user pindah layanan (hide), lalu kembali (visible).
+        // Hide WAJIB mengosongkan was_visible walau stopped,
+        // show berikut WAJIB reset budget + bersihkan stopped.
+        let (tick, was) = watchdog_tick_decision(false, true, true);
+        assert_eq!(tick, WatchdogTick::Hidden, "hide ditangani sebelum stopped");
+        assert!(!was, "hide mengosongkan was_visible walau stopped");
+        let (tick, was) = watchdog_tick_decision(true, was, true);
+        assert_eq!(tick, WatchdogTick::Run { reset: true },
+            "hide->visible sesudah stop = reset, bukan stopped permanen");
+        assert!(was);
+        // Visible terus + stopped (tanpa hide di tengah):
+        // tetap stopped, tidak reset diam-diam tiap tick.
+        let (tick, was) = watchdog_tick_decision(true, true, true);
+        assert_eq!(tick, WatchdogTick::Stopped);
+        assert!(was);
+        // Visible normal: run tanpa reset; transisi pertama
+        // dari hidden: run dengan reset.
+        assert_eq!(watchdog_tick_decision(true, true, false),
+            (WatchdogTick::Run { reset: false }, true));
+        assert_eq!(watchdog_tick_decision(true, false, false),
+            (WatchdogTick::Run { reset: true }, true));
+        // Hidden berulang idempotent.
+        assert_eq!(watchdog_tick_decision(false, false, true),
+            (WatchdogTick::Hidden, false));
+        assert_eq!(watchdog_tick_decision(false, false, false),
+            (WatchdogTick::Hidden, false));
     }
 
     #[test]
