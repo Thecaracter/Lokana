@@ -97,9 +97,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.10");
-assert.equal(tauriConf.version, "0.3.10");
-assert.ok(cargoToml.includes('version = "0.3.10"'));
+assert.equal(pkg.version, "0.3.11");
+assert.equal(tauriConf.version, "0.3.11");
+assert.ok(cargoToml.includes('version = "0.3.11"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -641,9 +641,9 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "COM ribbon Height probe before/after");
   assert.ok(wsRs.includes('SHOW.TOOLBAR("Ribbon",True)'),
     "COM restores auto-hidden ribbon");
-  assert.ok(wsRs.includes("ribbonErr=[") && wsRs.includes("heightErr=["),
+  assert.ok(wsRs.includes("ribbonErr=[") && wsRs.includes("wbErr=["),
     "COM errors verbatim in diag, not swallowed");
-  assert.ok(wsRs.includes("excel_com_ribbon_reassert") && wsRs.includes("ribbonHeightPascaGlue="),
+  assert.ok(wsRs.includes("excel_com_ribbon_reassert"),
     "COM reassert after glue");
   assert.ok(harness2.includes("caption KEPT") && harness2.includes("caption strip collapses"),
     "harness NC collapses without caption, glue restores");
@@ -674,4 +674,47 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(js.includes("Klik Coba lagi. (Screenshot baris ini"),
     "login failure error screenshot-able with retry");
   console.log("v0.3.10 Muse mode routing tests OK");
+}
+
+// v0.3.11 ribbon tetap 0 + veto korektor: restore ungated,
+// instance persis, watchdog, verdict MsoCommandBar
+{
+  assert.ok(!wsRs.includes("if ($ribbonH -is [int] -and $ribbonH -lt 40)"),
+    "restore tidak lagi ter-gate Height<40");
+  assert.ok(!wsRs.includes("if ($h -is [int] -and $h -lt 40)"),
+    "reassert tidak lagi ter-gate Height<40");
+  assert.ok(wsRs.includes("Restore-LokanaRibbon") && wsRs.includes("UNGATED restore"),
+    "shared ungated ribbon restore");
+  assert.ok(wsRs.includes("GetPressedMso('HideRibbon')") && wsRs.includes("ExecuteMso('HideRibbon')"),
+    "HideRibbon probe + toggle hanya bila pressed");
+  assert.ok(wsRs.includes("RibbonDisplayOptionsShowTabsAndCommands"),
+    "display-options probe");
+  assert.ok(wsRs.includes("Start-Sleep -Milliseconds 400") && wsRs.includes("settleMs=400"),
+    "settle re-probe sesudah restore");
+  assert.ok(wsRs.includes("AccessibleObjectFromWindow") && wsRs.includes("nativeOM"),
+    "reassert instance persis via EXCEL7 nativeOM");
+  assert.ok(wsRs.includes("restore TIDAK diterapkan (instance lain, bukan sukses)"),
+    "wrong-instance bukan sukses");
+  assert.ok(wsRs.includes("protectedViewWindows=") && wsRs.includes("wbReadOnly="),
+    "ProtectedView + ReadOnly diagnosis");
+  assert.ok(wsRs.includes("registryExcelOptions=") && wsRs.includes("probe read-only"),
+    "registry ribbon state probe read-only");
+  assert.ok(wsRs.includes("ribbon_watchdog_tick") && wsRs.includes("ribbon_reassert_due"),
+    "ribbon watchdog di monitor");
+  assert.ok(wsRs.includes("RIBBON HILANG (tab File/Home/Insert tidak ada)"),
+    "status verdict gagal bila ribbon hilang");
+  assert.ok(glueRs.includes("ribbon_health") && glueRs.includes("RIBBON: OK penuh")
+    && glueRs.includes("h>=100"), "verdict dari MsoCommandBar atas h>=100");
+  assert.ok(glueRs.includes("fit: TIDAK TERVERIFIKASI"),
+    "fit tak terverifikasi bila ribbon 0");
+  assert.ok(glueRs.includes("orig_style native:") && glueRs.includes("deviasiDariNative:")
+    && glueRs.includes("glueFight:"), "diag orig/deviasi/fight");
+  assert.ok(glueRs.includes("restore_never_gated_on_height_probe")
+    && glueRs.includes("wrong_instance_reassert_is_failure")
+    && glueRs.includes("fit_unverified_while_ribbon_zero"),
+    "unit test veto: probe-throw/Height-sehat/HideRibbon/wrong-instance/fit");
+  assert.ok(harness2.includes("RIBBON: OK penuh") && harness2.includes("MsoCommandBar"),
+    "harness dummy MsoCommandBar + verdict");
+  assert.ok(existsSync("docs/REVIEW-v0.3.11.md") && existsSync("docs/RELEASE-NOTES-v0.3.11.md"));
+  console.log("v0.3.11 ribbon ungated/watchdog tests OK");
 }

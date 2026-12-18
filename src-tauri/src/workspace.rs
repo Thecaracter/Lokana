@@ -19,7 +19,10 @@ use std::sync::{Mutex, OnceLock};
 use std::path::{Component, Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
-use crate::embed_glue::{apply_hide, apply_resize, monitor_tick, EmbedRect, EmbedState, TickOutcome};
+use crate::embed_glue::{
+    apply_hide, apply_resize, monitor_tick, ribbon_reassert_due, EmbedRect, EmbedState,
+    RibbonHealth, TickOutcome,
+};
 #[cfg(target_os = "windows")]
 use crate::embed_glue::embed_win;
 
@@ -1371,11 +1374,124 @@ fn embed_status_of(st: &Option<EmbedState>) -> ExcelEmbedStatus {
             path: s.path.clone(),
             detail: "Membuka Excel di dalam Lokana…".into(),
         },
-        Some(s) => ExcelEmbedStatus { embedded: true, visible: s.visible, path: s.path.clone(),
-            detail: "Terbuka di dalam Lokana.".into() },
+        Some(s) => ExcelEmbedStatus {
+            embedded: true,
+            visible: s.visible,
+            path: s.path.clone(),
+            // v0.3.11 veto syarat sukses: ribbon host 0/belum
+            // penuh = verdict GAGAL yang terlihat, bukan
+            // "terbuka" hijau. Watchdog monitor tetap mencoba
+            // restore; Excel tidak ditutup paksa (workbook
+            // pengguna tidak dikorbankan untuk verdict).
+            detail: if s.diag.contains("RIBBON: HILANG") {
+                "Excel tertempel tapi RIBBON HILANG (tab File/Home/Insert tidak ada). Watchdog mencoba memulihkan; buka Detail teknis dan kirim screenshot-nya.".into()
+            } else if s.diag.contains("RIBBON: BELUM PENUH") {
+                "Excel tertempel tapi ribbon BELUM PENUH (tabs-only/minimized). Watchdog mencoba memulihkan; lihat Detail teknis.".into()
+            } else {
+                "Terbuka di dalam Lokana.".into()
+            },
+        },
         None => ExcelEmbedStatus { embedded: false, visible: false, path: String::new(),
             detail: "Belum ditempel di Lokana. Klik coba lagi.".into() },
     }
+}
+
+/// v0.3.11 ribbon watchdog state (corrector veto): monitor
+/// re-checks ribbon health every tick (covers resize, panel
+/// open/close/drag, service switch back) and reasserts COM
+/// restore throttled/capped (embed_glue::ribbon_reassert_due).
+/// Attempts reset on open and on hidden->visible transition.
+#[cfg(target_os = "windows")]
+static RIBBON_ATTEMPTS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+#[cfg(target_os = "windows")]
+static RIBBON_LAST_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+#[cfg(target_os = "windows")]
+static RIBBON_INFLIGHT: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+#[cfg(target_os = "windows")]
+static RIBBON_WAS_VISIBLE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(target_os = "windows")]
+fn ribbon_watchdog_reset() {
+    use std::sync::atomic::Ordering;
+    RIBBON_ATTEMPTS.store(0, Ordering::SeqCst);
+    RIBBON_LAST_MS.store(now_ms(), Ordering::SeqCst);
+    RIBBON_WAS_VISIBLE.store(true, Ordering::SeqCst);
+}
+
+#[cfg(target_os = "windows")]
+fn ribbon_watchdog_tick(excel_hwnd: isize) {
+    use std::sync::atomic::Ordering;
+    let (visible, opening, open_id) = {
+        let guard = embed_state().lock().unwrap();
+        match guard.as_ref() {
+            Some(st) if st.excel_hwnd == excel_hwnd => (st.visible, st.opening, st.open_id),
+            _ => return,
+        }
+    };
+    if opening {
+        return;
+    }
+    if visible && !RIBBON_WAS_VISIBLE.swap(true, Ordering::SeqCst) {
+        // Service switch back / panel reopen: fresh budget.
+        RIBBON_ATTEMPTS.store(0, Ordering::SeqCst);
+        RIBBON_LAST_MS.store(0, Ordering::SeqCst);
+    }
+    if !visible {
+        RIBBON_WAS_VISIBLE.store(false, Ordering::SeqCst);
+        return;
+    }
+    if RIBBON_INFLIGHT.load(Ordering::SeqCst) {
+        return;
+    }
+    let (health, _top) = embed_win::ribbon_health_of(excel_hwnd);
+    if health == RibbonHealth::Full {
+        return;
+    }
+    let attempts = RIBBON_ATTEMPTS.load(Ordering::SeqCst);
+    if !ribbon_reassert_due(
+        health,
+        attempts,
+        RIBBON_LAST_MS.load(Ordering::SeqCst),
+        now_ms(),
+    ) {
+        return;
+    }
+    RIBBON_INFLIGHT.store(true, Ordering::SeqCst);
+    RIBBON_ATTEMPTS.store(attempts + 1, Ordering::SeqCst);
+    RIBBON_LAST_MS.store(now_ms(), Ordering::SeqCst);
+    std::thread::spawn(move || {
+        let result = excel_com_ribbon_reassert(excel_hwnd);
+        let mut guard = embed_state().lock().unwrap();
+        if let Some(st) = guard.as_mut() {
+            // Never resurrect hidden/switched Excel: only
+            // append diag + re-glue if still the same visible
+            // embed; COM restore itself does not show Excel.
+            if st.excel_hwnd == excel_hwnd && st.open_id == open_id {
+                st.com_diag = format!(
+                    "{} | watchdog#{} {}",
+                    st.com_diag,
+                    attempts + 1,
+                    result
+                );
+                let show = st.visible && embed_win::owner_usable(st.owner_hwnd);
+                st.diag = embed_win::glue(
+                    st.excel_hwnd,
+                    st.owner_hwnd,
+                    st.rect,
+                    show,
+                    st.gen,
+                    true,
+                );
+                st.diag_hidden = !show;
+                if !st.com_diag.is_empty() {
+                    st.diag = format!("{}\nCOM: {}", st.diag, st.com_diag);
+                }
+            }
+        }
+        RIBBON_INFLIGHT.store(false, Ordering::SeqCst);
+    });
 }
 
 fn embed_monitor(app: AppHandle, excel_hwnd: isize) {
@@ -1388,7 +1504,10 @@ fn embed_monitor(app: AppHandle, excel_hwnd: isize) {
         // glue-outside-lock could resurrect hidden Excel and
         // enforce a stale rect/diag after a resize.
         match monitor_tick(embed_state(), excel_hwnd) {
-            TickOutcome::Running => {}
+            TickOutcome::Running => {
+                #[cfg(target_os = "windows")]
+                ribbon_watchdog_tick(excel_hwnd);
+            }
             TickOutcome::Gone => return,
             TickOutcome::Closed(path) => {
                 use tauri::Emitter;
@@ -1404,6 +1523,74 @@ fn next_open_id() -> u64 {
     NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
 }
 
+/// v0.3.11 shared PowerShell ribbon restore/probe snippet
+/// (corrector veto). Pure-logic mirror: embed_glue::
+/// ribbon_restore_plan (unit-tested: probe-throw, Height
+/// sehat rect 0, HideRibbon). Restore is NEVER gated on the
+/// Height probe; toggles only when probed pressed (ExecuteMso
+/// toggles); settle 400ms then re-probe so diag shows the
+/// settled state, not a mid-layout read. Display-options:
+/// probe the ShowTabsAndCommands candidate id — execute only
+/// when the probe succeeds and reports not-selected (invalid
+/// id throws, verbatim in ribbonErr, never executed blind).
+/// Registry/officeUI probe is READ-ONLY: user registry is
+/// never modified or deleted by Lokana.
+#[cfg(target_os = "windows")]
+const RIBBON_PS: &str = r#"
+function Restore-LokanaRibbon($excel) {
+  $errs = @()
+  $h0 = try { [int]$excel.CommandBars.Item('Ribbon').Height } catch { $errs += "height0:$($_.Exception.Message)"; '?' }
+  $v0 = try { [bool]$excel.CommandBars.Item('Ribbon').Visible } catch { $errs += "visible0:$($_.Exception.Message)"; '?' }
+  $m0 = try { [bool]$excel.CommandBars.GetPressedMso('MinimizeRibbon') } catch { $errs += "min0:$($_.Exception.Message)"; '?' }
+  $hide0 = try { [bool]$excel.CommandBars.GetPressedMso('HideRibbon') } catch { $errs += "hideRibbon0:$($_.Exception.Message)"; '?' }
+  $f0 = try { [bool]$excel.DisplayFullScreen } catch { $errs += "fs0:$($_.Exception.Message)"; '?' }
+  $disp0 = try { [bool]$excel.CommandBars.GetPressedMso('RibbonDisplayOptionsShowTabsAndCommands') } catch { $errs += "displayOptions0:$($_.Exception.Message)"; '?' }
+  # UNGATED restore (veto): jalan apa pun hasil probe di atas.
+  try { $excel.DisplayFullScreen = $false } catch { $errs += "fsSet:$($_.Exception.Message)" }
+  $showRet = try { $excel.ExecuteExcel4Macro('SHOW.TOOLBAR("Ribbon",True)') } catch { $errs += "showToolbar:$($_.Exception.Message)"; '?' }
+  try { $excel.CommandBars.Item('Ribbon').Visible = $true } catch { $errs += "visibleSet:$($_.Exception.Message)" }
+  if ($hide0 -eq $true) { try { $excel.CommandBars.ExecuteMso('HideRibbon') } catch { $errs += "hideRibbonToggle:$($_.Exception.Message)" } }
+  if ($m0 -eq $true) { try { $excel.CommandBars.ExecuteMso('MinimizeRibbon') } catch { $errs += "unminimize:$($_.Exception.Message)" } }
+  if ($disp0 -eq $false) { try { $excel.CommandBars.ExecuteMso('RibbonDisplayOptionsShowTabsAndCommands') } catch { $errs += "displayOptionsSet:$($_.Exception.Message)" } }
+  Start-Sleep -Milliseconds 400
+  $h1 = try { [int]$excel.CommandBars.Item('Ribbon').Height } catch { $errs += "height1:$($_.Exception.Message)"; '?' }
+  $v1 = try { [bool]$excel.CommandBars.Item('Ribbon').Visible } catch { $errs += "visible1:$($_.Exception.Message)"; '?' }
+  $m1 = try { [bool]$excel.CommandBars.GetPressedMso('MinimizeRibbon') } catch { $errs += "min1:$($_.Exception.Message)"; '?' }
+  $hide1 = try { [bool]$excel.CommandBars.GetPressedMso('HideRibbon') } catch { $errs += "hideRibbon1:$($_.Exception.Message)"; '?' }
+  $f1 = try { [bool]$excel.DisplayFullScreen } catch { $errs += "fs1:$($_.Exception.Message)"; '?' }
+  $errText = (($errs -join '; ') -replace '[|\r\n]', ' ')
+  return ("ribbonHeight={0}->{1} ribbonVisible={2}->{3} ribbonMinimized={4}->{5} hideRibbon={6}->{7} fullscreen={8}->{9} displayOptionsShowTabsCmd={10} showToolbarRet={11} settleMs=400 ribbonErr=[{12}]" -f $h0, $h1, $v0, $v1, $m0, $m1, $hide0, $hide1, $f0, $f1, $disp0, $showRet, $errText)
+}
+function Get-LokanaWorkbookDiag($excel) {
+  $errs = @()
+  $pv = try { [int]$excel.ProtectedViewWindows.Count } catch { $errs += "protectedView:$($_.Exception.Message)"; '?' }
+  $ro = try { [bool]$excel.ActiveWorkbook.ReadOnly } catch { $errs += "readOnly:$($_.Exception.Message)"; '?' }
+  $ror = try { [bool]$excel.ActiveWorkbook.ReadOnlyRecommended } catch { $errs += "readOnlyRecommended:$($_.Exception.Message)"; '?' }
+  $wbName = try { $excel.ActiveWorkbook.Name } catch { $errs += "wbName:$($_.Exception.Message)"; '?' }
+  $winCount = try { [int]$excel.Windows.Count } catch { $errs += "windows:$($_.Exception.Message)"; '?' }
+  $wbCount = try { [int]$excel.Workbooks.Count } catch { $errs += "workbooks:$($_.Exception.Message)"; '?' }
+  $errText = (($errs -join '; ') -replace '[|\r\n]', ' ')
+  return ("protectedViewWindows={0} wbReadOnly={1} wbReadOnlyRecommended={2} activeWorkbook=[{3}] windows={4} workbooks={5} wbErr=[{6}]" -f $pv, $ro, $ror, $wbName, $winCount, $wbCount, $errText)
+}
+function Get-LokanaRibbonRegistry($excel) {
+  try {
+    $ver = $excel.Version
+    $opt = "HKCU:\Software\Microsoft\Office\$ver\Excel\Options"
+    $names = @()
+    if (Test-Path $opt) {
+      $names = @((Get-ItemProperty $opt).PSObject.Properties.Name | Where-Object { $_ -match 'Ribbon|Toolbar|QAT|XML|FullScreen' })
+    }
+    $ui1 = Join-Path $env:APPDATA 'Microsoft\Excel\Excel.officeUI'
+    $ui2 = Join-Path $env:LOCALAPPDATA 'Microsoft\Office\Excel.officeUI'
+    $s1 = if (Test-Path $ui1) { (Get-Item $ui1).Length } else { 'absent' }
+    $s2 = if (Test-Path $ui2) { (Get-Item $ui2).Length } else { 'absent' }
+    return ("registryExcelOptions=[{0}] ribbonishValues=[{1}] officeUI_roamingBytes={2} officeUI_localBytes={3} (probe read-only, registry tidak diubah)" -f $opt, ($names -join ','), $s1, $s2)
+  } catch {
+    return ("registryProbeErr=[{0}]" -f ($_.Exception.Message -replace '[|\r\n]', ' '))
+  }
+}
+"#;
+
 /// COM open + WindowState assertion, shared by first open and
 /// same-file reopen (iterasi 2 B7: reopen reasserts app
 /// xlNormal + workbook xlMaximized instead of early-returning,
@@ -1415,7 +1602,7 @@ fn next_open_id() -> u64 {
 /// so and the glued hwnd stays authoritative for glue.
 #[cfg(target_os = "windows")]
 fn excel_com_open(target: &Path) -> Result<(isize, String), String> {
-    let script = r#"
+    let script = format!("{}\n{}", RIBBON_PS, r#"
 $ErrorActionPreference = 'Stop'
 $excel = New-Object -ComObject Excel.Application
 # v0.2.1 root cause: without UserControl, Excel created by automation
@@ -1432,49 +1619,24 @@ try { $excel.Interactive = $true } catch {}
 # the frame instead of filling the pane.
 try { $excel.WindowState = -4143 } catch {}
 try { $wb.Windows.Item(1).WindowState = -4137 } catch {}
-# v0.3.8 ribbon un-minimize + v0.3.10 exact errors: a minimized
-# ribbon persisted in the Excel profile shows only tabs above
-# the Name Box. GetPressedMso('MinimizeRibbon') is the probe;
-# ExecuteMso TOGGLES, so only execute when pressed. v0.3.9
-# swallowed every COM error in catch {} / '?', so a silently
-# failing probe was indistinguishable from a healthy ribbon;
-# now the exact exception message lands in Detail teknis.
-# NOTE order: this COM runs BEFORE glue; the post-glue proof is
-# the glue diag (client_top_inset + style flags + ribbon
-# verdict), because v0.3.9's caption strip after this probe is
-# what deleted the ribbon on Papah's PC.
-$fsBefore = try { [bool]$excel.DisplayFullScreen } catch { '?' }
-$fsErr = ''
-try { $excel.DisplayFullScreen = $false } catch { $fsErr = $_.Exception.Message }
-$fsAfter = try { [bool]$excel.DisplayFullScreen } catch { '?' }
-$ribbonErr = ''
-$ribbonMin = try { [bool]$excel.CommandBars.GetPressedMso('MinimizeRibbon') } catch { $ribbonErr = $_.Exception.Message; '?' }
-if ($ribbonMin -eq $true) { try { $excel.CommandBars.ExecuteMso('MinimizeRibbon') } catch { $ribbonErr = $_.Exception.Message } }
-$ribbonAfter = try { [bool]$excel.CommandBars.GetPressedMso('MinimizeRibbon') } catch { if (-not $ribbonErr) { $ribbonErr = $_.Exception.Message }; '?' }
-# v0.3.10 veto B3: screenshot Papah TANPA tab sama sekali =
-# ribbon height 0 / auto-hide collapse, bukan minimized
-# (minimized masih menyisakan tab). MinimizeRibbon toggle saja
-# tidak memulihkan auto-hide. Probe yang benar:
-# CommandBars('Ribbon').Height (full ~178, tabs-only ~78,
-# auto-hide ~0) dan pulihkan lewat SHOW.TOOLBAR('Ribbon',True)
-# + CommandBars('Ribbon').Visible. Semua error verbatim.
-$heightErr = ''
-$ribbonH = try { [int]$excel.CommandBars.Item('Ribbon').Height } catch { $heightErr = $_.Exception.Message; '?' }
-if ($ribbonH -is [int] -and $ribbonH -lt 40) {
-  try { [void]$excel.ExecuteExcel4Macro('SHOW.TOOLBAR("Ribbon",True)') } catch { $heightErr = $_.Exception.Message }
-  try { $excel.CommandBars.Item('Ribbon').Visible = $true } catch { if (-not $heightErr) { $heightErr = $_.Exception.Message } }
-}
-$ribbonHAfter = try { [int]$excel.CommandBars.Item('Ribbon').Height } catch { if (-not $heightErr) { $heightErr = $_.Exception.Message }; '?' }
-$ribbonErr = ($ribbonErr -replace '[|\r\n]', ' ')
-$fsErr = ($fsErr -replace '[|\r\n]', ' ')
-$heightErr = ($heightErr -replace '[|\r\n]', ' ')
+# v0.3.11 ribbon restore (corrector veto): UNGATED. v0.3.10
+# gated SHOW.TOOLBAR+Visible on COM Height<40; Papah v0.3.10
+# title bar tampil tapi ribbon tetap 0 — Height is the logical
+# command-bar height, not the measured MsoCommandBar child
+# rect, so nominal Height / throwing probe skipped restore
+# exactly when the host child was 0. Restore-LokanaRibbon
+# (shared snippet below) always runs SHOW.TOOLBAR + Visible +
+# fullscreen-off, toggles MinimizeRibbon/HideRibbon only when
+# probed pressed, probes display-options, then settle
+# re-probes. Every step error verbatim, never first-only.
+$ribbonDiag = Restore-LokanaRibbon $excel
+$wbDiag = Get-LokanaWorkbookDiag $excel
+$regDiag = Get-LokanaRibbonRegistry $excel
 $appState = try { $excel.WindowState } catch { '?' }
 $wbState = try { $wb.Windows.Item(1).WindowState } catch { '?' }
-$winCount = try { $excel.Windows.Count } catch { '?' }
-$wbCount = try { $excel.Workbooks.Count } catch { '?' }
-Write-Output ("{0}|{1}|appWindowState={2} wbWindowState={3} windows={4} workbooks={5} ribbonMinimized={6}->{7} ribbonErr=[{8}] fullscreen={9}->{10} fsErr=[{11}] ribbonHeight={12}->{13} heightErr=[{14}]" -f $excel.Hwnd, $excel.Version, $appState, $wbState, $winCount, $wbCount, $ribbonMin, $ribbonAfter, $ribbonErr, $fsBefore, $fsAfter, $fsErr, $ribbonH, $ribbonHAfter, $heightErr)
-"#;
-    let out = excel_com_powershell(script, &[
+Write-Output ("{0}|{1}|appWindowState={2} wbWindowState={3} {4} {5} {6}" -f $excel.Hwnd, $excel.Version, $appState, $wbState, $ribbonDiag, $wbDiag, $regDiag)
+"#);
+    let out = excel_com_powershell(&script, &[
         ("LOKANA_XL_PATH", target.to_string_lossy().to_string()),
     ]).map_err(|e| format!("Excel asli gagal dibuka di dalam Lokana ({e}). "))?;
     let hwnd_raw: isize = out.split('|').next().and_then(|v| v.trim().parse().ok())
@@ -1486,41 +1648,71 @@ Write-Output ("{0}|{1}|appWindowState={2} wbWindowState={3} windows={4} workbook
     Ok((hwnd_raw, com_diag))
 }
 
-/// Veto B5: COM ribbon restore ran BEFORE glue, and the monitor
-/// only glues — nothing reasserted the ribbon after the style
-/// step. This probe attaches to the running Excel AFTER the
-/// first glue, re-runs the auto-hide/minimized restore, and
-/// reports Height before->after with verbatim errors, so Detail
-/// teknis proves the ribbon state in the glued window, not in
-/// the pre-glue window. Best-effort: a failed attach is reported
-/// in diag, never blocks the embed.
+/// v0.3.11 reassert (corrector veto): attach to the EXACT
+/// glued instance, activate its window/workbook, ungated
+/// restore + settle re-probe. v0.3.10 used GetActiveObject
+/// (oldest ROT instance) and only noted a mismatch while
+/// restoring the wrong Excel. Now: AccessibleObjectFromWindow
+/// OBJID_NATIVEOM on the EXCEL7 child of the glued hwnd gives
+/// that instance's Window object; GetActiveObject is fallback
+/// only, and a hwnd mismatch SKIPS restore and reports failure
+/// (wrong-instance is never success). Runs after glue (open
+/// completion) and from the monitor ribbon watchdog.
 #[cfg(target_os = "windows")]
 fn excel_com_ribbon_reassert(expect_hwnd: isize) -> String {
-    let script = r#"
+    let excel7 = embed_win::excel7_child(expect_hwnd);
+    let body = r#"
 $ErrorActionPreference = 'Stop'
-$excel = [Runtime.InteropServices.Marshal]::GetActiveObject('Excel.Application')
-$err = ''
-$h = try { [int]$excel.CommandBars.Item('Ribbon').Height } catch { $err = $_.Exception.Message; '?' }
-$min = try { [bool]$excel.CommandBars.GetPressedMso('MinimizeRibbon') } catch { if (-not $err) { $err = $_.Exception.Message }; '?' }
-if ($min -eq $true) { try { $excel.CommandBars.ExecuteMso('MinimizeRibbon') } catch { if (-not $err) { $err = $_.Exception.Message } } }
-if ($h -is [int] -and $h -lt 40) {
-  try { [void]$excel.ExecuteExcel4Macro('SHOW.TOOLBAR("Ribbon",True)') } catch { if (-not $err) { $err = $_.Exception.Message } }
-  try { $excel.CommandBars.Item('Ribbon').Visible = $true } catch { if (-not $err) { $err = $_.Exception.Message } }
+$attach = 'gagal'; $excel = $null; $win = $null; $attachErr = ''
+$excel7 = [IntPtr][int64]$env:LOKANA_XL_EXCEL7
+if ($excel7 -ne [IntPtr]::Zero) {
+  try {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class LokanaOleacc {
+  [DllImport("oleacc.dll")]
+  public static extern int AccessibleObjectFromWindow(IntPtr hwnd, uint dwObjectID, ref Guid riid, [MarshalAs(UnmanagedType.IDispatch)] out object ppvObject);
 }
-try { $excel.DisplayFullScreen = $false } catch { if (-not $err) { $err = $_.Exception.Message } }
-$h2 = try { [int]$excel.CommandBars.Item('Ribbon').Height } catch { if (-not $err) { $err = $_.Exception.Message }; '?' }
-$err = ($err -replace '[|\r\n]', ' ')
-Write-Output ("hwndCOM={0} ribbonHeightPascaGlue={1}->{2} minimizedPascaGlue={3} err=[{4}]" -f $excel.Hwnd, $h, $h2, $min, $err)
+'@
+    $iid = [Guid]'{00020400-0000-0000-C000-000000000046}'
+    $obj = $null
+    $hr = [LokanaOleacc]::AccessibleObjectFromWindow($excel7, [uint32]4294967280, [ref]$iid, [ref]$obj)
+    if ($hr -eq 0 -and $null -ne $obj) { $win = $obj; $excel = $obj.Application; $attach = 'nativeOM' }
+    else { $attachErr = "nativeOM hr=$hr objNull=$($null -eq $obj)" }
+  } catch { $attachErr = "nativeOM:$($_.Exception.Message)" }
+} else { $attachErr = 'nativeOM:EXCEL7 child tidak ditemukan' }
+if ($null -eq $excel) {
+  try { $excel = [Runtime.InteropServices.Marshal]::GetActiveObject('Excel.Application'); $attach = 'rot' }
+  catch { $attachErr = "$attachErr rot:$($_.Exception.Message)" }
+}
+$attachErr = ($attachErr -replace '[|\r\n]', ' ')
+if ($null -eq $excel) {
+  Write-Output ("attach=gagal hwndTertempel={0} excel7={1} restore TIDAK diterapkan attachErr=[{2}]" -f $env:LOKANA_XL_HWND, $env:LOKANA_XL_EXCEL7, $attachErr)
+  exit 0
+}
+$hwndCOM = try { [int64]$excel.Hwnd } catch { 0 }
+if ($hwndCOM -ne [int64]$env:LOKANA_XL_HWND) {
+  Write-Output ("attach={0}-beda hwndCOM={1} hwndTertempel={2} restore TIDAK diterapkan (instance lain, bukan sukses) attachErr=[{3}]" -f $attach, $hwndCOM, $env:LOKANA_XL_HWND, $attachErr)
+  exit 0
+}
+$actErr = ''
+try { if ($null -ne $win) { $win.Activate() } else { $excel.ActiveWindow.Activate() } } catch { $actErr = "windowActivate:$($_.Exception.Message)" }
+try { if ($null -ne $excel.ActiveWorkbook) { $excel.ActiveWorkbook.Activate() } } catch { $actErr = "$actErr wbActivate:$($_.Exception.Message)" }
+$actErr = ($actErr -replace '[|\r\n]', ' ')
+$ribbonDiag = Restore-LokanaRibbon $excel
+$wbDiag = Get-LokanaWorkbookDiag $excel
+Write-Output ("attach={0} hwndCOM={1} hwndTertempel={2} excel7={3} activateErr=[{4}] {5} {6} attachErr=[{7}]" -f $attach, $hwndCOM, $env:LOKANA_XL_HWND, $env:LOKANA_XL_EXCEL7, $actErr, $ribbonDiag, $wbDiag, $attachErr)
 "#;
-    match excel_com_powershell(script, &[]) {
-        Ok(out) => {
-            let out = out.trim().to_string();
-            if out.contains(&format!("hwndCOM={expect_hwnd}")) {
-                out
-            } else {
-                format!("{out} (hwnd tertempel={expect_hwnd}, instance bisa beda)")
-            }
-        }
+    let script = format!("{}\n{}", RIBBON_PS, body);
+    match excel_com_powershell(
+        &script,
+        &[
+            ("LOKANA_XL_HWND", expect_hwnd.to_string()),
+            ("LOKANA_XL_EXCEL7", excel7.to_string()),
+        ],
+    ) {
+        Ok(out) => out.trim().to_string(),
         Err(e) => format!("reassert pasca-glue gagal: {e}"),
     }
 }
@@ -1699,6 +1891,8 @@ pub fn xl_excel_embed_open(
                     com_diag
                 };
             }
+            // v0.3.11: native orig_style for diag inventory.
+            embed_win::set_orig(st.excel_hwnd, st.orig_style, st.orig_ex_style);
             // Glue with the LATEST recorded rect/visible: a hide
             // during COM means show=false here, no focus, Excel
             // does not tembus.
@@ -1779,6 +1973,7 @@ pub fn xl_excel_embed_open(
             return Err("Jendela Excel asli tertutup/tidak terlihat sesaat setelah dibuka di dalam Lokana. Pastikan Microsoft Excel terpasang dan tidak ada dialog Excel (recovery/macro/aktivasi) yang menunggu.".into());
         }
         if spawn_monitor {
+            ribbon_watchdog_reset();
             embed_monitor(app.clone(), hwnd_raw);
         }
         if focus_hwnd != 0 {

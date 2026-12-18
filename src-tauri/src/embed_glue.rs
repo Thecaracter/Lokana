@@ -1,4 +1,28 @@
-// Lokana v0.3.10: rect glue for the real Microsoft Excel window.
+// Lokana v0.3.11: rect glue for the real Microsoft Excel window.
+//
+// v0.3.11 RIBBON STILL 0 (Papah's PC v0.3.10: Excel title bar
+// VISIBLE, then straight to Name Box, no File/Home/Insert, sheet
+// tabs visible): caption restore worked, so v0.3.10's root cause
+// was necessary but NOT sufficient. Title bar present + tabs
+// absent = ribbon host height 0 / Visible=false / HideRibbon /
+// auto-hide display option, not geometry, not minimized (tabs
+// would remain), not Protected View or Read-Only (ribbon + tabs
+// remain there). Why v0.3.10 restore missed it: (1) SHOW.TOOLBAR
+// + Visible were GATED on COM Height<40 — Height is the logical
+// command-bar height, not the measured MsoCommandBar child rect,
+// so a nominal Height (or a throwing probe) skipped restore
+// exactly when the child rect was 0; (2) the one-shot post-glue
+// reassert used GetActiveObject, which returns the OLDEST ROT
+// instance, not necessarily the glued one, and a mismatch was
+// only noted while restore hit the wrong instance; (3) the
+// monitor only rect-glued, never re-checked ribbon health after
+// resize/panel/switch, and fit could certify OK over ribbon 0.
+// Fix: ungated restore + settle re-probe (workspace.rs COM),
+// correct-instance reassert via EXCEL7 native OM, ribbon
+// watchdog in the monitor, verdict from the TOP MsoCommandBar
+// child (h>=100, visible, wide), fit unverified while ribbon 0,
+// orig_style/deviation/fight inventory in diag. Still NOT
+// proven on Papah's PC; CI has no licensed Excel.
 //
 // v0.3.10 RIBBON ROOT CAUSE (Papah's PC v0.3.9: topbar Lokana,
 // lalu langsung Name Box E14/formula bar, File/Home/Insert TIDAK
@@ -245,6 +269,126 @@ pub fn ribbon_verdict(client_top_inset: Option<i32>, caption: bool) -> String {
     }
 }
 
+/// v0.3.11 verdict source of truth (corrector veto): the TOP
+/// MsoCommandBar child rect, NOT client_top_inset (diag only)
+/// and NOT COM Height (logical, can read nominal while the host
+/// child is 0). Full ribbon: h>=100, visible, at least half the
+/// window wide. 40..100 = tabs-only/single-line (belum penuh),
+/// <40 or invisible or absent = HILANG.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RibbonHealth {
+    Full,
+    BelumPenuh,
+    Hilang,
+}
+
+pub fn ribbon_health(top_mso: Option<(i32, i32, bool)>, win_w: i32) -> RibbonHealth {
+    // top_mso = (height, width, visible) of the topmost
+    // MsoCommandBar child (status bar is also MsoCommandBar,
+    // at the bottom — caller picks the topmost).
+    match top_mso {
+        Some((h, w, true)) if h >= 100 && w * 2 >= win_w.max(1) => RibbonHealth::Full,
+        Some((h, _, true)) if h >= 40 => RibbonHealth::BelumPenuh,
+        _ => RibbonHealth::Hilang,
+    }
+}
+
+pub fn ribbon_health_line(health: RibbonHealth, top_mso: Option<(i32, i32, bool)>) -> String {
+    let (h, w, vis) = top_mso
+        .map(|(h, w, v)| (h.to_string(), w.to_string(), (v as u8).to_string()))
+        .unwrap_or_else(|| ("absent".into(), "absent".into(), "0".into()));
+    match health {
+        RibbonHealth::Full => format!(
+            "RIBBON: OK penuh (MsoCommandBar atas h={h} w={w} vis={vis}, syarat h>=100 vis lebar)"
+        ),
+        RibbonHealth::BelumPenuh => format!(
+            "RIBBON: BELUM PENUH (MsoCommandBar atas h={h} w={w} vis={vis}; tabs-only/single-line/minimized, syarat penuh h>=100)"
+        ),
+        RibbonHealth::Hilang => format!(
+            "RIBBON: HILANG (MsoCommandBar atas h={h} w={w} vis={vis}; tab File/Home/Insert tidak ada — kirim screenshot Detail teknis ini)"
+        ),
+    }
+}
+
+/// Fit verdict (veto): rect landing exactly on the pane does NOT
+/// verify fit while the ribbon host is 0 — v0.3.10 certified
+/// "fit OK" over a missing ribbon and anti-churn locked it.
+pub fn fit_verdict(rect_fits: bool, health: RibbonHealth) -> &'static str {
+    match (rect_fits, health) {
+        (true, RibbonHealth::Full) => "fit: OK persis pane + ribbon penuh",
+        (true, _) => "fit: TIDAK TERVERIFIKASI (rect persis pane tapi ribbon belum penuh/hilang)",
+        (false, _) => "fit: TIDAK BISA FIT",
+    }
+}
+
+/// Ribbon watchdog decision (pure, unit-tested): reassert COM
+/// restore while the ribbon is not full, throttled, capped per
+/// open/visible-transition so a user-chosen tabs-only ribbon is
+/// not fought forever.
+pub const RIBBON_REASSERT_COOLDOWN_MS: u64 = 4000;
+pub const RIBBON_REASSERT_MAX: u32 = 6;
+pub fn ribbon_reassert_due(
+    health: RibbonHealth,
+    attempts: u32,
+    last_ms: u64,
+    now_ms: u64,
+) -> bool {
+    health != RibbonHealth::Full
+        && attempts < RIBBON_REASSERT_MAX
+        && now_ms.saturating_sub(last_ms) >= RIBBON_REASSERT_COOLDOWN_MS
+}
+
+/// COM restore plan (pure mirror of the PowerShell in
+/// workspace.rs, veto): restore is NEVER gated on the Height
+/// probe. Probe throws, Height nominal-but-child-0, HideRibbon
+/// pressed, auto-hide — every path still runs SHOW.TOOLBAR +
+/// Visible=true + settle re-probe. Toggles (MinimizeRibbon /
+/// HideRibbon) only execute when probed pressed, because
+/// ExecuteMso toggles.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RibbonProbe {
+    pub height: Option<i32>,
+    pub visible: Option<bool>,
+    pub minimized: Option<bool>,
+    pub hide_ribbon: Option<bool>,
+    pub fullscreen: Option<bool>,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RibbonRestorePlan {
+    pub show_toolbar: bool,
+    pub set_visible: bool,
+    pub clear_fullscreen: bool,
+    pub toggle_minimize: bool,
+    pub toggle_hide_ribbon: bool,
+    pub settle_reprobe: bool,
+}
+pub fn ribbon_restore_plan(probe: RibbonProbe) -> RibbonRestorePlan {
+    RibbonRestorePlan {
+        show_toolbar: true,
+        set_visible: true,
+        clear_fullscreen: true,
+        toggle_minimize: probe.minimized == Some(true),
+        toggle_hide_ribbon: probe.hide_ribbon == Some(true),
+        settle_reprobe: true,
+    }
+}
+
+/// Reassert acceptance (veto): only the exact glued instance
+/// counts. Wrong-instance attach is failure, never success.
+pub fn reassert_accepted(attach_hwnd: isize, glued_hwnd: isize) -> bool {
+    attach_hwnd != 0 && attach_hwnd == glued_hwnd
+}
+
+/// Anti-fight (veto inventory): if Office keeps re-adding
+/// WS_EX_APPWINDOW (SDI taskbar button) after we strip it, stop
+/// stripping after this many re-strips — FRAMECHANGED thrash
+/// every 120ms can keep the ribbon host at 0; taskbar button is
+/// the lesser evil, ribbon wins (same rule as the title bar).
+pub const APPWINDOW_FIGHT_MAX: u32 = 8;
+pub fn should_strip_appwindow(ex_changes_so_far: u32) -> bool {
+    ex_changes_so_far <= APPWINDOW_FIGHT_MAX
+}
+
 /// Window rect to pass to SetWindowPos so the VISIBLE bounds land
 /// exactly on the target, given the frame insets. Top inset is
 /// never compensated (see compensation_insets).
@@ -365,12 +509,22 @@ pub mod embed_win {
     /// as a client child, in which case client_top_inset ~0 is
     /// healthy and THIS line is the ribbon proof; a missing or
     /// 0-height/invisible MsoCommandBar is the collapse proof.
-    pub fn child_diag(ex: HWND) -> String {
+    /// One enumerated Excel child (class, screen rect, visible,
+    /// hwnd). v0.3.11: structured, because the ribbon verdict
+    /// and watchdog decide from the TOP MsoCommandBar rect —
+    /// a diag string alone cannot drive restore.
+    pub struct ChildRow {
+        pub class: String,
+        pub rect: RECT,
+        pub visible: bool,
+        pub hwnd: isize,
+    }
+    pub fn child_rows(ex: HWND) -> Vec<ChildRow> {
         use windows::core::BOOL;
         unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> BOOL {
             unsafe {
-                let out = &mut *(lparam.0 as *mut Vec<String>);
-                if out.len() >= 12 {
+                let out = &mut *(lparam.0 as *mut Vec<ChildRow>);
+                if out.len() >= 16 {
                     return BOOL(0);
                 }
                 let mut buf = [0u16; 64];
@@ -380,35 +534,100 @@ pub mod embed_win {
                     if ["MsoCommandBar", "XLDESK", "EXCEL7"].contains(&class.as_str()) {
                         let mut r = RECT::default();
                         let _ = GetWindowRect(hwnd, &mut r);
-                        out.push(format!(
-                            "{} ({},{})-({},{}) h={} vis={}",
+                        out.push(ChildRow {
                             class,
-                            r.left,
-                            r.top,
-                            r.right,
-                            r.bottom,
-                            r.bottom - r.top,
-                            IsWindowVisible(hwnd).as_bool() as u8
-                        ));
+                            rect: r,
+                            visible: IsWindowVisible(hwnd).as_bool(),
+                            hwnd: hwnd.0 as isize,
+                        });
                     }
                 }
                 BOOL(1)
             }
         }
-        let mut found: Vec<String> = Vec::new();
+        let mut found: Vec<ChildRow> = Vec::new();
         unsafe {
             let _ = EnumChildWindows(
                 Some(ex),
                 Some(collect),
-                LPARAM(&mut found as *mut Vec<String> as isize),
+                LPARAM(&mut found as *mut Vec<ChildRow> as isize),
             );
         }
+        found
+    }
+    pub fn child_diag(ex: HWND) -> String {
+        let found = child_rows(ex);
         if found.is_empty() {
             "child Excel: MsoCommandBar/XLDESK/EXCEL7 tidak ditemukan (ribbon host hilang?)"
                 .to_string()
         } else {
-            format!("child Excel: {}", found.join("; "))
+            format!(
+                "child Excel: {}",
+                found
+                    .iter()
+                    .map(|c| format!(
+                        "{} ({},{})-({},{}) h={} w={} vis={}",
+                        c.class,
+                        c.rect.left,
+                        c.rect.top,
+                        c.rect.right,
+                        c.rect.bottom,
+                        c.rect.bottom - c.rect.top,
+                        c.rect.right - c.rect.left,
+                        c.visible as u8
+                    ))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            )
         }
+    }
+    /// Topmost MsoCommandBar (ribbon host; the status bar is a
+    /// second MsoCommandBar at the bottom) as (h, w, visible).
+    pub fn top_mso(rows: &[ChildRow]) -> Option<(i32, i32, bool)> {
+        rows.iter()
+            .filter(|c| c.class == "MsoCommandBar")
+            .min_by_key(|c| c.rect.top)
+            .map(|c| {
+                (
+                    c.rect.bottom - c.rect.top,
+                    c.rect.right - c.rect.left,
+                    c.visible,
+                )
+            })
+    }
+    /// Ribbon health of the glued window right now (watchdog +
+    /// verdict). Window width from GetWindowRect.
+    pub fn ribbon_health_of(raw: isize) -> (super::RibbonHealth, Option<(i32, i32, bool)>) {
+        let rows = child_rows(hwnd(raw));
+        let top = top_mso(&rows);
+        let win_w = window_rect(hwnd(raw))
+            .map(|r| r.right - r.left)
+            .unwrap_or(0);
+        (super::ribbon_health(top, win_w), top)
+    }
+    /// EXCEL7 workbook child hwnd: AccessibleObjectFromWindow
+    /// OBJID_NATIVEOM on THIS window returns the Excel Window
+    /// object of the exact glued instance (workspace.rs COM
+    /// reassert); XLMAIN itself does not expose it.
+    pub fn excel7_child(raw: isize) -> isize {
+        child_rows(hwnd(raw))
+            .iter()
+            .find(|c| c.class == "EXCEL7")
+            .map(|c| c.hwnd)
+            .unwrap_or(0)
+    }
+    /// Native (pre-glue) style/ex-style per Excel hwnd, recorded
+    /// at open completion, for the bit-per-bit orig + deviation
+    /// inventory in diag (veto). 0 = not recorded.
+    fn orig_map() -> &'static Mutex<HashMap<isize, (isize, isize)>> {
+        static ORIG: OnceLock<Mutex<HashMap<isize, (isize, isize)>>> = OnceLock::new();
+        ORIG.get_or_init(|| Mutex::new(HashMap::new()))
+    }
+    pub fn set_orig(raw: isize, orig_style: isize, orig_ex: isize) {
+        orig_map().lock().unwrap().insert(raw, (orig_style, orig_ex));
+    }
+    pub fn orig_of(raw: isize) -> (isize, isize) {
+        orig_map().lock().unwrap().get(&raw).copied().unwrap_or((0, 0))
     }
 
     pub fn window_rect(ex: HWND) -> Option<RECT> {
@@ -445,6 +664,15 @@ pub mod embed_win {
         verified: bool,
         fails: u32,
         next_retry: std::time::Instant,
+        // v0.3.11 fight inventory: cumulative glue-applied
+        // style/ex-style/owner changes for this hwnd. If Office
+        // re-adds a bit we clear, these climb every tick and
+        // FRAMECHANGED thrash can pin the ribbon host at 0;
+        // diag proves/disproves it in one screenshot.
+        style_changes: u32,
+        ex_changes: u32,
+        owner_changes: u32,
+        corner_applied: bool,
     }
     const CLAMP_RECHECK_MS: u64 = 5000;
     fn backoff_ms(fails: u32) -> u64 {
@@ -457,6 +685,15 @@ pub mod embed_win {
     }
     pub fn forget(raw: isize) {
         glue_memory().lock().unwrap().remove(&raw);
+        orig_map().lock().unwrap().remove(&raw);
+    }
+    pub fn fight_counts(raw: isize) -> (u32, u32, u32, bool) {
+        glue_memory()
+            .lock()
+            .unwrap()
+            .get(&raw)
+            .map(|m| (m.style_changes, m.ex_changes, m.owner_changes, m.corner_applied))
+            .unwrap_or((0, 0, 0, false))
     }
 
     fn dpi_diag(owner: isize, excel: isize, sx: f64) -> String {
@@ -583,28 +820,44 @@ pub mod embed_win {
             // no longer existed. glued_style also RESTORES the
             // caption on a window stripped by v0.3.9, so the
             // ribbon returns on the first tick after upgrade.
+            // v0.3.11 fight inventory: cumulative change counts
+            // from previous ticks; this tick adds its own.
+            let (mut style_changes, mut ex_changes, mut owner_changes, mut corner_applied) =
+                fight_counts(excel);
             let cur = get_long(excel, GWL_STYLE);
             let style_before = cur;
             let want = super::glued_style(cur);
             let style_changed = want != cur;
             if style_changed {
                 set_long(excel, GWL_STYLE, want);
+                style_changes += 1;
             }
             // Ex-style: strip APPWINDOW only (own taskbar
-            // button). WINDOWEDGE/CLIENTEDGE stay: v0.3.10 keeps
-            // Excel's frame exactly as Office made it, changing
-            // as little as possible around the ribbon.
+            // button). WINDOWEDGE/CLIENTEDGE stay. v0.3.11
+            // anti-fight: if Office keeps re-adding APPWINDOW
+            // (SDI taskbar button), stop stripping after
+            // APPWINDOW_FIGHT_MAX re-strips instead of
+            // FRAMECHANGED-thrashing every 120ms over the
+            // ribbon host; diag counts prove the fight.
             let ex_strip = WS_EX_APPWINDOW.0 as isize;
             let cur_ex = get_long(excel, GWL_EXSTYLE);
-            let want_ex = cur_ex & !ex_strip;
+            let appwindow_giveup = !super::should_strip_appwindow(ex_changes);
+            let want_ex = if appwindow_giveup {
+                cur_ex
+            } else {
+                cur_ex & !ex_strip
+            };
             let ex_changed = want_ex != cur_ex;
             if ex_changed {
                 set_long(excel, GWL_EXSTYLE, want_ex);
+                ex_changes += 1;
             }
             // B6: set owner only when it changes; re-setting
             // GWLP_HWNDPARENT every 120ms churns z-order.
-            if get_long(excel, GWLP_HWNDPARENT) != owner {
+            let owner_changed = get_long(excel, GWLP_HWNDPARENT) != owner;
+            if owner_changed {
                 set_long(excel, GWLP_HWNDPARENT, owner);
+                owner_changes += 1;
             }
             let client_w = client.right - client.left;
             let client_h = client.bottom - client.top;
@@ -675,6 +928,7 @@ pub mod embed_win {
             let skip = (same_rect || verified_settled || !retry_note.is_empty())
                 && !style_changed
                 && !ex_changed
+                && !owner_changed
                 && !vis_changed;
             if !skip {
                 // SWP_NOACTIVATE always. Z-order: only a show
@@ -700,6 +954,7 @@ pub mod embed_win {
                     flags |= SWP_FRAMECHANGED;
                     // Square corners flush with the pane (no DWM
                     // rounded-corner gap). Best effort.
+                    corner_applied = true;
                     let corner: i32 = 1; // DWMWCP_DONOTROUND
                     let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
                         ex,
@@ -793,6 +1048,10 @@ pub mod embed_win {
                             verified,
                             fails,
                             next_retry,
+                            style_changes,
+                            ex_changes,
+                            owner_changes,
+                            corner_applied,
                         },
                     );
                 }
@@ -810,6 +1069,10 @@ pub mod embed_win {
                             verified: true,
                             fails: 0,
                             next_retry: std::time::Instant::now(),
+                            style_changes,
+                            ex_changes,
+                            owner_changes,
+                            corner_applied,
                         },
                     );
                 }
@@ -906,6 +1169,70 @@ pub mod embed_win {
                 _ => "?".to_string(),
             };
             let child_line = child_diag(ex);
+            // v0.3.11 verdict from TOP MsoCommandBar rect
+            // (veto); client_top_inset below is diag only.
+            let (health, top_mso) = ribbon_health_of(excel);
+            let health_line = super::ribbon_health_line(health, top_mso);
+            // orig_style native bit-per-bit + deviation
+            // inventory vs native (veto): every bit glue
+            // deviates from Excel's own frame, named.
+            let (orig_style, orig_ex) = orig_of(excel);
+            let decode = |v: isize| {
+                let u = v as u32;
+                format!(
+                    "caption={} thickframe={} sysmenu={} minbox={} maxbox={} popup={} child={} maximize={} minimize={} visible={}",
+                    (u & WS_CAPTION.0 != 0) as u8,
+                    (u & WS_THICKFRAME.0 != 0) as u8,
+                    (u & WS_SYSMENU.0 != 0) as u8,
+                    (u & WS_MINIMIZEBOX.0 != 0) as u8,
+                    (u & WS_MAXIMIZEBOX.0 != 0) as u8,
+                    (u & WS_POPUP.0 != 0) as u8,
+                    (u & WS_CHILD.0 != 0) as u8,
+                    (u & WS_MAXIMIZE.0 != 0) as u8,
+                    (u & WS_MINIMIZE.0 != 0) as u8,
+                    (u & WS_VISIBLE.0 != 0) as u8,
+                )
+            };
+            let orig_line = if orig_style == 0 {
+                "orig_style native: belum tercatat (open belum selesai?)".to_string()
+            } else {
+                format!(
+                    "orig_style native: {:#x} [{}] orig_exstyle: {:#x} appwindow={} windowedge={} clientedge={}",
+                    orig_style,
+                    decode(orig_style),
+                    orig_ex,
+                    ((orig_ex as u32) & WS_EX_APPWINDOW.0 != 0) as u8,
+                    ((orig_ex as u32) & WS_EX_WINDOWEDGE.0 != 0) as u8,
+                    ((orig_ex as u32) & WS_EX_CLIENTEDGE.0 != 0) as u8,
+                )
+            };
+            let deviation_line = format!(
+                "deviasiDariNative: popup={} maximize={} minimize={} appwindow={}{} owner={} corner={} noactivate=selalu(SWP_NOACTIVATE+SW_SHOWNOACTIVATE) framechanged={}",
+                if style_now & WS_POPUP.0 != 0 { "ADA" } else { "dibersihkan" },
+                if style_now & WS_MAXIMIZE.0 != 0 { "ADA" } else { "dibersihkan" },
+                if style_now & WS_MINIMIZE.0 != 0 { "ADA" } else { "dibersihkan" },
+                if (get_long(excel, GWL_EXSTYLE) as u32) & WS_EX_APPWINDOW.0 != 0 {
+                    "ADA(taskbar)"
+                } else {
+                    "dicabut"
+                },
+                if appwindow_giveup {
+                    " appwindowFightMenyerah=1(Office terus menambah, berhenti mencabut)"
+                } else {
+                    ""
+                },
+                if get_long(excel, GWLP_HWNDPARENT) == owner {
+                    "Lokana"
+                } else {
+                    "BUKAN-Lokana"
+                },
+                if corner_applied { "donotround" } else { "native" },
+                if style_changed || ex_changed { "tick-ini" } else { "tidak" },
+            );
+            let fight_line = format!(
+                "glueFight: styleChanges={} exChanges={} ownerChanges={} (naik tiap tick = Office melawan glue, FRAMECHANGED thrash)",
+                style_changes, ex_changes, owner_changes
+            );
             let inset_line = match measured_insets {
                 Some((l, t, r, b)) if attempts == 0 => {
                     format!("inset frame terukur: l={} t={} r={} b={} percobaan=0 (tick skip)", l, t, r, b)
@@ -924,7 +1251,13 @@ pub mod embed_win {
                 ),
             };
             let fit = match after {
-                Some((b, _)) if fits(&b) => format!("fit: OK persis pane; {}", &ribbon_line),
+                // v0.3.11 veto: rect persis pane + ribbon 0 is
+                // NOT verified fit.
+                Some((b, _)) if fits(&b) => format!(
+                    "{}; {}",
+                    super::fit_verdict(true, health),
+                    &health_line
+                ),
                 Some((b, _)) => format!(
                     "fit: TIDAK BISA FIT{} target {}x{} sesudah {}x{} (Excel menolak ukuran/posisi, atau minimum jendela Excel > pane){}; {}",
                     if verified_clamp
@@ -967,7 +1300,10 @@ pub mod embed_win {
                     style_flags,
                     style_before_flags,
                     raw_insets,
-                    child_line,
+                    format!(
+                        "{}\n{}\n{}\n{}\n{}",
+                        child_line, health_line, orig_line, deviation_line, fight_line
+                    ),
                 ),
                 fit,
                 get_long(excel, GWL_STYLE), get_long(excel, GWL_EXSTYLE),
@@ -1395,6 +1731,87 @@ mod tests {
         assert!(hilang.contains("HILANG") && hilang.contains("caption=TIDAK ADA"));
         assert!(ribbon_verdict(Some(31), true).contains("HILANG"));
         assert!(ribbon_verdict(None, true).contains("tidak terbaca"));
+    }
+
+    #[test]
+    fn ribbon_health_from_top_mso_rect_not_inset() {
+        use super::{ribbon_health, RibbonHealth};
+        // Full ribbon host.
+        assert_eq!(ribbon_health(Some((110, 1200, true)), 1280), RibbonHealth::Full);
+        assert_eq!(ribbon_health(Some((100, 640, true)), 1280), RibbonHealth::Full);
+        // Tabs-only / single-line: belum penuh.
+        assert_eq!(ribbon_health(Some((62, 1200, true)), 1280), RibbonHealth::BelumPenuh);
+        // Papah v0.3.10: title bar ada, host h=0.
+        assert_eq!(ribbon_health(Some((0, 1200, true)), 1280), RibbonHealth::Hilang);
+        assert_eq!(ribbon_health(Some((110, 1200, false)), 1280), RibbonHealth::Hilang);
+        assert_eq!(ribbon_health(None, 1280), RibbonHealth::Hilang);
+        // Narrow host (not the ribbon strip) is not full.
+        assert_eq!(ribbon_health(Some((110, 200, true)), 1280), RibbonHealth::BelumPenuh);
+    }
+
+    #[test]
+    fn fit_unverified_while_ribbon_zero() {
+        use super::{fit_verdict, RibbonHealth};
+        assert!(fit_verdict(true, RibbonHealth::Full).contains("OK persis pane"));
+        let v = fit_verdict(true, RibbonHealth::Hilang);
+        assert!(v.contains("TIDAK TERVERIFIKASI"), "{v}");
+        assert!(fit_verdict(true, RibbonHealth::BelumPenuh).contains("TIDAK TERVERIFIKASI"));
+        assert!(fit_verdict(false, RibbonHealth::Full).contains("TIDAK BISA FIT"));
+    }
+
+    #[test]
+    fn restore_never_gated_on_height_probe() {
+        use super::{ribbon_restore_plan, RibbonProbe};
+        // Probe throws entirely (all None): restore still runs.
+        let plan = ribbon_restore_plan(RibbonProbe {
+            height: None, visible: None, minimized: None,
+            hide_ribbon: None, fullscreen: None,
+        });
+        assert!(plan.show_toolbar && plan.set_visible && plan.clear_fullscreen);
+        assert!(plan.settle_reprobe);
+        assert!(!plan.toggle_minimize && !plan.toggle_hide_ribbon);
+        // Height sehat (>=40) tapi child rect 0 (veto case):
+        // SHOW.TOOLBAR + Visible tetap jalan, tidak di-gate.
+        let plan = ribbon_restore_plan(RibbonProbe {
+            height: Some(178), visible: Some(true), minimized: Some(false),
+            hide_ribbon: Some(false), fullscreen: Some(false),
+        });
+        assert!(plan.show_toolbar && plan.set_visible && plan.settle_reprobe);
+        // HideRibbon pressed: toggle it back; minimized too.
+        let plan = ribbon_restore_plan(RibbonProbe {
+            height: Some(0), visible: Some(false), minimized: Some(true),
+            hide_ribbon: Some(true), fullscreen: Some(true),
+        });
+        assert!(plan.toggle_hide_ribbon && plan.toggle_minimize);
+        assert!(plan.show_toolbar && plan.set_visible && plan.clear_fullscreen);
+    }
+
+    #[test]
+    fn wrong_instance_reassert_is_failure() {
+        use super::reassert_accepted;
+        assert!(reassert_accepted(1234, 1234));
+        assert!(!reassert_accepted(9999, 1234), "wrong instance bukan sukses");
+        assert!(!reassert_accepted(0, 1234));
+    }
+
+    #[test]
+    fn watchdog_throttled_and_capped() {
+        use super::{ribbon_reassert_due, RibbonHealth, RIBBON_REASSERT_MAX};
+        assert!(ribbon_reassert_due(RibbonHealth::Hilang, 0, 0, 10_000));
+        assert!(!ribbon_reassert_due(RibbonHealth::Full, 0, 0, 10_000));
+        assert!(!ribbon_reassert_due(RibbonHealth::Hilang, 1, 9_000, 10_000), "cooldown");
+        assert!(!ribbon_reassert_due(
+            RibbonHealth::Hilang, RIBBON_REASSERT_MAX, 0, 999_999
+        ), "cap per open");
+        assert!(ribbon_reassert_due(RibbonHealth::BelumPenuh, 0, 0, 10_000));
+    }
+
+    #[test]
+    fn appwindow_fight_gives_up() {
+        use super::{should_strip_appwindow, APPWINDOW_FIGHT_MAX};
+        assert!(should_strip_appwindow(0));
+        assert!(should_strip_appwindow(APPWINDOW_FIGHT_MAX));
+        assert!(!should_strip_appwindow(APPWINDOW_FIGHT_MAX + 1));
     }
 
     #[test]

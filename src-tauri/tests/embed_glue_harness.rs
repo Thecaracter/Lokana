@@ -323,6 +323,43 @@ fn create_window(
     }
 }
 
+unsafe extern "system" fn child_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+fn create_child(parent: HWND, class: &str, x: i32, y: i32, w: i32, h: i32) {
+    unsafe {
+        let class_w = wide(class);
+        let instance = HINSTANCE(GetModuleHandleW(PCWSTR::null()).unwrap().0);
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(child_proc),
+            hInstance: instance,
+            lpszClassName: PCWSTR(class_w.as_ptr()),
+            ..Default::default()
+        };
+        RegisterClassW(&wc);
+        let _ = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            PCWSTR(class_w.as_ptr()),
+            PCWSTR::null(),
+            WS_CHILD | WS_VISIBLE,
+            x,
+            y,
+            w,
+            h,
+            Some(parent),
+            None,
+            Some(instance),
+            None,
+        );
+    }
+}
+
 fn child_main() {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -340,6 +377,12 @@ fn child_main() {
         600,
         "DummyExcel",
     );
+    // v0.3.11: model Office children — top MsoCommandBar ribbon
+    // host h=110 (verdict source) + EXCEL7 workbook below it.
+    // Width 2000 so the host stays >= half the pane at every
+    // drag width; height is what the verdict measures.
+    create_child(dummy, "MsoCommandBar", 0, 0, 2000, 110);
+    create_child(dummy, "EXCEL7", 0, 110, 2000, 400);
     let hwnd_file = std::env::var("LOKANA_HARNESS_HWND_FILE").unwrap();
     std::fs::write(&hwnd_file, format!("{}", dummy.0 as isize)).unwrap();
     write_stats();
@@ -614,6 +657,12 @@ fn embed_glue_harness_windows() {
     }
 
     // Panel closed / open, drag widths (scale 1.0).
+    // v0.3.11: record native orig_style like open completion.
+    embed_win::set_orig(
+        dummy,
+        (WS_OVERLAPPEDWINDOW.0 | WS_VISIBLE.0) as isize,
+        (WS_EX_APPWINDOW.0 | WS_EX_WINDOWEDGE.0) as isize,
+    );
     move_owner(owner, 60, 40, 1400, 900);
     let diag = settle(owner, dummy, make_rect(owner, 1.0, 0.0), "panel-closed s1.0");
     println!("HARNESS-DIAG\n{diag}");
@@ -628,6 +677,16 @@ fn embed_glue_harness_windows() {
     assert_eq!(ex & WS_EX_APPWINDOW.0, 0, "APPWINDOW stripped (no taskbar button)");
     assert!(diag.contains("caption=1"), "diag style flags caption=1:\n{diag}");
     assert!(diag.contains("child Excel:"), "diag child enum:\n{diag}");
+    // v0.3.11 veto diag: verdict from top MsoCommandBar h>=100,
+    // orig_style native bit-per-bit, deviation + fight lines,
+    // fit verified only with full ribbon.
+    assert!(diag.contains("RIBBON: OK penuh"), "ribbon verdict full:\n{diag}");
+    assert!(diag.contains("MsoCommandBar") && diag.contains("h=110"), "mso child h=110:\n{diag}");
+    assert!(diag.contains("orig_style native:"), "orig diag:\n{diag}");
+    assert!(diag.contains("deviasiDariNative:"), "deviation diag:\n{diag}");
+    assert!(diag.contains("glueFight:"), "fight diag:\n{diag}");
+    assert!(diag.contains("fit: OK persis pane + ribbon penuh"), "fit verified:\n{diag}");
+    assert_ne!(embed_win::excel7_child(dummy), 0, "EXCEL7 child found for nativeOM");
     settle(owner, dummy, make_rect(owner, 1.0, 380.0), "panel-open380 s1.0");
     for drawer in [260.0, 320.0, 480.0, 640.0] {
         settle(owner, dummy, make_rect(owner, 1.0, drawer), &format!("drag{drawer} s1.0"));
