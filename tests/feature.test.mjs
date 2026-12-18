@@ -796,3 +796,55 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "review ribbon/read-only/kedip ada");
   console.log("ribbon/read-only/kedip tests OK");
 }
+
+// Korektor VETO iterasi 2 (PR #24): 4 syarat wajib terkunci.
+{
+  const wsN2 = wsRs.replace(/\r\n/g, "\n");
+  // 1 Watchdog-stop reset hide->visible + Reopen: keputusan
+  // murni menangani !visible sebelum stopped; reset di
+  // Fresh DAN Reopen (bukan hanya spawn_monitor); inflight
+  // basi tidak memasang STOPPED sesudah reset.
+  assert.ok(glueRs.includes("watchdog_tick_decision")
+    && glueRs.includes("watchdog_stop_resets_on_hide_then_visible"),
+    "unit kunci watchdog stop reset hide->visible");
+  assert.ok(wsRs.includes("watchdog_tick_decision(")
+    && wsRs.includes("WatchdogTick::Hidden | WatchdogTick::Stopped"),
+    "tick memakai keputusan murni, hide sebelum stopped");
+  assert.ok(!wsN2.includes("if RIBBON_STOPPED.load(Ordering::SeqCst) {\n        return;\n    }\n    if !visible"),
+    "urutan lama STOPPED-sebelum-!visible sudah hilang");
+  assert.ok(wsN2.includes("ribbon_watchdog_reset();\n        if spawn_monitor {"),
+    "reset watchdog Fresh + Reopen, monitor hanya Fresh");
+  assert.ok(wsRs.includes("still_current && watchdog_should_stop"),
+    "inflight basi tidak memasang STOPPED sesudah reset Reopen");
+  // 2 Reopen reassert WindowState app xlNormal workbook
+  // xlMaximized, di jalur reassert yang dipakai Reopen.
+  const reassertAt = wsN2.indexOf("fn excel_com_ribbon_reassert");
+  const openAt2 = wsN2.indexOf("pub fn xl_excel_embed_open", reassertAt);
+  const reassertSeg = wsN2.slice(reassertAt, openAt2);
+  assert.ok(reassertAt > 0 && openAt2 > reassertAt
+    && reassertSeg.includes("$excel.WindowState = -4143")
+    && reassertSeg.includes("$wb.Windows.Item(1).WindowState = -4137")
+    && reassertSeg.includes("appWindowState=") && reassertSeg.includes("wbWindowState="),
+    "reassert WindowState app xlNormal + workbook xlMaximized + diag");
+  assert.ok(wsRs.includes("excel_com_ribbon_reassert(hwnd, &target_s, true)"),
+    "Reopen lewat reassert (WindowState ikut ter-reassert)");
+  // 3 Gate HideRibbon absent None jangan jadi h0.
+  assert.ok(glueRs.includes("hide_ribbon_gate_child_h")
+    && glueRs.includes("hide_ribbon_gate_absent_is_minus_one_not_zero"),
+    "unit kunci gate absent = -1");
+  assert.ok(wsRs.includes("hide_ribbon_gate_child_h(embed_win::ribbon_health_of(expect_hwnd).1)"),
+    "reassert gate childH dari fungsi murni");
+  assert.ok(!wsN2.includes(".map(|(h, _, _)| h)\n        .unwrap_or(0)"),
+    "absent tidak lagi unwrap_or(0) jadi h0");
+  // 4 Harness dummy WS_POPUP varian glue/hide/fit/z-order.
+  assert.ok(harness2.includes("LOKANA_HARNESS_POPUP")
+    && harness2.includes("WS_POPUP | WS_OVERLAPPEDWINDOW")
+    && harness2.includes("popup-variant PASS glue/hide/fit/z-order"),
+    "harness varian WS_POPUP ada");
+  assert.ok(harness2.includes("WS_POPUP native DIPERTAHANKAN glue")
+    && harness2.includes("popup hidden after glue show=false")
+    && harness2.includes("popup glued di atas owner dalam z-order")
+    && harness2.includes("popup show does not steal focus"),
+    "harness popup glue/hide/fit/z-order/fokus terkunci");
+  console.log("korektor veto iterasi2 PR24 tests OK");
+}

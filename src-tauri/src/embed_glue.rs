@@ -440,6 +440,57 @@ pub fn watchdog_should_stop(com_diag: &str, health: RibbonHealth) -> bool {
     health == RibbonHealth::Hilang && com_ribbon_healthy(com_diag)
 }
 
+/// Gate HideRibbon (korektor iterasi 2): tinggi child untuk
+/// PowerShell $childH. Child ABSENT (None, belum terukur /
+/// tidak ditemukan) WAJIB -1, BUKAN 0: 0 berarti "terukur
+/// h=0" dan membuka gate toggle HideRibbon, padahal desain
+/// childH=-1 = belum terukur = jangan toggle buta (toggle
+/// bisa menyembunyikan ribbon yang sebenarnya sehat).
+/// Samakan persis dengan ribbon_restore_plan: toggle hanya
+/// child_h == Some(0).
+pub fn hide_ribbon_gate_child_h(top_mso: Option<(i32, i32, bool)>) -> i32 {
+    top_mso.map(|(h, _, _)| h).unwrap_or(-1)
+}
+
+/// Keputusan tick watchdog ribbon (murni, unit-tested;
+/// korektor iterasi 2). Urutan WAJIB: !visible ditangani
+/// SEBELUM stopped. Bug lama: tick memeriksa STOPPED dulu,
+/// jadi hide saat stopped tidak pernah mengosongkan
+/// was_visible; show berikutnya terlihat "sudah visible"
+/// dan budget/stopped tidak pernah reset — watchdog mati
+/// permanen sesudah satu kali stop + pindah layanan.
+/// Reset (budget baru + stopped dibersihkan pemanggil)
+/// hanya pada transisi hidden->visible yang sungguhan.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WatchdogTick {
+    /// Sedang hidden: was_visible dikosongkan, tidak spawn.
+    Hidden,
+    /// Visible tapi stopped dan bukan transisi baru.
+    Stopped,
+    /// Boleh memeriksa ribbon / spawn reassert. reset=true
+    /// pada transisi hidden->visible (budget segar).
+    Run { reset: bool },
+}
+
+pub fn watchdog_tick_decision(
+    visible: bool,
+    was_visible: bool,
+    stopped: bool,
+) -> (WatchdogTick, bool) {
+    if !visible {
+        // SEBELUM stopped: hide selalu mengosongkan
+        // was_visible supaya show berikut = transisi baru.
+        return (WatchdogTick::Hidden, false);
+    }
+    if !was_visible {
+        return (WatchdogTick::Run { reset: true }, true);
+    }
+    if stopped {
+        return (WatchdogTick::Stopped, true);
+    }
+    (WatchdogTick::Run { reset: false }, true)
+}
+
 /// Window rect to pass to SetWindowPos so the VISIBLE bounds land
 /// exactly on the target, given the frame insets. Top inset is
 /// never compensated (see compensation_insets).
@@ -1960,6 +2011,51 @@ mod tests {
             "COM sakit = restore masih masuk akal");
         assert!(!com_ribbon_healthy("attach=gagal restore TIDAK diterapkan"));
         assert!(!com_ribbon_healthy("ribbonHeight=?->? ribbonVisible=?->?"));
+    }
+
+    #[test]
+    fn hide_ribbon_gate_absent_is_minus_one_not_zero() {
+        use super::hide_ribbon_gate_child_h;
+        // Korektor iterasi 2: absent None JANGAN jadi h0 —
+        // h0 membuka gate toggle HideRibbon, padahal desain
+        // childH=-1 = belum terukur = jangan toggle buta.
+        assert_eq!(hide_ribbon_gate_child_h(None), -1, "absent = -1 belum terukur");
+        assert_eq!(hide_ribbon_gate_child_h(Some((0, 1200, true))), 0,
+            "terukur h=0 membuka gate");
+        assert_eq!(hide_ribbon_gate_child_h(Some((110, 1200, true))), 110);
+        assert_eq!(hide_ribbon_gate_child_h(Some((62, 1200, false))), 62);
+    }
+
+    #[test]
+    fn watchdog_stop_resets_on_hide_then_visible() {
+        use super::{watchdog_tick_decision, WatchdogTick};
+        // Skenario veto persis: watchdog stopped saat visible,
+        // user pindah layanan (hide), lalu kembali (visible).
+        // Hide WAJIB mengosongkan was_visible walau stopped,
+        // show berikut WAJIB reset budget + bersihkan stopped.
+        let (tick, was) = watchdog_tick_decision(false, true, true);
+        assert_eq!(tick, WatchdogTick::Hidden, "hide ditangani sebelum stopped");
+        assert!(!was, "hide mengosongkan was_visible walau stopped");
+        let (tick, was) = watchdog_tick_decision(true, was, true);
+        assert_eq!(tick, WatchdogTick::Run { reset: true },
+            "hide->visible sesudah stop = reset, bukan stopped permanen");
+        assert!(was);
+        // Visible terus + stopped (tanpa hide di tengah):
+        // tetap stopped, tidak reset diam-diam tiap tick.
+        let (tick, was) = watchdog_tick_decision(true, true, true);
+        assert_eq!(tick, WatchdogTick::Stopped);
+        assert!(was);
+        // Visible normal: run tanpa reset; transisi pertama
+        // dari hidden: run dengan reset.
+        assert_eq!(watchdog_tick_decision(true, true, false),
+            (WatchdogTick::Run { reset: false }, true));
+        assert_eq!(watchdog_tick_decision(true, false, false),
+            (WatchdogTick::Run { reset: true }, true));
+        // Hidden berulang idempotent.
+        assert_eq!(watchdog_tick_decision(false, false, true),
+            (WatchdogTick::Hidden, false));
+        assert_eq!(watchdog_tick_decision(false, false, false),
+            (WatchdogTick::Hidden, false));
     }
 
     #[test]

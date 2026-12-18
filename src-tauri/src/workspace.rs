@@ -20,8 +20,9 @@ use std::path::{Component, Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
 use crate::embed_glue::{
-    apply_hide, apply_resize, monitor_tick, ribbon_reassert_due, watchdog_should_stop,
-    EmbedRect, EmbedState, RibbonHealth, TickOutcome,
+    apply_hide, apply_resize, hide_ribbon_gate_child_h, monitor_tick, ribbon_reassert_due,
+    watchdog_should_stop, watchdog_tick_decision, EmbedRect, EmbedState, RibbonHealth,
+    TickOutcome, WatchdogTick,
 };
 #[cfg(target_os = "windows")]
 use crate::embed_glue::embed_win;
@@ -1482,8 +1483,9 @@ static RIBBON_INFLIGHT: std::sync::atomic::AtomicBool =
 static RIBBON_WAS_VISIBLE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 /// Berhenti spawn: COM sehat tapi child MsoCommandBar tetap
-/// 0 (embed_glue::watchdog_should_stop). Reset saat open dan
-/// transisi hidden->visible.
+/// 0 (embed_glue::watchdog_should_stop). Reset saat open
+/// (Fresh + Reopen) dan transisi hidden->visible — hide
+/// ditangani sebelum stopped (watchdog_tick_decision).
 #[cfg(target_os = "windows")]
 static RIBBON_STOPPED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
@@ -1512,18 +1514,27 @@ fn ribbon_watchdog_tick(excel_hwnd: isize) {
     if opening {
         return;
     }
-    if visible && !RIBBON_WAS_VISIBLE.swap(true, Ordering::SeqCst) {
-        // Service switch back / panel reopen: fresh budget.
-        RIBBON_ATTEMPTS.store(0, Ordering::SeqCst);
-        RIBBON_LAST_MS.store(0, Ordering::SeqCst);
-        RIBBON_STOPPED.store(false, Ordering::SeqCst);
-    }
-    if RIBBON_STOPPED.load(Ordering::SeqCst) {
-        return;
-    }
-    if !visible {
-        RIBBON_WAS_VISIBLE.store(false, Ordering::SeqCst);
-        return;
+    // Korektor iterasi 2: keputusan murni watchdog_tick_
+    // decision — !visible ditangani SEBELUM stopped, jadi
+    // hide saat stopped tetap mengosongkan WAS_VISIBLE dan
+    // show berikut reset budget + membersihkan STOPPED.
+    // Urutan lama (STOPPED dulu) membuat watchdog mati
+    // permanen sesudah stop + pindah layanan + kembali.
+    let (decision, was_visible) = watchdog_tick_decision(
+        visible,
+        RIBBON_WAS_VISIBLE.load(Ordering::SeqCst),
+        RIBBON_STOPPED.load(Ordering::SeqCst),
+    );
+    RIBBON_WAS_VISIBLE.store(was_visible, Ordering::SeqCst);
+    match decision {
+        WatchdogTick::Hidden | WatchdogTick::Stopped => return,
+        WatchdogTick::Run { reset: true } => {
+            // Service switch back / panel reopen: fresh budget.
+            RIBBON_ATTEMPTS.store(0, Ordering::SeqCst);
+            RIBBON_LAST_MS.store(0, Ordering::SeqCst);
+            RIBBON_STOPPED.store(false, Ordering::SeqCst);
+        }
+        WatchdogTick::Run { reset: false } => {}
     }
     if RIBBON_INFLIGHT.load(Ordering::SeqCst) {
         return;
@@ -1551,7 +1562,19 @@ fn ribbon_watchdog_tick(excel_hwnd: isize) {
         // tidak mengubah apa pun; berhenti spawn powershell
         // (kedip + risiko lock) sampai open/visible berikut.
         let (health_after, _top) = embed_win::ribbon_health_of(excel_hwnd);
-        let stop = watchdog_should_stop(&result, health_after);
+        // Korektor iterasi 2: penyelesaian inflight basi
+        // (open_id sudah berganti karena Reopen/open baru,
+        // atau opening sedang jalan) TIDAK boleh memasang
+        // STOPPED sesudah reset Reopen — itu menghidupkan
+        // lagi watchdog-mati-permanen lewat pintu belakang.
+        let still_current = {
+            let guard = embed_state().lock().unwrap();
+            matches!(guard.as_ref(), Some(st)
+                if st.excel_hwnd == excel_hwnd
+                    && st.open_id == open_id
+                    && !st.opening)
+        };
+        let stop = still_current && watchdog_should_stop(&result, health_after);
         if stop {
             RIBBON_STOPPED.store(true, Ordering::SeqCst);
         }
@@ -1799,10 +1822,11 @@ Write-Output ("{0}|{1}|appWindowState={2} wbWindowState={3} visibleSebelumOpen=1
 #[cfg(target_os = "windows")]
 fn excel_com_ribbon_reassert(expect_hwnd: isize, target_path: &str, activate: bool) -> String {
     let excel7 = embed_win::excel7_child(expect_hwnd);
-    let child_h = embed_win::ribbon_health_of(expect_hwnd)
-        .1
-        .map(|(h, _, _)| h)
-        .unwrap_or(0);
+    // Korektor iterasi 2: child absent (None) = -1 belum
+    // terukur, BUKAN 0. unwrap_or(0) lama mengubah absent
+    // jadi "terukur h=0" dan membuka gate toggle
+    // HideRibbon — bertentangan desain childH=-1.
+    let child_h = hide_ribbon_gate_child_h(embed_win::ribbon_health_of(expect_hwnd).1);
     let body = r#"
 $ErrorActionPreference = 'Stop'
 $attach = 'gagal'; $excel = $null; $win = $null; $attachErr = ''
@@ -1842,6 +1866,22 @@ $wb = $null
 foreach ($cand in $excel.Workbooks) {
   try { if ($cand.FullName -ieq $env:LOKANA_XL_PATH) { $wb = $cand; break } } catch {}
 }
+# Korektor iterasi 2: WindowState di-reassert di SETIAP
+# reassert (Reopen file sama, Fresh pasca-glue, watchdog):
+# application xlNormal (-4143, SetWindowPos pane harus
+# menempel) + workbook target xlMaximized (-4137, mengisi
+# frame Excel). Fresh open memang memasangnya, tapi Reopen
+# lama hanya aktivasi + ribbon restore — state yang drift
+# (app maximized/minimized, workbook normal kecil di dalam
+# frame) tidak pernah dipulihkan pada jalur Reopen.
+$stateErrs = @()
+$appState0 = try { [int]$excel.WindowState } catch { $stateErrs += "appState0:$($_.Exception.Message)"; '?' }
+$wbState0 = if ($null -ne $wb) { try { [int]$wb.Windows.Item(1).WindowState } catch { $stateErrs += "wbState0:$($_.Exception.Message)"; '?' } } else { 'target-tidak-ditemukan' }
+try { $excel.WindowState = -4143 } catch { $stateErrs += "appXlNormal:$($_.Exception.Message)" }
+if ($null -ne $wb) { try { $wb.Windows.Item(1).WindowState = -4137 } catch { $stateErrs += "wbXlMaximized:$($_.Exception.Message)" } }
+$appState1 = try { [int]$excel.WindowState } catch { $stateErrs += "appState1:$($_.Exception.Message)"; '?' }
+$wbState1 = if ($null -ne $wb) { try { [int]$wb.Windows.Item(1).WindowState } catch { $stateErrs += "wbState1:$($_.Exception.Message)"; '?' } } else { 'target-tidak-ditemukan' }
+$stateErrText = (($stateErrs -join '; ') -replace '[|\r\n]', ' ')
 $actErr = ''
 if ($env:LOKANA_XL_ACTIVATE -eq '1') {
   try { if ($null -ne $win) { $win.Activate() } else { $excel.ActiveWindow.Activate() } } catch { $actErr = "windowActivate:$($_.Exception.Message)" }
@@ -1850,7 +1890,7 @@ if ($env:LOKANA_XL_ACTIVATE -eq '1') {
 $actErr = ($actErr -replace '[|\r\n]', ' ')
 $ribbonDiag = Restore-LokanaRibbon $excel ([int]$env:LOKANA_XL_CHILD_H)
 $wbDiag = Get-LokanaWorkbookDiag $excel $wb
-Write-Output ("attach={0} hwndCOM={1} hwndTertempel={2} excel7={3} activate={4} activateErr=[{5}] {6} {7} attachErr=[{8}]" -f $attach, $hwndCOM, $env:LOKANA_XL_HWND, $env:LOKANA_XL_EXCEL7, $env:LOKANA_XL_ACTIVATE, $actErr, $ribbonDiag, $wbDiag, $attachErr)
+Write-Output ("attach={0} hwndCOM={1} hwndTertempel={2} excel7={3} activate={4} activateErr=[{5}] appWindowState={6}->{7} wbWindowState={8}->{9} windowStateErr=[{10}] {11} {12} attachErr=[{13}]" -f $attach, $hwndCOM, $env:LOKANA_XL_HWND, $env:LOKANA_XL_EXCEL7, $env:LOKANA_XL_ACTIVATE, $actErr, $appState0, $appState1, $wbState0, $wbState1, $stateErrText, $ribbonDiag, $wbDiag, $attachErr)
 "#;
     let script = format!("{}\n{}", RIBBON_PS, body);
     match excel_com_powershell(
@@ -2168,8 +2208,13 @@ pub fn xl_excel_embed_open(
             }
             return Err("Jendela Excel asli tertutup/tidak terlihat sesaat setelah dibuka di dalam Lokana. Pastikan Microsoft Excel terpasang dan tidak ada dialog Excel (recovery/macro/aktivasi) yang menunggu.".into());
         }
+        // Korektor iterasi 2: reset watchdog pada Fresh DAN
+        // Reopen. Lama reset hanya di dalam spawn_monitor
+        // (Fresh), jadi Reopen file sama sesudah watchdog
+        // stopped tetap stopped permanen. Monitor hanya
+        // di-spawn Fresh (Reopen memakai monitor lama).
+        ribbon_watchdog_reset();
         if spawn_monitor {
-            ribbon_watchdog_reset();
             embed_monitor(app.clone(), hwnd_raw);
         }
         if focus_hwnd != 0 {

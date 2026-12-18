@@ -142,3 +142,41 @@ alasan tertulis, bukan berkedip terus.
 - Installer belum Authenticode-signed; ARM64 belum
   run-test hardware asli; nama Lokana belum clearance
   trademark.
+
+## Korektor VETO iterasi 2 (PR #24, 4 syarat wajib)
+
+1. **Watchdog-stop reset hide→visible + Reopen.** Akar:
+   tick memeriksa `STOPPED` sebelum `!visible`, jadi hide
+   saat stopped tidak mengosongkan `WAS_VISIBLE`; show
+   berikutnya bukan transisi dan watchdog mati permanen.
+   Fix: keputusan murni `watchdog_tick_decision` menangani
+   `!visible` sebelum stopped (unit kunci
+   `watchdog_stop_resets_on_hide_then_visible`); reset
+   watchdog kini Fresh **dan** Reopen (lama hanya
+   `spawn_monitor`/Fresh); penyelesaian inflight basi
+   (`open_id` berganti/opening) tidak memasang `STOPPED`
+   sesudah reset Reopen.
+2. **Reopen reassert WindowState.** Reassert COM (dipakai
+   Reopen, Fresh pasca-glue, watchdog) kini memasang
+   application `xlNormal` (-4143) + workbook target
+   `xlMaximized` (-4137) sebelum aktivasi/ribbon restore,
+   diag `appWindowState=a->b wbWindowState=c->d
+   windowStateErr=[...]`. Lama hanya Fresh open yang
+   memasangnya; drift state pada Reopen tak pernah pulih.
+3. **Gate HideRibbon absent.** `unwrap_or(0)` lama mengubah
+   child absent (`None`) jadi "terukur h=0" dan membuka
+   gate toggle. Fix fungsi murni
+   `hide_ribbon_gate_child_h`: absent = -1 (belum terukur,
+   jangan toggle), selaras desain `childH=-1` dan
+   `ribbon_restore_plan` (toggle hanya `Some(0)`); unit
+   kunci `hide_ribbon_gate_absent_is_minus_one_not_zero`.
+4. **Harness dummy WS_POPUP.** Varian
+   `LOKANA_HARNESS_POPUP=1` (`WS_POPUP|WS_OVERLAPPEDWINDOW`)
+   dijalankan serial di akhir harness yang sama: glue/fit
+   panel 380/drag 260/panel tertutup, hide show=false,
+   show lagi fit + fokus tidak dicuri + z-order di atas
+   owner, popup/caption/thickframe dipertahankan, max/min
+   box dicabut, churn nol. Klaim harness tidak diturunkan;
+   tetap harness ≠ Excel asli berlisensi (bukti PC Papah
+   tetap wajib, versi tetap 0.3.11, tidak merge/tag/release
+   sebelum korektor sign-off).
