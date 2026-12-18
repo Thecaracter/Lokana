@@ -105,27 +105,35 @@ unsafe extern "system" fn dummy_proc(
             }
         }
         WM_NCCALCSIZE => {
+            // v0.3.10 Office-faithful NC model (veto): the
+            // ribbon strip exists ONLY while WS_CAPTION is
+            // present. With caption, total NC top = 96px
+            // (caption+tabs+ribbon above Name Box). Without
+            // caption the strip COLLAPSES to 0 — the v0.3.9
+            // screenshot (langsung Name Box, tanpa tab). The
+            // v0.3.8 dummy added 96 unconditionally after the
+            // strip, modelling the opposite of Office and
+            // certifying the bug as fixed.
+            let proposed = if wparam.0 != 0 {
+                (*(lparam.0 as *const NCCALCSIZE_PARAMS)).rgrc[0]
+            } else {
+                *(lparam.0 as *const RECT)
+            };
             let r = DefWindowProcW(hwnd, msg, wparam, lparam);
             if CUSTOM_INSET.load(Ordering::SeqCst) {
-                // v0.3.8 RIBBON scenario: NC inset AFTER strip
-                // (8,96,8,6) — a ribbon-height strip above the
-                // client rect, like Excel caption+tabs+ribbon
-                // above the Name Box. Production glue must keep
-                // the window top flush on the pane top (ribbon
-                // inside the pane), NEVER compensate the top
-                // inset and push the ribbon above the pane.
-                if wparam.0 != 0 {
-                    let params = &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS);
-                    params.rgrc[0].left += 8;
-                    params.rgrc[0].top += 96;
-                    params.rgrc[0].right -= 8;
-                    params.rgrc[0].bottom -= 6;
+                let style = embed_win::style(hwnd.0 as isize) as u32;
+                let client = if wparam.0 != 0 {
+                    &mut (*(lparam.0 as *mut NCCALCSIZE_PARAMS)).rgrc[0]
                 } else {
-                    let rect = &mut *(lparam.0 as *mut RECT);
-                    rect.left += 8;
-                    rect.top += 96;
-                    rect.right -= 8;
-                    rect.bottom -= 6;
+                    &mut *(lparam.0 as *mut RECT)
+                };
+                if style & WS_CAPTION.0 != 0 {
+                    client.left = proposed.left + 8;
+                    client.top = proposed.top + 96;
+                    client.right = proposed.right - 8;
+                    client.bottom = proposed.bottom - 6;
+                } else {
+                    *client = proposed; // NC collapse: ribbon gone
                 }
             }
             return r;
@@ -191,12 +199,16 @@ unsafe extern "system" fn dummy_proc(
             return LRESULT(0);
         }
         WM_HARNESS_FRAME => {
-            // Excel restoring its frame between glue ticks (B6).
+            // v0.3.10: simulate a v0.3.9 stripped leftover
+            // (caption/thickframe/sysmenu gone, WS_POPUP set) —
+            // glue must RESTORE the frame, not strip further.
             let cur = embed_win::style(hwnd.0 as isize);
+            let strip = (WS_CAPTION.0 | WS_THICKFRAME.0 | WS_SYSMENU.0
+                | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0) as isize;
             set_long_harness(
                 hwnd,
                 GWL_STYLE,
-                cur | (WS_CAPTION.0 | WS_THICKFRAME.0 | WS_SYSMENU.0) as isize,
+                (cur & !strip) | WS_POPUP.0 as isize,
             );
             let cur_ex = embed_win::ex_style(hwnd.0 as isize);
             set_long_harness(
@@ -605,14 +617,17 @@ fn embed_glue_harness_windows() {
     move_owner(owner, 60, 40, 1400, 900);
     let diag = settle(owner, dummy, make_rect(owner, 1.0, 0.0), "panel-closed s1.0");
     println!("HARNESS-DIAG\n{diag}");
-    // B6: frame + ex-style stripped after glue.
+    // v0.3.10: frame INTACT after glue (caption strip deleted
+    // the ribbon on Papah's PC); only APPWINDOW ex-style goes.
     let st = embed_win::style(dummy) as u32;
     let ex = embed_win::ex_style(dummy) as u32;
     println!("HARNESS post-glue style={st:#x} exstyle={ex:#x}");
-    assert_eq!(st & WS_CAPTION.0, 0, "caption stripped");
-    assert_eq!(st & WS_THICKFRAME.0, 0, "thickframe stripped");
+    assert_ne!(st & WS_CAPTION.0, 0, "caption KEPT (ribbon frame)");
+    assert_ne!(st & WS_THICKFRAME.0, 0, "thickframe KEPT");
+    assert_eq!(st & WS_POPUP.0, 0, "popup cleared");
     assert_eq!(ex & WS_EX_APPWINDOW.0, 0, "APPWINDOW stripped (no taskbar button)");
-    assert_eq!(ex & WS_EX_WINDOWEDGE.0, 0, "WINDOWEDGE stripped");
+    assert!(diag.contains("caption=1"), "diag style flags caption=1:\n{diag}");
+    assert!(diag.contains("child Excel:"), "diag child enum:\n{diag}");
     settle(owner, dummy, make_rect(owner, 1.0, 380.0), "panel-open380 s1.0");
     for drawer in [260.0, 320.0, 480.0, 640.0] {
         settle(owner, dummy, make_rect(owner, 1.0, drawer), &format!("drag{drawer} s1.0"));
@@ -714,13 +729,16 @@ fn embed_glue_harness_windows() {
         assert!(!IsZoomed(embed_win::hwnd(dummy)).as_bool(), "un-maximized by glue");
     }
 
-    // Frame restored by dummy -> glue strips + fits again (B6).
+    // v0.3.9 stripped leftover -> glue restores frame + fits.
     unsafe {
         let _ = PostMessageW(Some(embed_win::hwnd(dummy)), WM_HARNESS_FRAME, WPARAM(0), LPARAM(0));
     }
     std::thread::sleep(std::time::Duration::from_millis(150));
     settle(owner, dummy, make_rect(owner, 1.0, 380.0), "after-frame-restore");
     assert_eq!(embed_win::ex_style(dummy) as u32 & WS_EX_APPWINDOW.0, 0);
+    let st = embed_win::style(dummy) as u32;
+    assert_ne!(st & WS_CAPTION.0, 0, "caption restored from v0.3.9 strip");
+    assert_eq!(st & WS_POPUP.0, 0, "popup cleared from v0.3.9 strip");
 
     // ---- Iterasi 2 B3 recovery: wrong landings must recover
     // on monitor ticks (backoff), never lock permanently, and
@@ -760,6 +778,29 @@ fn embed_glue_harness_windows() {
     assert!(
         diag.contains("inset atas TIDAK dikompensasi"),
         "diag states top inset never compensated:\n{diag}"
+    );
+    assert!(
+        diag.contains("ribbon: strip NC 96px"),
+        "fit/diag verdict carries ribbon strip height:\n{diag}"
+    );
+    // Collapse proof (veto): strip the caption like v0.3.9 did
+    // and the NC ribbon strip must collapse to ~0 (mock
+    // auto-hide/collapse); the next glue tick restores caption
+    // and the 96px strip returns. This is the A/B the v0.3.8
+    // dummy could not show.
+    post(dummy, WM_HARNESS_FRAME, 0);
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    let collapsed = embed_win::client_top_inset(embed_win::hwnd(dummy));
+    println!("HARNESS caption-stripped client_top_inset={collapsed:?} (collapse)");
+    assert!(
+        collapsed.map(|v| v < 40).unwrap_or(false),
+        "caption strip collapses NC ribbon strip, got {collapsed:?}"
+    );
+    let diag2 = settle(owner, dummy, ribbon_rect, "ribbon-caption-restored");
+    assert_eq!(
+        embed_win::client_top_inset(embed_win::hwnd(dummy)),
+        Some(96),
+        "glue restores caption + ribbon strip:\n{diag2}"
     );
     assert_churn_zero(owner, dummy, make_rect(owner, 1.0, 260.0), &stats_path, "inset-custom");
     post(dummy, WM_HARNESS_INSET_OFF, 0);

@@ -1343,7 +1343,8 @@ if ($action -eq 'sheets') {
 // membuat Excel modern crash/readonly (parent & child wajib satu
 // proses), OLE embedding deprecated sejak Office 2010. Jalur stabil:
 // Excel asli berjalan sebagai prosesnya sendiri dengan fitur penuh,
-// jendelanya dibuat borderless, dimiliki (owned) jendela Lokana, dan
+// jendelanya frame utuh (v0.3.10: caption dicabut = ribbon collapse),
+// dimiliki (owned) jendela Lokana, dan
 // ditempel persis pada rect pane tengah — mengikuti move/resize/
 // minimize Lokana seperti WhatsApp Web di dalam Lokana. Ini bukan
 // redirect dan bukan grid buatan; tanpa grid buatan bila Excel
@@ -1431,20 +1432,47 @@ try { $excel.Interactive = $true } catch {}
 # the frame instead of filling the pane.
 try { $excel.WindowState = -4143 } catch {}
 try { $wb.Windows.Item(1).WindowState = -4137 } catch {}
-# v0.3.8 ribbon: a minimized/auto-hidden ribbon persisted in the
-# Excel profile shows only tabs (or nothing) above the Name Box.
-# GetPressedMso('MinimizeRibbon') is the state probe; ExecuteMso
-# TOGGLES, so only execute when pressed/minimized. Also leave
-# full-screen view. All best-effort for older Excel versions.
-try { $excel.DisplayFullScreen = $false } catch {}
-$ribbonMin = try { [bool]$excel.CommandBars.GetPressedMso('MinimizeRibbon') } catch { '?' }
-if ($ribbonMin -eq $true) { try { $excel.CommandBars.ExecuteMso('MinimizeRibbon') } catch {} }
-$ribbonAfter = try { [bool]$excel.CommandBars.GetPressedMso('MinimizeRibbon') } catch { '?' }
+# v0.3.8 ribbon un-minimize + v0.3.10 exact errors: a minimized
+# ribbon persisted in the Excel profile shows only tabs above
+# the Name Box. GetPressedMso('MinimizeRibbon') is the probe;
+# ExecuteMso TOGGLES, so only execute when pressed. v0.3.9
+# swallowed every COM error in catch {} / '?', so a silently
+# failing probe was indistinguishable from a healthy ribbon;
+# now the exact exception message lands in Detail teknis.
+# NOTE order: this COM runs BEFORE glue; the post-glue proof is
+# the glue diag (client_top_inset + style flags + ribbon
+# verdict), because v0.3.9's caption strip after this probe is
+# what deleted the ribbon on Papah's PC.
+$fsBefore = try { [bool]$excel.DisplayFullScreen } catch { '?' }
+$fsErr = ''
+try { $excel.DisplayFullScreen = $false } catch { $fsErr = $_.Exception.Message }
+$fsAfter = try { [bool]$excel.DisplayFullScreen } catch { '?' }
+$ribbonErr = ''
+$ribbonMin = try { [bool]$excel.CommandBars.GetPressedMso('MinimizeRibbon') } catch { $ribbonErr = $_.Exception.Message; '?' }
+if ($ribbonMin -eq $true) { try { $excel.CommandBars.ExecuteMso('MinimizeRibbon') } catch { $ribbonErr = $_.Exception.Message } }
+$ribbonAfter = try { [bool]$excel.CommandBars.GetPressedMso('MinimizeRibbon') } catch { if (-not $ribbonErr) { $ribbonErr = $_.Exception.Message }; '?' }
+# v0.3.10 veto B3: screenshot Papah TANPA tab sama sekali =
+# ribbon height 0 / auto-hide collapse, bukan minimized
+# (minimized masih menyisakan tab). MinimizeRibbon toggle saja
+# tidak memulihkan auto-hide. Probe yang benar:
+# CommandBars('Ribbon').Height (full ~178, tabs-only ~78,
+# auto-hide ~0) dan pulihkan lewat SHOW.TOOLBAR('Ribbon',True)
+# + CommandBars('Ribbon').Visible. Semua error verbatim.
+$heightErr = ''
+$ribbonH = try { [int]$excel.CommandBars.Item('Ribbon').Height } catch { $heightErr = $_.Exception.Message; '?' }
+if ($ribbonH -is [int] -and $ribbonH -lt 40) {
+  try { [void]$excel.ExecuteExcel4Macro('SHOW.TOOLBAR("Ribbon",True)') } catch { $heightErr = $_.Exception.Message }
+  try { $excel.CommandBars.Item('Ribbon').Visible = $true } catch { if (-not $heightErr) { $heightErr = $_.Exception.Message } }
+}
+$ribbonHAfter = try { [int]$excel.CommandBars.Item('Ribbon').Height } catch { if (-not $heightErr) { $heightErr = $_.Exception.Message }; '?' }
+$ribbonErr = ($ribbonErr -replace '[|\r\n]', ' ')
+$fsErr = ($fsErr -replace '[|\r\n]', ' ')
+$heightErr = ($heightErr -replace '[|\r\n]', ' ')
 $appState = try { $excel.WindowState } catch { '?' }
 $wbState = try { $wb.Windows.Item(1).WindowState } catch { '?' }
 $winCount = try { $excel.Windows.Count } catch { '?' }
 $wbCount = try { $excel.Workbooks.Count } catch { '?' }
-Write-Output ("{0}|{1}|appWindowState={2} wbWindowState={3} windows={4} workbooks={5} ribbonMinimized={6}->{7}" -f $excel.Hwnd, $excel.Version, $appState, $wbState, $winCount, $wbCount, $ribbonMin, $ribbonAfter)
+Write-Output ("{0}|{1}|appWindowState={2} wbWindowState={3} windows={4} workbooks={5} ribbonMinimized={6}->{7} ribbonErr=[{8}] fullscreen={9}->{10} fsErr=[{11}] ribbonHeight={12}->{13} heightErr=[{14}]" -f $excel.Hwnd, $excel.Version, $appState, $wbState, $winCount, $wbCount, $ribbonMin, $ribbonAfter, $ribbonErr, $fsBefore, $fsAfter, $fsErr, $ribbonH, $ribbonHAfter, $heightErr)
 "#;
     let out = excel_com_powershell(script, &[
         ("LOKANA_XL_PATH", target.to_string_lossy().to_string()),
@@ -1456,6 +1484,45 @@ Write-Output ("{0}|{1}|appWindowState={2} wbWindowState={3} windows={4} workbook
     // WindowState, Excel window/workbook counts).
     let com_diag = out.split('|').skip(1).collect::<Vec<_>>().join("|");
     Ok((hwnd_raw, com_diag))
+}
+
+/// Veto B5: COM ribbon restore ran BEFORE glue, and the monitor
+/// only glues — nothing reasserted the ribbon after the style
+/// step. This probe attaches to the running Excel AFTER the
+/// first glue, re-runs the auto-hide/minimized restore, and
+/// reports Height before->after with verbatim errors, so Detail
+/// teknis proves the ribbon state in the glued window, not in
+/// the pre-glue window. Best-effort: a failed attach is reported
+/// in diag, never blocks the embed.
+#[cfg(target_os = "windows")]
+fn excel_com_ribbon_reassert(expect_hwnd: isize) -> String {
+    let script = r#"
+$ErrorActionPreference = 'Stop'
+$excel = [Runtime.InteropServices.Marshal]::GetActiveObject('Excel.Application')
+$err = ''
+$h = try { [int]$excel.CommandBars.Item('Ribbon').Height } catch { $err = $_.Exception.Message; '?' }
+$min = try { [bool]$excel.CommandBars.GetPressedMso('MinimizeRibbon') } catch { if (-not $err) { $err = $_.Exception.Message }; '?' }
+if ($min -eq $true) { try { $excel.CommandBars.ExecuteMso('MinimizeRibbon') } catch { if (-not $err) { $err = $_.Exception.Message } } }
+if ($h -is [int] -and $h -lt 40) {
+  try { [void]$excel.ExecuteExcel4Macro('SHOW.TOOLBAR("Ribbon",True)') } catch { if (-not $err) { $err = $_.Exception.Message } }
+  try { $excel.CommandBars.Item('Ribbon').Visible = $true } catch { if (-not $err) { $err = $_.Exception.Message } }
+}
+try { $excel.DisplayFullScreen = $false } catch { if (-not $err) { $err = $_.Exception.Message } }
+$h2 = try { [int]$excel.CommandBars.Item('Ribbon').Height } catch { if (-not $err) { $err = $_.Exception.Message }; '?' }
+$err = ($err -replace '[|\r\n]', ' ')
+Write-Output ("hwndCOM={0} ribbonHeightPascaGlue={1}->{2} minimizedPascaGlue={3} err=[{4}]" -f $excel.Hwnd, $h, $h2, $min, $err)
+"#;
+    match excel_com_powershell(script, &[]) {
+        Ok(out) => {
+            let out = out.trim().to_string();
+            if out.contains(&format!("hwndCOM={expect_hwnd}")) {
+                out
+            } else {
+                format!("{out} (hwnd tertempel={expect_hwnd}, instance bisa beda)")
+            }
+        }
+        Err(e) => format!("reassert pasca-glue gagal: {e}"),
+    }
 }
 
 #[tauri::command]
@@ -1644,6 +1711,26 @@ pub fn xl_excel_embed_open(
             let focus = if show { st.excel_hwnd } else { 0 };
             (embed_status_of(&guard.clone()), focus, spawn)
         };
+        // Veto B5: reassert ribbon AFTER glue (COM restore in
+        // excel_com_open ran before the style step). Outside the
+        // state lock; result appended to com_diag and diag
+        // refreshed with one re-glue so the screenshot shows
+        // Height pasca-glue next to the measured rects.
+        if focus_hwnd != 0 {
+            let reassert = excel_com_ribbon_reassert(focus_hwnd);
+            let mut guard = embed_state().lock().unwrap();
+            if let Some(st) = guard.as_mut() {
+                if st.open_id == open_id {
+                    st.com_diag = format!("{} | {}", st.com_diag, reassert);
+                    let show = st.visible && embed_win::owner_usable(st.owner_hwnd);
+                    st.diag = embed_win::glue(st.excel_hwnd, st.owner_hwnd, st.rect, show, st.gen, true);
+                    st.diag_hidden = !show;
+                    if !st.com_diag.is_empty() {
+                        st.diag = format!("{}\nCOM: {}", st.diag, st.com_diag);
+                    }
+                }
+            }
+        }
         // v0.2.1: prove the Excel window survives after glue;
         // fail loudly instead of silently falling back to the
         // Lokana grid. Visibility expectation follows the latest
@@ -1703,7 +1790,7 @@ pub fn xl_excel_embed_open(
             }
         }
         audit(&app, &ws.name, "excel_embed_open", &rel,
-              "Microsoft Excel asli ditempel di pane tengah Lokana (owned borderless window + COM)");
+              "Microsoft Excel asli ditempel di pane tengah Lokana (owned window frame utuh + COM)");
         Ok(embed_status_of(&embed_state().lock().unwrap().clone()))
     }
 }

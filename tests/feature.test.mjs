@@ -97,9 +97,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.9");
-assert.equal(tauriConf.version, "0.3.9");
-assert.ok(cargoToml.includes('version = "0.3.9"'));
+assert.equal(pkg.version, "0.3.10");
+assert.equal(tauriConf.version, "0.3.10");
+assert.ok(cargoToml.includes('version = "0.3.10"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -621,4 +621,34 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.equal(tauriConf.bundle.category, "Business");
   assert.ok(existsSync("docs/REVIEW-v0.3.9.md") && existsSync("docs/RELEASE-NOTES-v0.3.9.md"));
   console.log("v0.3.9 repositioning tests OK");
+}
+
+// v0.3.10 ribbon hilang: frame Excel utuh + COM auto-hide + diag v2
+{
+  assert.ok(glueRs.includes("glued_style") && glueRs.includes("WS_CAPTION_BIT"),
+    "glued_style keeps/restores caption frame");
+  assert.ok(!glueRs.includes("let want = (cur & !strip) | WS_POPUP"),
+    "caption strip + WS_POPUP removed");
+  assert.ok(glueRs.includes("ribbon_verdict") && glueRs.includes("HILANG?"),
+    "ribbon verdict flags collapsed NC strip");
+  assert.ok(glueRs.includes("MsoCommandBar") && glueRs.includes("child Excel:"),
+    "diag enumerates MsoCommandBar/XLDESK/EXCEL7 children");
+  assert.ok(glueRs.includes("style flags:") && glueRs.includes("sebelum glue:"),
+    "diag style decode before/after");
+  assert.ok(glueRs.includes("inset mentah DWM-vs-window"),
+    "diag raw insets when frame_insets rejects >64px");
+  assert.ok(wsRs.includes("CommandBars.Item('Ribbon').Height") && wsRs.includes("ribbonHeight="),
+    "COM ribbon Height probe before/after");
+  assert.ok(wsRs.includes('SHOW.TOOLBAR("Ribbon",True)'),
+    "COM restores auto-hidden ribbon");
+  assert.ok(wsRs.includes("ribbonErr=[") && wsRs.includes("heightErr=["),
+    "COM errors verbatim in diag, not swallowed");
+  assert.ok(wsRs.includes("excel_com_ribbon_reassert") && wsRs.includes("ribbonHeightPascaGlue="),
+    "COM reassert after glue");
+  assert.ok(harness2.includes("caption KEPT") && harness2.includes("caption strip collapses"),
+    "harness NC collapses without caption, glue restores");
+  const html2 = readFileSync("ui/index.html", "utf8");
+  assert.ok(!html2.includes("ribbon utuh"), "UI ribbon claim downgraded until PC proof");
+  assert.ok(existsSync("docs/REVIEW-v0.3.10.md") && existsSync("docs/RELEASE-NOTES-v0.3.10.md"));
+  console.log("v0.3.10 ribbon frame-utuh tests OK");
 }

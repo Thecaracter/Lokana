@@ -1,4 +1,28 @@
-// Lokana v0.3.8: rect glue for the real Microsoft Excel window.
+// Lokana v0.3.10: rect glue for the real Microsoft Excel window.
+//
+// v0.3.10 RIBBON ROOT CAUSE (Papah's PC v0.3.9: topbar Lokana,
+// lalu langsung Name Box E14/formula bar, File/Home/Insert TIDAK
+// ADA): glue STRIPPED WS_CAPTION|WS_THICKFRAME|WS_SYSMENU|min/max
+// boxes and added WS_POPUP. Office draws caption + ribbon tabs +
+// ribbon body in the extended NON-CLIENT frame that only exists
+// while the window keeps its caption frame; removing WS_CAPTION
+// collapses that NC strip entirely, so the client (Name Box)
+// starts at the window top and there is no ribbon left to
+// position. v0.3.8's top-inset fix was correct geometry for a
+// ribbon that the style strip had already deleted, and the COM
+// un-minimize ran BEFORE the strip. The harness dummy hid this:
+// its WM_NCCALCSIZE added the 96px NC strip unconditionally,
+// even after the strip, modelling the opposite of Office.
+// Fix: the Excel frame stays INTACT (glued_style keeps/restores
+// WS_CAPTION|WS_THICKFRAME|WS_SYSMENU|min/max boxes, clears
+// WS_POPUP|WS_CHILD|WS_MAXIMIZE|WS_MINIMIZE state), DWM bounds
+// (title bar + tabs + ribbon + client) land flush on the pane,
+// and a window stripped by v0.3.9 gets its caption restored by
+// the next glue tick. Trade-off, deliberate: Excel's own title
+// bar + min/max/close show at the pane top, exactly like Excel
+// asli; hiding it by offset would need separating caption from
+// ribbon tabs inside one NC strip, which no API measures, and
+// guessing that offset is what cut the ribbon in v0.3.7.
 //
 // v0.3.8 RIBBON FIX (Papah's PC: menu/ribbon hilang terpotong,
 // langsung Name Box): Office draws caption + ribbon tabs + ribbon
@@ -172,6 +196,55 @@ pub fn compensation_insets(insets: (i32, i32, i32, i32)) -> (i32, i32, i32, i32)
     (insets.0, 0, insets.2, insets.3)
 }
 
+// Win32 style bits (values fixed by the API; kept as plain
+// constants so glued_style is unit-testable off Windows).
+pub const WS_POPUP_BIT: isize = 0x8000_0000u32 as i32 as isize;
+pub const WS_CHILD_BIT: isize = 0x4000_0000;
+pub const WS_MINIMIZE_BIT: isize = 0x2000_0000;
+pub const WS_MAXIMIZE_BIT: isize = 0x0100_0000;
+pub const WS_CAPTION_BIT: isize = 0x00C0_0000;
+pub const WS_SYSMENU_BIT: isize = 0x0008_0000;
+pub const WS_THICKFRAME_BIT: isize = 0x0004_0000;
+pub const WS_MINIMIZEBOX_BIT: isize = 0x0002_0000;
+pub const WS_MAXIMIZEBOX_BIT: isize = 0x0001_0000;
+
+/// Style for glued Excel (v0.3.10): frame INTACT. Office's
+/// ribbon lives in the caption NC frame, so WS_CAPTION /
+/// WS_THICKFRAME / WS_SYSMENU / min/max boxes are kept AND
+/// restored when a previous version stripped them; only the
+/// popup/child kind and the maximized/minimized STATE bits are
+/// cleared so SetWindowPos to the pane sticks. WS_VISIBLE and
+/// every other bit pass through untouched.
+pub fn glued_style(cur: isize) -> isize {
+    (cur & !(WS_POPUP_BIT | WS_CHILD_BIT | WS_MAXIMIZE_BIT | WS_MINIMIZE_BIT))
+        | WS_CAPTION_BIT
+        | WS_THICKFRAME_BIT
+        | WS_SYSMENU_BIT
+        | WS_MINIMIZEBOX_BIT
+        | WS_MAXIMIZEBOX_BIT
+}
+
+/// Screenshot-able ribbon verdict from the measured NC strip
+/// (client_top_inset = caption+tabs+ribbon height above the
+/// Name Box). Full ribbon measures roughly 100-150px, tabs-only
+/// (minimized) roughly 60px, caption alone roughly 31px, and a
+/// collapsed NC (v0.3.9 caption strip) ~0px. Below 40px there
+/// are not even ribbon tabs: say so loudly in Detail teknis
+/// instead of reporting a green fit over a missing ribbon.
+pub fn ribbon_verdict(client_top_inset: Option<i32>, caption: bool) -> String {
+    match client_top_inset {
+        Some(v) if v >= 40 => format!(
+            "ribbon: strip NC {v}px di dalam pane (caption+tab+ribbon di atas Name Box, caption={})",
+            if caption { "ada" } else { "TIDAK ADA" }
+        ),
+        Some(v) => format!(
+            "ribbon: HILANG? strip NC hanya {v}px (caption={}) — tab File/Home/Insert tidak muat di strip sekecil ini; kirim screenshot Detail teknis ini",
+            if caption { "ada" } else { "TIDAK ADA" }
+        ),
+        None => "ribbon: strip NC tidak terbaca — kirim screenshot Detail teknis ini".to_string(),
+    }
+}
+
 /// Window rect to pass to SetWindowPos so the VISIBLE bounds land
 /// exactly on the target, given the frame insets. Top inset is
 /// never compensated (see compensation_insets).
@@ -282,6 +355,59 @@ pub mod embed_win {
             }
             let win = window_rect(ex)?;
             Some(origin.y - win.top)
+        }
+    }
+
+    /// Veto B7 diag: enumerate Excel's child windows that carry
+    /// the ribbon/workspace (MsoCommandBar = ribbon host,
+    /// XLDESK = workspace, EXCEL7 = workbook) with screen rect,
+    /// height and visibility. Modern Office may host the ribbon
+    /// as a client child, in which case client_top_inset ~0 is
+    /// healthy and THIS line is the ribbon proof; a missing or
+    /// 0-height/invisible MsoCommandBar is the collapse proof.
+    pub fn child_diag(ex: HWND) -> String {
+        use windows::core::BOOL;
+        unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            unsafe {
+                let out = &mut *(lparam.0 as *mut Vec<String>);
+                if out.len() >= 12 {
+                    return BOOL(0);
+                }
+                let mut buf = [0u16; 64];
+                let n = GetClassNameW(hwnd, &mut buf);
+                if n > 0 {
+                    let class = String::from_utf16_lossy(&buf[..n as usize]);
+                    if ["MsoCommandBar", "XLDESK", "EXCEL7"].contains(&class.as_str()) {
+                        let mut r = RECT::default();
+                        let _ = GetWindowRect(hwnd, &mut r);
+                        out.push(format!(
+                            "{} ({},{})-({},{}) h={} vis={}",
+                            class,
+                            r.left,
+                            r.top,
+                            r.right,
+                            r.bottom,
+                            r.bottom - r.top,
+                            IsWindowVisible(hwnd).as_bool() as u8
+                        ));
+                    }
+                }
+                BOOL(1)
+            }
+        }
+        let mut found: Vec<String> = Vec::new();
+        unsafe {
+            let _ = EnumChildWindows(
+                Some(ex),
+                Some(collect),
+                LPARAM(&mut found as *mut Vec<String> as isize),
+            );
+        }
+        if found.is_empty() {
+            "child Excel: MsoCommandBar/XLDESK/EXCEL7 tidak ditemukan (ribbon host hilang?)"
+                .to_string()
+        } else {
+            format!("child Excel: {}", found.join("; "))
         }
     }
 
@@ -451,24 +577,24 @@ pub mod embed_win {
             if show && IsZoomed(ex).as_bool() {
                 let _ = ShowWindow(ex, SW_HIDE);
             }
-            let strip = (WS_CAPTION.0
-                | WS_THICKFRAME.0
-                | WS_SYSMENU.0
-                | WS_MINIMIZEBOX.0
-                | WS_MAXIMIZEBOX.0
-                | WS_MAXIMIZE.0
-                | WS_MINIMIZE.0) as isize;
+            // v0.3.10: frame INTACT (see header). Stripping
+            // WS_CAPTION deleted Office's NC ribbon strip; the
+            // v0.3.8 geometry fix then positioned a ribbon that
+            // no longer existed. glued_style also RESTORES the
+            // caption on a window stripped by v0.3.9, so the
+            // ribbon returns on the first tick after upgrade.
             let cur = get_long(excel, GWL_STYLE);
-            let want = (cur & !strip) | WS_POPUP.0 as isize;
+            let style_before = cur;
+            let want = super::glued_style(cur);
             let style_changed = want != cur;
             if style_changed {
                 set_long(excel, GWL_STYLE, want);
             }
-            // B6: ex-style too — APPWINDOW would give glued Excel
-            // its own taskbar button; WINDOWEDGE/CLIENTEDGE add a
-            // visible frame edge inside the pane. Restored on
-            // detach from the saved originals.
-            let ex_strip = (WS_EX_APPWINDOW.0 | WS_EX_WINDOWEDGE.0 | WS_EX_CLIENTEDGE.0) as isize;
+            // Ex-style: strip APPWINDOW only (own taskbar
+            // button). WINDOWEDGE/CLIENTEDGE stay: v0.3.10 keeps
+            // Excel's frame exactly as Office made it, changing
+            // as little as possible around the ribbon.
+            let ex_strip = WS_EX_APPWINDOW.0 as isize;
             let cur_ex = get_long(excel, GWL_EXSTYLE);
             let want_ex = cur_ex & !ex_strip;
             let ex_changed = want_ex != cur_ex;
@@ -719,6 +845,67 @@ pub mod embed_win {
             };
             let after = visible_bounds(ex);
             let win_rect = window_rect(ex).unwrap_or_default();
+            // v0.3.10 diag: client rect in screen coords (Name
+            // Box top-left) + decoded style flags + ribbon
+            // verdict, so one screenshot separates "ribbon
+            // collapsed" (strip ~0, caption hilang) from
+            // "ribbon minimized" (strip ~60) from healthy.
+            let (client_screen, top_inset) = {
+                let mut o = POINT { x: 0, y: 0 };
+                let mut cr = RECT::default();
+                if ClientToScreen(ex, &mut o).as_bool()
+                    && GetClientRect(ex, &mut cr).is_ok()
+                {
+                    (
+                        format!(
+                            "({},{})-({},{})",
+                            o.x,
+                            o.y,
+                            o.x + (cr.right - cr.left),
+                            o.y + (cr.bottom - cr.top)
+                        ),
+                        Some(o.y - win_rect.top),
+                    )
+                } else {
+                    ("?".to_string(), client_top_inset(ex))
+                }
+            };
+            let style_now = get_long(excel, GWL_STYLE) as u32;
+            let flag = |bit: u32| if style_now & bit != 0 { 1 } else { 0 };
+            let style_flags = format!(
+                "caption={} thickframe={} sysmenu={} minbox={} maxbox={} popup={} child={} maximize={} minimize={}",
+                flag(WS_CAPTION.0),
+                flag(WS_THICKFRAME.0),
+                flag(WS_SYSMENU.0),
+                flag(WS_MINIMIZEBOX.0),
+                flag(WS_MAXIMIZEBOX.0),
+                flag(WS_POPUP.0),
+                flag(WS_CHILD.0),
+                flag(WS_MAXIMIZE.0),
+                flag(WS_MINIMIZE.0),
+            );
+            let ribbon_line =
+                super::ribbon_verdict(top_inset, style_now & WS_CAPTION.0 != 0);
+            let before_u = style_before as u32;
+            let style_before_flags = format!(
+                "caption={} popup={} maximize={}",
+                (before_u & WS_CAPTION.0 != 0) as u8,
+                (before_u & WS_POPUP.0 != 0) as u8,
+                (before_u & WS_MAXIMIZE.0 != 0) as u8,
+            );
+            // Veto B8: frame_insets rejects >64px silently; show
+            // the raw measured insets when that happens.
+            let raw_insets = match (window_rect(ex), visible_bounds(ex)) {
+                (Some(win), Some((vis, _))) => format!(
+                    "l={} t={} r={} b={}",
+                    vis.left - win.left,
+                    vis.top - win.top,
+                    win.right - vis.right,
+                    win.bottom - vis.bottom
+                ),
+                _ => "?".to_string(),
+            };
+            let child_line = child_diag(ex);
             let inset_line = match measured_insets {
                 Some((l, t, r, b)) if attempts == 0 => {
                     format!("inset frame terukur: l={} t={} r={} b={} percobaan=0 (tick skip)", l, t, r, b)
@@ -737,9 +924,9 @@ pub mod embed_win {
                 ),
             };
             let fit = match after {
-                Some((b, _)) if fits(&b) => "fit: OK persis pane".to_string(),
+                Some((b, _)) if fits(&b) => format!("fit: OK persis pane; {}", &ribbon_line),
                 Some((b, _)) => format!(
-                    "fit: TIDAK BISA FIT{} target {}x{} sesudah {}x{} (Excel menolak ukuran/posisi, atau minimum jendela Excel > pane){}",
+                    "fit: TIDAK BISA FIT{} target {}x{} sesudah {}x{} (Excel menolak ukuran/posisi, atau minimum jendela Excel > pane){}; {}",
                     if verified_clamp
                         || (verified_settled && !same_rect)
                     {
@@ -755,7 +942,8 @@ pub mod embed_win {
                         String::new()
                     } else {
                         format!("; {}", retry_note)
-                    }
+                    },
+                    &ribbon_line
                 ),
                 None => "fit: tidak terbaca".to_string(),
             };
@@ -772,8 +960,14 @@ pub mod embed_win {
                 win_rect.left, win_rect.top, win_rect.right, win_rect.bottom,
                 inset_line,
                 format!(
-                    "client_top_inset={} (caption+ribbon Excel di NC atas client/Name Box; inset atas TIDAK dikompensasi, tepi atas jendela persis tepi atas pane agar File/Home/Insert/Page Layout/Formulas/Data/Review/View utuh)",
-                    client_top_inset(ex).map(|v| v.to_string()).unwrap_or_else(|| "?".into())
+                    "client_top_inset={} clientRectLayar={} (caption+ribbon Excel di NC atas client/Name Box; inset atas TIDAK dikompensasi, tepi atas jendela persis tepi atas pane agar File/Home/Insert/Page Layout/Formulas/Data/Review/View utuh)\n{}\nstyle flags: {} (sebelum glue: {})\ninset mentah DWM-vs-window: {}\n{}",
+                    top_inset.map(|v| v.to_string()).unwrap_or_else(|| "?".into()),
+                    client_screen,
+                    ribbon_line,
+                    style_flags,
+                    style_before_flags,
+                    raw_insets,
+                    child_line,
                 ),
                 fit,
                 get_long(excel, GWL_STYLE), get_long(excel, GWL_EXSTYLE),
@@ -1170,6 +1364,37 @@ mod tests {
             assert_eq!(wx + 7, t.x);
             assert_eq!(wx + ww - 7, t.x + t.w);
         }
+    }
+
+    #[test]
+    fn glued_style_keeps_and_restores_caption_frame() {
+        use super::*;
+        // Normal Excel frame passes through (only state bits go).
+        let excel = WS_CAPTION_BIT | WS_THICKFRAME_BIT | WS_SYSMENU_BIT
+            | WS_MINIMIZEBOX_BIT | WS_MAXIMIZEBOX_BIT | 0x1000_0000; // WS_VISIBLE
+        assert_eq!(glued_style(excel), excel);
+        assert_eq!(glued_style(excel | WS_MAXIMIZE_BIT), excel);
+        // v0.3.9 stripped leftover: popup, no caption -> restored.
+        let stripped = WS_POPUP_BIT | 0x1000_0000;
+        let fixed = glued_style(stripped);
+        assert_eq!(fixed & WS_CAPTION_BIT, WS_CAPTION_BIT, "caption restored");
+        assert_eq!(fixed & WS_THICKFRAME_BIT, WS_THICKFRAME_BIT);
+        assert_eq!(fixed & WS_POPUP_BIT, 0, "popup cleared");
+        assert_eq!(fixed & WS_CHILD_BIT, 0);
+        assert_eq!(fixed & 0x1000_0000, 0x1000_0000, "visible kept");
+        // Idempotent: glue ticks must not churn style.
+        assert_eq!(glued_style(fixed), fixed);
+    }
+
+    #[test]
+    fn ribbon_verdict_flags_collapsed_nc() {
+        use super::ribbon_verdict;
+        assert!(ribbon_verdict(Some(124), true).contains("di dalam pane"));
+        assert!(ribbon_verdict(Some(62), true).contains("di dalam pane"));
+        let hilang = ribbon_verdict(Some(0), false);
+        assert!(hilang.contains("HILANG") && hilang.contains("caption=TIDAK ADA"));
+        assert!(ribbon_verdict(Some(31), true).contains("HILANG"));
+        assert!(ribbon_verdict(None, true).contains("tidak terbaca"));
     }
 
     #[test]
