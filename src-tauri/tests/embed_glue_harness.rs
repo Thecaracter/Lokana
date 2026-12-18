@@ -861,7 +861,10 @@ fn embed_glue_harness_windows() {
         cvis.bottom - cvis.top,
         clamp_diag.lines().find(|l| l.starts_with("fit:")).unwrap_or("-")
     );
-    assert!(cvis.right - cvis.left >= 479, "clamped to min track width");
+    // v0.3.10 frame utuh: min-track 480 = lebar WINDOW; visible
+    // (DWM) lebih kecil sebesar invisible border kiri+kanan
+    // (480-14=466), bukan 480 seperti era caption dicabut.
+    assert!(cvis.right - cvis.left >= 465, "clamped to min track width minus frame insets");
     assert!(clamp_diag.contains("TIDAK BISA FIT"), "diag reports clamp: {clamp_diag}");
     assert!(clamp_diag.contains("terverifikasi clamp"), "clamp verified, not just stored: {clamp_diag}");
     let stats_path = stats_file.to_string_lossy().to_string();
