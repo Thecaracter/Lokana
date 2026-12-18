@@ -97,9 +97,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.9");
-assert.equal(tauriConf.version, "0.3.9");
-assert.ok(cargoToml.includes('version = "0.3.9"'));
+assert.equal(pkg.version, "0.3.10");
+assert.equal(tauriConf.version, "0.3.10");
+assert.ok(cargoToml.includes('version = "0.3.10"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -405,7 +405,7 @@ const libRs033 = readFileSync("src-tauri/src/lib.rs", "utf8");
 const cap033 = readFileSync("src-tauri/capabilities/default.json", "utf8");
 assert.ok(!html.includes('id="museLoginDialog"') && !html.includes("Selesai / Tutup") && !html.includes('id="museLoginDone"'), "no center modal, no Selesai/Tutup");
 assert.ok(html.indexOf('id="agentPanel"') < html.indexOf('id="museLoginBody"') && html.indexOf('id="museLoginBody"') < html.indexOf('id="excelPanel"'), "login body inside right side-panel");
-assert.ok(html.includes('id="museLoginClose"') && html.includes('id="museLoginRetry"') && html.includes('id="museLoginPanelRow"'));
+assert.ok(!html.includes('id="museLoginClose"') && html.includes('id="museLoginRetry"') && html.includes('id="museLoginPanelRow"')); // v0.3.10: Tutup sisa modal dihapus
 assert.ok(css.includes(".museLoginBody{") && css.includes(".museSideBtn{"), "side-panel login + sidebar icon styles");
 assert.ok(js.includes('invoke("open_muse_login", { rect: museLoginRect() })'), "panel body rect to backend");
 assert.ok(js.includes("museLoginHide") && js.includes('invoke("close_muse_login")') && js.includes("xlEmbedSync(false)"), "close refreshes same Excel");
@@ -621,4 +621,57 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.equal(tauriConf.bundle.category, "Business");
   assert.ok(existsSync("docs/REVIEW-v0.3.9.md") && existsSync("docs/RELEASE-NOTES-v0.3.9.md"));
   console.log("v0.3.9 repositioning tests OK");
+}
+
+// v0.3.10 ribbon hilang: frame Excel utuh + COM auto-hide + diag v2
+{
+  assert.ok(glueRs.includes("glued_style") && glueRs.includes("WS_CAPTION_BIT"),
+    "glued_style keeps/restores caption frame");
+  assert.ok(!glueRs.includes("let want = (cur & !strip) | WS_POPUP"),
+    "caption strip + WS_POPUP removed");
+  assert.ok(glueRs.includes("ribbon_verdict") && glueRs.includes("HILANG?"),
+    "ribbon verdict flags collapsed NC strip");
+  assert.ok(glueRs.includes("MsoCommandBar") && glueRs.includes("child Excel:"),
+    "diag enumerates MsoCommandBar/XLDESK/EXCEL7 children");
+  assert.ok(glueRs.includes("style flags:") && glueRs.includes("sebelum glue:"),
+    "diag style decode before/after");
+  assert.ok(glueRs.includes("inset mentah DWM-vs-window"),
+    "diag raw insets when frame_insets rejects >64px");
+  assert.ok(wsRs.includes("CommandBars.Item('Ribbon').Height") && wsRs.includes("ribbonHeight="),
+    "COM ribbon Height probe before/after");
+  assert.ok(wsRs.includes('SHOW.TOOLBAR("Ribbon",True)'),
+    "COM restores auto-hidden ribbon");
+  assert.ok(wsRs.includes("ribbonErr=[") && wsRs.includes("heightErr=["),
+    "COM errors verbatim in diag, not swallowed");
+  assert.ok(wsRs.includes("excel_com_ribbon_reassert") && wsRs.includes("ribbonHeightPascaGlue="),
+    "COM reassert after glue");
+  assert.ok(harness2.includes("caption KEPT") && harness2.includes("caption strip collapses"),
+    "harness NC collapses without caption, glue restores");
+  const html2 = readFileSync("ui/index.html", "utf8");
+  assert.ok(!html2.includes("ribbon utuh"), "UI ribbon claim downgraded until PC proof");
+  assert.ok(existsSync("docs/REVIEW-v0.3.10.md") && existsSync("docs/RELEASE-NOTES-v0.3.10.md"));
+  console.log("v0.3.10 ribbon frame-utuh tests OK");
+}
+
+// v0.3.10 scope-2: mode Muse = webview chat, bukan agent API key
+{
+  const html3 = readFileSync("ui/index.html", "utf8");
+  assert.ok(!html3.includes('id="museLoginClose"'), "no leftover modal Tutup button in Muse panel");
+  assert.ok(js.includes('if (aiMode !== "apikey")') && js.includes("TIDAK PERNAH memanggil agent API key"),
+    "agentForm submit guarded: Muse mode never routes to agent_send");
+  const submitAt = js.indexOf('el("agentForm").addEventListener("submit"');
+  const guardAt = js.indexOf('if (aiMode !== "apikey")', submitAt);
+  const sendAt = js.indexOf('invoke("agent_send"', submitAt);
+  assert.ok(guardAt > submitAt && sendAt > guardAt, "mode guard runs before agent_send");
+  assert.ok(js.includes('"#agentList", "#agentForm"') && js.includes('Muse ? "none" : ""'),
+    "Muse mode hides local agent chat elements");
+  assert.ok(js.includes("lokana.museLoggedIn") && js.includes("panel ini jadi chat Muse"),
+    "login done keeps webview as persistent Muse chat");
+  assert.ok(!js.includes('listen("muse-login-done", () => { museLoginHide(true); })'),
+    "login done no longer closes the webview");
+  assert.ok(js.includes("museLoggedIn && !museLoginOpen") && js.includes("museLoginShow()"),
+    "panel open in Muse mode reopens chat webview when logged in");
+  assert.ok(js.includes("Klik Coba lagi. (Screenshot baris ini"),
+    "login failure error screenshot-able with retry");
+  console.log("v0.3.10 Muse mode routing tests OK");
 }

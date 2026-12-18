@@ -4590,7 +4590,8 @@ async fn open_link_popup(
 /// sesi tetap login antar-restart. Auto-tutup: on_navigation
 /// mencatat kunjungan halaman auth/login, lalu navigasi kembali
 /// ke muse.ai non-auth = login selesai -> event muse-login-done
-/// ke UI yang menutup webview + refresh status/Excel refit.
+/// ke UI; v0.3.10 webview TIDAK ditutup — panel jadi chat
+/// Muse persisten (profil profiles/muse-login).
 /// Tanpa capability IPC untuk label ini (capabilities hanya
 /// "main"); password tidak dibaca/disimpan, login resmi langsung
 /// ke Meta, tanpa bypass.
@@ -4639,7 +4640,7 @@ async fn open_muse_login(
         set_bounds_logical(&wv, pos, size);
         let _ = wv.show();
         wv.set_focus().map_err(|e| format!("Login Muse gagal difokuskan: {e}"))?;
-        return Ok("Login langsung ke Meta di panel ini; otomatis tertutup setelah berhasil.".into());
+        return Ok("Login langsung ke Meta di panel ini; setelah berhasil panel ini jadi chat Muse.".into());
     }
     // Profil persisten: sesi login tersimpan antar-restart.
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?
@@ -4673,7 +4674,7 @@ async fn open_muse_login(
         .map_err(|e| format!("Login Muse gagal dibuat: {e}"))?;
     let _ = wv.show();
     wv.set_focus().map_err(|e| format!("Login Muse gagal difokuskan: {e}"))?;
-    Ok("Login langsung ke Meta di panel ini; otomatis tertutup setelah berhasil.".into())
+    Ok("Login langsung ke Meta di panel ini; setelah berhasil panel ini jadi chat Muse.".into())
 }
 #[tauri::command]
 fn muse_login_resize(app: tauri::AppHandle, rect: MuseLoginRect) {
