@@ -97,9 +97,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.8");
-assert.equal(tauriConf.version, "0.3.8");
-assert.ok(cargoToml.includes('version = "0.3.8"'));
+assert.equal(pkg.version, "0.3.9");
+assert.equal(tauriConf.version, "0.3.9");
+assert.ok(cargoToml.includes('version = "0.3.9"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -608,3 +608,17 @@ assert.ok(html.includes("6 skill bawaan") && html.includes("ikut terinstal"),
 assert.ok(build.includes("Bundled skill installed OK") && build.includes("bundled skill missing after silent install"),
   "CI silent-install test asserts all 6 bundled skills land in install dir");
 console.log("v0.3.8 iterasi 2 veto tests OK");
+
+// v0.3.9 repositioning ruang kerja admin
+{
+  const readme = readFileSync("README.md", "utf8");
+  const html = readFileSync("ui/index.html", "utf8");
+  assert.ok(readme.includes("Ruang kerja admin: WA pelanggan + Excel asli + AI yang minta izin dulu"));
+  assert.ok(readme.includes("The admin workspace: customer WhatsApp + real Excel"));
+  assert.ok(!readme.includes("Semua dunia chat, satu ruang."));
+  assert.ok(html.includes("Ruang kerja admin: WA pelanggan + Excel sungguhan + AI yang minta izin dulu."));
+  assert.ok(pkg.description.includes("ruang kerja admin"));
+  assert.equal(tauriConf.bundle.category, "Business");
+  assert.ok(existsSync("docs/REVIEW-v0.3.9.md") && existsSync("docs/RELEASE-NOTES-v0.3.9.md"));
+  console.log("v0.3.9 repositioning tests OK");
+}

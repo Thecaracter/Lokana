@@ -4,8 +4,8 @@
 
 # Lokana
 
-### Semua dunia chat, satu ruang.
-### Every chat world, one space.
+### Ruang kerja admin: WA pelanggan + Excel asli + AI yang minta izin dulu.
+### The admin workspace: customer WhatsApp + real Excel + an AI that asks permission first.
 
 [![Build Lokana](https://github.com/Thecaracter/Lokana/actions/workflows/build.yml/badge.svg)](https://github.com/Thecaracter/Lokana/actions/workflows/build.yml)
 [![Test agent (Rust)](https://github.com/Thecaracter/Lokana/actions/workflows/test.yml/badge.svg)](https://github.com/Thecaracter/Lokana/actions/workflows/test.yml)
@@ -21,24 +21,23 @@
 
 ## Bahasa Indonesia
 
-Lokana adalah aplikasi desktop ringan untuk membuka banyak layanan sosial dan pesan dalam satu tempat. WhatsApp, Telegram, Instagram, dan layanan lain bisa hidup berdampingan tanpa membuka banyak jendela browser, lengkap dengan panel notifikasi terpusat yang bisa dipin dan AI Agent untuk membantu membaca serta membalas pesan dengan konfirmasi.
+Lokana adalah ruang kerja admin di desktop: **WhatsApp pelanggan** di pane layanan, **Microsoft Excel asli** tertanam di pane tengah, dan **AI controller** di side-panel kanan yang **minta izin dulu** sebelum menulis apa pun. Order masuk WA, cek stok dan piutang di Excel, balas pelanggan — satu pekerjaan, tanpa alt-tab.
 
-> Nama **Lokana** berasal dari akar Sanskerta *loka*: dunia atau ruang. Idenya sederhana: semua dunia chat Anda, bertemu dalam satu ruang.
+> Nama **Lokana** berasal dari akar Sanskerta *loka*: dunia atau ruang. Ruang kerja admin Anda, dalam satu tempat.
 
 ### Kenapa Lokana?
 
-- **Ringan** — hanya layanan yang sedang dibuka yang berjalan aktif, layanan lain bisa diparkir agar RAM tetap hemat.
-- **Panel notifikasi pin** — semua notifikasi layanan terkumpul di satu panel, bisa dipin di samping, tetap tercatat saat mode senyap.
-- **AI Agent** — baca halaman layanan, klik, ketik, screenshot, baca CSV/Sheets, dan ingat konteks dengan memori lokal.
-- **Balas dengan konfirmasi** — agent membantu menyiapkan balasan, manusia tetap yang memutuskan kirim atau tidak.
-- **Bot Telegram** — kendali jarak jauh dari HP dengan konfirmasi YA/TIDAK.
-- **Banyak akun** — layanan yang sama bisa ditambahkan berkali-kali dengan sesi login terpisah.
-- **Download manager** — unduhan tercatat rapi dengan gerbang sesi untuk keamanan berkas.
-- **PIN lock** — kunci aplikasi saat ditinggal, dengan dukungan Windows Hello bila tersedia.
-- **Excel overpower lokal** — viewer/edit .xlsx berizin, evaluator formula lanjutan (SUMIFS/COUNTIFS/TEXT/DATE/teks/TEXTJOIN), audit, cleaning auto-apply terpilih dengan backup/undo, chart batang/garis/pie.
-- **MCP + consent GUI** — tool baca/draft untuk client MCP; tool tulis wajib izin eksplisit per panggilan, timeout/deny tidak dieksekusi.
-- **OCR lokal** — invoice/struk/screenshot dibaca di perangkat lewat Windows.Media.Ocr dengan field terstruktur.
-- **Update checker** — cek rilis terbaru langsung dari GitHub Lokana, installer x64/x86/ARM64.
+- **Excel asli, bukan kloningan** — Microsoft Excel sungguhan tertanam di pane tengah, ribbon utuh dan bisa diklik. Template bos, macro, format, dan print setting semua asli.
+- **WA + Excel + AI satu ruang** — chat pelanggan dan file kerja berdampingan; panel Muse dibuka, ditutup, atau ditarik lebarnya, Excel menyesuaikan.
+- **AI minta izin dulu** — izin folder per create/read/edit/delete, backup sebelum edit, pratinjau diff, audit log, STOP switch. Tool tulis MCP wajib consent per panggilan; balas chat wajib konfirmasi manusia.
+- **6 skill admin kongsi terinstal** — `excel-master-kongsi` (rumus copy-paste separator titik koma `;`, rekonsiliasi, margin, piutang, Suggest Refill/PO/Tarik/Training), `active-context-reader`, `data-audit`, `it-scripting-helper`, `whatsapp-quick-draft`, `report-formatter`.
+- **Login Muse gaya ekstensi** — ikon Muse di sidebar kiri, side-panel kanan, sesi persisten; password tidak dibaca atau disimpan.
+- **File tidak di-upload** — Excel dan dokumen dibaca lokal di PC Anda; folder hanya diakses sesuai izin yang Anda berikan.
+- **OCR lokal** — invoice/struk/screenshot dibaca di perangkat lewat Windows.Media.Ocr.
+- **Pendukung multi-chat** — Telegram, Instagram, YouTube, dan layanan lain tetap bisa ditambah banyak akun, dengan panel notifikasi pin, download manager, dan PIN lock.
+- **Ringan dan update dalam aplikasi** — Tauri, layanan lain bisa diparkir agar RAM hemat; update dari dalam aplikasi, installer x64/x86/ARM64.
+
+> Screenshot produk asli belum ditambahkan di README ini; tampilan akan didokumentasikan dari PC pengguna setelah konfirmasi visual, bukan gambar fabrikasi.
 
 ### Brand
 
@@ -73,24 +72,23 @@ Lihat [`LICENSE`](LICENSE). WhatsApp, Telegram, Instagram, YouTube, dan nama ser
 
 ## English
 
-Lokana is a lightweight desktop app for opening many social and messaging services in one place. WhatsApp, Telegram, Instagram, and other services can live side by side without a pile of browser windows, with a central notification panel you can pin and an AI Agent that helps read and reply to messages with confirmation.
+Lokana is a desktop admin workspace: **customer WhatsApp** in the service pane, **real Microsoft Excel** embedded in the centre pane, and an **AI controller** in the right side-panel that **asks permission first** before writing anything. An order arrives on WhatsApp, you check stock and receivables in Excel, you reply to the customer — one job, no alt-tabbing.
 
-> The name **Lokana** comes from the Sanskrit root *loka*: world or space. The idea is simple: every chat world you have, meeting in one space.
+> The name **Lokana** comes from the Sanskrit root *loka*: world or space. Your admin workspace, in one place.
 
 ### Why Lokana?
 
-- **Lightweight** — only the service you are using stays active; others can be parked to save RAM.
-- **Pinned notification panel** — notifications from every service collect in one panel, can stay pinned beside your work, and keep recording during quiet mode.
-- **AI Agent** — read service pages, click, type, screenshot, read CSV/Sheets, and remember context with local memory.
-- **Reply with confirmation** — the agent helps draft replies; the human still decides whether to send.
-- **Telegram bot** — remote control from your phone with YES/NO confirmation.
-- **Multiple accounts** — add the same service more than once, each with its own login session.
-- **Download manager** — downloads are tracked neatly with a session gate for file safety.
-- **PIN lock** — lock the app when you step away, with Windows Hello support when available.
-- **Local Excel power tools** — permitted .xlsx viewer/editor, advanced formula evaluator (SUMIFS/COUNTIFS/TEXT/DATE/text/TEXTJOIN), audit, selected cleaning auto-apply with backup/undo, bar/line/pie charts.
-- **MCP + consent GUI** — read/draft tools for MCP clients; write tools require explicit per-call approval, timeout/deny means no execution.
-- **Local OCR** — invoices/receipts/screenshots read on-device via Windows.Media.Ocr with structured fields.
-- **Update checker** — check the latest Lokana release on GitHub, x64/x86/ARM64 installers.
+- **Real Excel, not a clone** — genuine Microsoft Excel embedded in the centre pane, full clickable ribbon. Your boss's templates, macros, formatting, and print settings stay real.
+- **WhatsApp + Excel + AI in one space** — customer chat and work files side by side; open, close, or drag the Muse panel and Excel refits.
+- **AI asks permission first** — per-folder create/read/edit/delete permissions, backup before edit, diff preview, audit log, STOP switch. MCP write tools require per-call consent; chat replies require human confirmation.
+- **6 built-in admin skills** — `excel-master-kongsi` (copy-paste formulas with the semicolon `;` separator, reconciliation, margin, receivables, Suggest Refill/PO/Tarik/Training), `active-context-reader`, `data-audit`, `it-scripting-helper`, `whatsapp-quick-draft`, `report-formatter`.
+- **Extension-style Muse login** — Muse icon in the left sidebar, right side-panel, persistent session; your password is never read or stored.
+- **Files are not uploaded** — Excel and documents are read locally on your PC; folders are accessed only with the permission you grant.
+- **Local OCR** — invoices/receipts/screenshots read on-device via Windows.Media.Ocr.
+- **Multi-chat as support** — Telegram, Instagram, YouTube, and other services can still be added with multiple accounts, a pinned notification panel, download manager, and PIN lock.
+- **Lightweight with in-app updates** — Tauri-based, idle services can be parked to save RAM; update from inside the app, x64/x86/ARM64 installers.
+
+> A real product screenshot has not been added to this README yet; it will be documented from a user's PC after visual confirmation, not fabricated.
 
 ### Brand
 
