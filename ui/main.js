@@ -9262,6 +9262,7 @@ el("xlComPivotBtn")?.addEventListener("click", () => xlComAction("pivot_refresh"
 // ruang drawer Muse. Tidak ada grid buatan; gagal = error + coba lagi.
 window.__xlEmbedded = false;
 let xlEmbedBusy = false;
+let xlEmbedOpenKey = ""; // dedupe: file sama sudah tertempel, auto-open tidak invoke lagi
 function xlEmbedRect() {
   // v0.3.4 top-align: Excel rect = the pane rect itself, ribbon at
   // the very top of the pane and grid to the very bottom. Measuring
@@ -9372,6 +9373,12 @@ function xlEmbedSync(forceHide) {
 }
 async function xlEmbedOpen(manual) {
   if (!xlState.wsId || !xlState.rel || xlEmbedBusy) return;
+  // Dedupe (akar read-only): xlOpenFile memanggil auto-open
+  // dua kali (rAF + sesudah preview); panggilan kedua untuk
+  // file yang sama yang sudah tertempel tidak boleh invoke
+  // lagi. Manual (tombol coba lagi) selalu jalan.
+  const openKey = xlState.wsId + "|" + xlState.rel;
+  if (!manual && window.__xlEmbedded && xlEmbedOpenKey === openKey) return;
   xlEmbedBusy = true;
   const host = el("xlExcelHost");
   host.hidden = false;
@@ -9381,6 +9388,7 @@ async function xlEmbedOpen(manual) {
       id: xlState.wsId, rel: xlState.rel, rect: xlEmbedRect(),
     });
     window.__xlEmbedded = !!st.embedded;
+    xlEmbedOpenKey = window.__xlEmbedded ? openKey : "";
     if (!excelMainOpen || xlEmbedModalOpen() || linkPopupOpen) await xlEmbedHideNow();
     if (window.__xlEmbedded) el("xlEmbedError").hidden = true;
     excelPanel.classList.toggle("xlEmbedded", window.__xlEmbedded);
@@ -9390,6 +9398,7 @@ async function xlEmbedOpen(manual) {
     if (manual) showToast(st.detail);
   } catch (e) {
     window.__xlEmbedded = false;
+    xlEmbedOpenKey = "";
     excelPanel.classList.remove("xlEmbedded");
     host.hidden = true;
     // v0.2.1: persistent, screenshot-able reason + retry; never silent.
@@ -9407,6 +9416,7 @@ el("xlEmbedDetachBtn")?.addEventListener("click", async () => {
   try {
     await invoke("xl_excel_embed_detach");
     window.__xlEmbedded = false;
+    xlEmbedOpenKey = "";
     excelPanel.classList.remove("xlEmbedded");
     el("xlExcelHost").hidden = true;
     showToast("Excel dilepas jadi jendela normal.");
@@ -9437,6 +9447,7 @@ setInterval(() => xlEmbedSync(false), 450);
 try {
   window.__TAURI__.event.listen("xl-excel-embed-closed", () => {
     window.__xlEmbedded = false;
+    xlEmbedOpenKey = "";
     excelPanel.classList.remove("xlEmbedded");
     el("xlExcelHost").hidden = true;
     xlPaintButtons();

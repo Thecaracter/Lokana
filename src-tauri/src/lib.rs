@@ -8,6 +8,7 @@ use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, State, WebviewUrl, W
 
 mod agent;
 pub mod embed_glue;
+mod hidden_cmd;
 mod efficiency;
 mod excel;
 mod mcp;
@@ -4755,7 +4756,7 @@ fn open_external(url: String) -> Result<(), String> {
     let opener = "open";
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let opener = "xdg-open";
-    std::process::Command::new(opener)
+    crate::hidden_cmd::hidden_command(opener)
         .arg(parsed.as_str())
         .spawn()
         .map_err(|e| e.to_string())?;
@@ -4781,7 +4782,7 @@ fn run_installer(app: tauri::AppHandle, path: String) -> Result<(), String> {
         save_window_state(&app, &window);
     }
     // Passive + restart: no wizard clicks, app reopens after.
-    std::process::Command::new(&p)
+    crate::hidden_cmd::hidden_command(&p)
         .args(["/P", "/R"])
         .spawn()
         .map_err(|e| e.to_string())?;
@@ -5709,7 +5710,7 @@ fn reveal_file(path: String) -> Result<(), String> {
         // S31: path as a separate argument — never interpolated
         // into one string, so a quote inside the path cannot
         // split the /select argument (opener-crate pattern).
-        std::process::Command::new("explorer")
+        crate::hidden_cmd::hidden_command("explorer")
             .arg("/select,")
             .arg(&path)
             .spawn()
@@ -5718,7 +5719,7 @@ fn reveal_file(path: String) -> Result<(), String> {
     }
     #[cfg(target_os = "macos")]
     {
-        std::process::Command::new("open")
+        crate::hidden_cmd::hidden_command("open")
             .arg("-R")
             .arg(&path)
             .spawn()
@@ -5731,7 +5732,7 @@ fn reveal_file(path: String) -> Result<(), String> {
             .parent()
             .map(|p| p.to_path_buf())
             .unwrap_or_else(|| std::path::PathBuf::from(&path));
-        std::process::Command::new("xdg-open")
+        crate::hidden_cmd::hidden_command("xdg-open")
             .arg(target)
             .spawn()
             .map_err(|e| e.to_string())?;
@@ -5780,7 +5781,7 @@ fn open_file(path: String) -> Result<(), String> {
         // `open` hands the file to its default application,
         // the macOS counterpart of the ShellExecuteW "open"
         // verb above (Fase 0).
-        std::process::Command::new("open")
+        crate::hidden_cmd::hidden_command("open")
             .arg(&path)
             .spawn()
             .map_err(|e| e.to_string())?;
@@ -5788,7 +5789,7 @@ fn open_file(path: String) -> Result<(), String> {
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
-        std::process::Command::new("xdg-open")
+        crate::hidden_cmd::hidden_command("xdg-open")
             .arg(&path)
             .spawn()
             .map_err(|e| e.to_string())?;

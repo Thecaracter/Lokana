@@ -687,8 +687,8 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "shared ungated ribbon restore");
   assert.ok(wsRs.includes("GetPressedMso('HideRibbon')") && wsRs.includes("ExecuteMso('HideRibbon')"),
     "HideRibbon probe + toggle hanya bila pressed");
-  assert.ok(wsRs.includes("RibbonDisplayOptionsShowTabsAndCommands"),
-    "display-options probe");
+  assert.ok(!wsRs.includes("RibbonDisplayOptionsShowTabsAndCommands"),
+    "id display-options tak terverifikasi dibuang");
   assert.ok(wsRs.includes("Start-Sleep -Milliseconds 400") && wsRs.includes("settleMs=400"),
     "settle re-probe sesudah restore");
   assert.ok(wsRs.includes("AccessibleObjectFromWindow") && wsRs.includes("nativeOM"),
@@ -717,4 +717,81 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "harness dummy MsoCommandBar + verdict");
   assert.ok(existsSync("docs/REVIEW-v0.3.11.md") && existsSync("docs/RELEASE-NOTES-v0.3.11.md"));
   console.log("v0.3.11 ribbon ungated/watchdog tests OK");
+}
+
+// Ribbon host 0 + read-only + kedip (sesudah v0.3.11, versi
+// TIDAK dinaikkan di branch: Papah minta kembali 0.3.10
+// sampai bisa, tag lama konflik; patch berikut hanya bila
+// release teknis wajib sesudah korektor + bukti PC).
+{
+  const { readdirSync } = await import("node:fs");
+  // 1 Kedip: semua spawn lewat hidden_command CREATE_NO_WINDOW.
+  const hiddenRs = readFileSync("src-tauri/src/hidden_cmd.rs", "utf8");
+  assert.ok(hiddenRs.includes("0x0800_0000") && hiddenRs.includes("creation_flags"),
+    "hidden_command memasang CREATE_NO_WINDOW");
+  for (const f of readdirSync("src-tauri/src").filter(f => f.endsWith(".rs"))) {
+    if (f === "hidden_cmd.rs") continue;
+    const src = readFileSync("src-tauri/src/" + f, "utf8");
+    assert.ok(!src.includes("Command::new"),
+      f + ": spawn wajib lewat hidden_command, bukan Command::new");
+  }
+  assert.ok(!wsRs.includes('hidden_command("cmd")'),
+    "cmd /C start diganti ShellExecuteW");
+  assert.ok(wsRs.includes("ShellExecuteW"), "xl_open_external ShellExecuteW");
+
+  // 2 Read-only: finally Close/Quit/Release, DisplayAlerts
+  // restore, cek ReadOnly langsung, diag target, reopen
+  // tanpa open ulang, tunggu lock, dedupe JS.
+  assert.ok(wsRs.includes("Close-LokanaExcel") && wsRs.includes("$wb.Close($false)")
+    && wsRs.includes("$excel.Quit()") && wsRs.includes("ReleaseComObject"),
+    "COM sekali-jalan finally Close/Quit/Release");
+  assert.ok((wsRs.match(/finally \{ Close-LokanaExcel/g) || []).length >= 3,
+    "edit + action + status semua finally cleanup");
+  assert.ok(wsRs.includes("$excel.DisplayAlerts = $alerts0"),
+    "DisplayAlerts dipulihkan, tidak menelan File in Use");
+  assert.ok(wsRs.includes("if ($wb.ReadOnly) { throw")
+    && wsRs.includes("if ($isWrite -and $wb.ReadOnly) { throw"),
+    "cek wb.ReadOnly langsung sesudah Open");
+  assert.ok(wsRs.includes("wbFullName=[") && wsRs.includes("writeReserved=")
+    && wsRs.includes("ownerFile=") && wsRs.includes("zoneId="),
+    "diag FullName/WriteReserved/owner ~$/Zone");
+  assert.ok(!wsRs.includes("$excel.ActiveWorkbook.ReadOnly"),
+    "diag bukan ActiveWorkbook");
+  assert.ok(wsRs.includes("reopen tanpa open ulang (instance persis)"),
+    "Reopen tidak open ulang instance kedua");
+  assert.ok(wsRs.includes("tungguLockLepasMs="),
+    "ganti file tunggu lock lepas");
+  assert.ok(js.includes("xlEmbedOpenKey") && js.includes("if (!manual && window.__xlEmbedded"),
+    "dedupe xlEmbedOpen ganda di JS");
+  assert.ok(wsRs.includes('s.com_diag.contains("wbReadOnly=True")'),
+    "status read-only terlihat, bukan hijau diam");
+
+  // 3 Ribbon: style native persis, Visible sebelum Open,
+  // tunggu MsoCommandBar, aktivasi sekali, HideRibbon gate
+  // child h=0, watchdog berhenti spawn, diag PID/jumlah.
+  assert.ok(glueRs.includes("glued_style(cur: isize, orig: isize)")
+    && glueRs.includes("popup native tidak dicabut"),
+    "glued_style pertahankan native termasuk WS_POPUP");
+  assert.ok(!glueRs.includes("DWMWA_WINDOW_CORNER_PREFERENCE"),
+    "DWM corner tidak disentuh lagi");
+  assert.ok(!glueRs.includes("cur_ex & !ex_strip"),
+    "APPWINDOW tidak di-strip lagi");
+  const visAt = wsRs.indexOf("$excel.Visible = $true\ntry { $excel.Interactive");
+  const openAt = wsRs.indexOf("$wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH, 0, $false, 5, '', '', $true)\n} finally {");
+  assert.ok(visAt > 0 && openAt > visAt, "Visible sebelum Workbooks.Open (embed)");
+  assert.ok(wsRs.includes("wait_top_mso") && wsRs.includes("msoWaitMs="),
+    "tunggu MsoCommandBar terukur sebelum glue");
+  assert.ok(wsRs.includes("hideRibbonGateChildH=") && wsRs.includes("$childH -eq 0"),
+    "HideRibbon gate child h=0 terukur");
+  assert.ok(glueRs.includes("watchdog_should_stop")
+    && wsRs.includes("watchdog BERHENTI spawn"),
+    "watchdog berhenti spawn bila COM sehat child 0");
+  assert.ok(wsRs.includes("excel_com_ribbon_reassert(excel_hwnd, &path, false)"),
+    "watchdog tidak aktivasi (aktivasi sekali saat open)");
+  assert.ok(glueRs.includes("excelPid=") && glueRs.includes("jumlahEXCEL.EXE=")
+    && glueRs.includes("orig_style native:") && glueRs.includes("glueFight:"),
+    "diag orig/glueFight/PID/jumlah EXCEL.EXE");
+  assert.ok(existsSync("docs/REVIEW-ribbon-readonly-kedip.md"),
+    "review ribbon/read-only/kedip ada");
+  console.log("ribbon/read-only/kedip tests OK");
 }

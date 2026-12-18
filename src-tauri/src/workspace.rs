@@ -20,8 +20,8 @@ use std::path::{Component, Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
 use crate::embed_glue::{
-    apply_hide, apply_resize, monitor_tick, ribbon_reassert_due, EmbedRect, EmbedState,
-    RibbonHealth, TickOutcome,
+    apply_hide, apply_resize, monitor_tick, ribbon_reassert_due, watchdog_should_stop,
+    EmbedRect, EmbedState, RibbonHealth, TickOutcome,
 };
 #[cfg(target_os = "windows")]
 use crate::embed_glue::embed_win;
@@ -1116,24 +1116,71 @@ pub fn xl_open_external(app: AppHandle, id: String, rel: String) -> Result<Strin
     if !target.is_file() { return Err("File tidak ditemukan.".into()); }
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", &target.to_string_lossy()])
-            .spawn()
-            .map_err(|e| format!("Gagal membuka Excel asli: {e}"))?;
+        // ShellExecuteW "open", bukan cmd /C start: cmd adalah
+        // proses console yang berkedip dari GUI tanpa console
+        // dan mengacak path berspasi/quote. Pola sama dengan
+        // open_file di lib.rs.
+        use windows::core::{w, PCWSTR};
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        let wide: Vec<u16> = target
+            .to_string_lossy()
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let r = unsafe {
+            ShellExecuteW(
+                None,
+                w!("open"),
+                PCWSTR(wide.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if (r.0 as isize) <= 32 {
+            return Err("Gagal membuka Excel asli (ShellExecuteW).".into());
+        }
     }
     #[cfg(target_os = "macos")]
     {
-        std::process::Command::new("open").arg(&target).spawn()
+        crate::hidden_cmd::hidden_command("open").arg(&target).spawn()
             .map_err(|e| format!("Gagal membuka aplikasi spreadsheet: {e}"))?;
     }
     #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
     {
-        std::process::Command::new("xdg-open").arg(&target).spawn()
+        crate::hidden_cmd::hidden_command("xdg-open").arg(&target).spawn()
             .map_err(|e| format!("Gagal membuka aplikasi spreadsheet: {e}"))?;
     }
     audit(&app, &ws.name, "excel_open_external", &rel, "opened in desktop spreadsheet app");
     Ok("File dibuka di Excel/aplikasi spreadsheet asli. Grid Lokana tetap bisa mengontrol cell/range/formula.".into())
 }
+
+/// Cleanup COM bersama (akar read-only): instance Excel
+/// hasil New-Object yang Visible tanpa Close/Quit/Release
+/// tetap hidup memegang lock file sesudah PowerShell keluar,
+/// sehingga open berikutnya (embed/edit) jatuh read-only
+/// "File in Use" yang ditelan DisplayAlerts=$false. Setiap
+/// skrip COM sekali-jalan WAJIB finally Close-LokanaExcel:
+/// workbook ditutup tanpa simpan (Save eksplisit sudah
+/// jalan sebelum finally), DisplayAlerts dipulihkan ke
+/// nilai awal, Quit, ReleaseComObject, GC finalizer supaya
+/// lock benar-benar lepas sebelum proses PowerShell keluar.
+/// Pengecualian satu-satunya: excel_com_open (embed), yang
+/// instance-nya memang harus tetap hidup tertempel.
+const COM_FINALLY_PS: &str = r#"
+function Close-LokanaExcel($excel, $wb, $alerts0) {
+  if ($null -ne $wb) { try { $wb.Close($false) } catch {} }
+  if ($null -ne $excel) {
+    try { $excel.DisplayAlerts = $alerts0 } catch {}
+    try { $excel.Quit() } catch {}
+  }
+  foreach ($o in @($wb, $excel)) {
+    if ($null -ne $o) { try { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($o) } catch {} }
+  }
+  [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+}
+"#;
 
 /// v0.1.8 COM Automation control: Lokana meminta Excel asli (bila
 /// terpasang di Windows) menulis satu cell/range A1 lalu menyimpan.
@@ -1168,20 +1215,25 @@ pub fn xl_excel_com_edit(
 
     #[cfg(target_os = "windows")]
     {
-        let script = r#"
+        let script = format!("{}\n{}", COM_FINALLY_PS, r#"
 $ErrorActionPreference = 'Stop'
-$excel = New-Object -ComObject Excel.Application
-$excel.Visible = $true
-$excel.DisplayAlerts = $false
-$wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH)
-$ws = $wb.Worksheets.Item($env:LOKANA_XL_SHEET)
-$range = $ws.Range($env:LOKANA_XL_CELL)
-if ($env:LOKANA_XL_VALUE.StartsWith('=')) { $range.Formula = $env:LOKANA_XL_VALUE }
-else { $range.Value2 = $env:LOKANA_XL_VALUE }
-$wb.Save()
-"#;
-        let out = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+$excel = $null; $wb = $null; $alerts0 = $true
+try {
+  $excel = New-Object -ComObject Excel.Application
+  $excel.Visible = $true
+  $alerts0 = $excel.DisplayAlerts
+  $excel.DisplayAlerts = $false
+  $wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH, 0, $false, 5, '', '', $true)
+  if ($wb.ReadOnly) { throw "File terkunci/read-only (masih dibuka instance Excel lain): $($wb.FullName). Tutup instance itu lalu coba lagi; edit dibatalkan, file tidak diubah." }
+  $ws = $wb.Worksheets.Item($env:LOKANA_XL_SHEET)
+  $range = $ws.Range($env:LOKANA_XL_CELL)
+  if ($env:LOKANA_XL_VALUE.StartsWith('=')) { $range.Formula = $env:LOKANA_XL_VALUE }
+  else { $range.Value2 = $env:LOKANA_XL_VALUE }
+  $wb.Save()
+} finally { Close-LokanaExcel $excel $wb $alerts0 }
+"#);
+        let out = crate::hidden_cmd::hidden_command("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
             .env("LOKANA_XL_PATH", &target)
             .env("LOKANA_XL_SHEET", &sheet)
             .env("LOKANA_XL_CELL", &cell_ref)
@@ -1222,7 +1274,7 @@ pub struct ExcelComStatus {
 fn excel_com_powershell(script: &str, envs: &[(&str, String)]) -> Result<String, String> {
     #[cfg(target_os = "windows")]
     {
-        let mut cmd = std::process::Command::new("powershell");
+        let mut cmd = crate::hidden_cmd::hidden_command("powershell");
         cmd.args(["-NoProfile", "-NonInteractive", "-Command", script]);
         for (k, v) in envs { cmd.env(k, v); }
         let out = cmd.output().map_err(|e| format!("Gagal menjalankan COM Automation Excel: {e}"))?;
@@ -1240,12 +1292,15 @@ fn excel_com_powershell(script: &str, envs: &[(&str, String)]) -> Result<String,
 
 #[tauri::command]
 pub fn xl_excel_status() -> ExcelComStatus {
-    let script = r#"
+    let script = format!("{}\n{}", COM_FINALLY_PS, r#"
 $ErrorActionPreference = 'Stop'
-$excel = New-Object -ComObject Excel.Application
-try { Write-Output $excel.Version } finally { $excel.Quit() }
-"#;
-    match excel_com_powershell(script, &[]) {
+$excel = $null
+try {
+  $excel = New-Object -ComObject Excel.Application
+  Write-Output $excel.Version
+} finally { Close-LokanaExcel $excel $null $true }
+"#);
+    match excel_com_powershell(&script, &[]) {
         Ok(v) => ExcelComStatus { installed: true, version: v.clone(),
             detail: format!("Microsoft Excel asli terdeteksi (versi {v}). Fitur penuh Excel ada di Excel asli; Lokana mengontrolnya lewat COM.") },
         Err(e) => ExcelComStatus { installed: false, version: String::new(),
@@ -1285,49 +1340,62 @@ pub fn xl_excel_com_action(
         backup_name = format!("{}__{}", now_ms(), base);
         std::fs::copy(&target, backups.join(&backup_name)).map_err(|e| format!("Gagal membuat backup: {e}"))?;
     }
-    let script = r#"
+    let script = format!("{}\n{}", COM_FINALLY_PS, r#"
 $ErrorActionPreference = 'Stop'
-$excel = New-Object -ComObject Excel.Application
-$excel.Visible = $true
-$excel.DisplayAlerts = $false
-$wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH)
-$action = $env:LOKANA_XL_ACTION
-if ($action -eq 'sheets') {
-  $names = @(); foreach ($s in $wb.Worksheets) { $names += $s.Name }
-  Write-Output ($names -join ', ')
-} else {
-  $ws = $wb.Worksheets.Item($env:LOKANA_XL_SHEET)
-  $range = $ws.Range($env:LOKANA_XL_RANGE)
-  switch ($action) {
-    'read' { Write-Output ([string]$range.Value2) }
-    'write' {
-      if ($env:LOKANA_XL_VALUE.StartsWith('=')) { $range.Formula = $env:LOKANA_XL_VALUE }
-      else { $range.Value2 = $env:LOKANA_XL_VALUE }
-      $wb.Save(); Write-Output 'written'
+$excel = $null; $wb = $null; $alerts0 = $true
+try {
+  $excel = New-Object -ComObject Excel.Application
+  $excel.Visible = $true
+  $alerts0 = $excel.DisplayAlerts
+  $excel.DisplayAlerts = $false
+  $action = $env:LOKANA_XL_ACTION
+  $isWrite = @('write','format_bold','format_fill','number_format','add_sheet','chart','pivot_refresh','calculate_save') -contains $action
+  # Aksi baca membuka ReadOnly eksplisit: tidak mengambil
+  # lock, tidak memicu dialog File in Use. Aksi tulis cek
+  # $wb.ReadOnly LANGSUNG sesudah Open — DisplayAlerts
+  # $false menelan dialog File in Use dan Excel diam-diam
+  # membuka read-only; tanpa cek ini Save gagal samar atau
+  # edit hilang.
+  if ($isWrite) { $wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH, 0, $false, 5, '', '', $true) }
+  else { $wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH, 0, $true, 5, '', '', $true) }
+  if ($isWrite -and $wb.ReadOnly) { throw "File terkunci/read-only (masih dibuka instance Excel lain): $($wb.FullName). Tutup instance itu lalu coba lagi; aksi dibatalkan, file tidak diubah." }
+  if ($action -eq 'sheets') {
+    $names = @(); foreach ($s in $wb.Worksheets) { $names += $s.Name }
+    Write-Output ($names -join ', ')
+  } else {
+    $ws = $wb.Worksheets.Item($env:LOKANA_XL_SHEET)
+    $range = $ws.Range($env:LOKANA_XL_RANGE)
+    switch ($action) {
+      'read' { Write-Output ([string]$range.Value2) }
+      'write' {
+        if ($env:LOKANA_XL_VALUE.StartsWith('=')) { $range.Formula = $env:LOKANA_XL_VALUE }
+        else { $range.Value2 = $env:LOKANA_XL_VALUE }
+        $wb.Save(); Write-Output 'written'
+      }
+      'format_bold' { $range.Font.Bold = $true; $wb.Save(); Write-Output 'bold' }
+      'format_fill' { $range.Interior.Color = 65535; $wb.Save(); Write-Output 'fill' }
+      'number_format' { $range.NumberFormat = $env:LOKANA_XL_VALUE; $wb.Save(); Write-Output 'number_format' }
+      'add_sheet' {
+        $new = $wb.Worksheets.Add()
+        if ($env:LOKANA_XL_VALUE) { $new.Name = $env:LOKANA_XL_VALUE }
+        $wb.Save(); Write-Output $new.Name
+      }
+      'chart' {
+        $co = $ws.ChartObjects().Add(120, 120, 520, 320)
+        $co.Chart.SetSourceData($range)
+        $co.Chart.ChartType = 51
+        $wb.Save(); Write-Output 'chart'
+      }
+      'pivot_refresh' {
+        foreach ($pt in $ws.PivotTables()) { $pt.RefreshTable() }
+        $wb.RefreshAll(); $wb.Save(); Write-Output 'pivot_refreshed'
+      }
+      'calculate_save' { $excel.Calculate(); $wb.Save(); Write-Output 'calculated' }
     }
-    'format_bold' { $range.Font.Bold = $true; $wb.Save(); Write-Output 'bold' }
-    'format_fill' { $range.Interior.Color = 65535; $wb.Save(); Write-Output 'fill' }
-    'number_format' { $range.NumberFormat = $env:LOKANA_XL_VALUE; $wb.Save(); Write-Output 'number_format' }
-    'add_sheet' {
-      $new = $wb.Worksheets.Add()
-      if ($env:LOKANA_XL_VALUE) { $new.Name = $env:LOKANA_XL_VALUE }
-      $wb.Save(); Write-Output $new.Name
-    }
-    'chart' {
-      $co = $ws.ChartObjects().Add(120, 120, 520, 320)
-      $co.Chart.SetSourceData($range)
-      $co.Chart.ChartType = 51
-      $wb.Save(); Write-Output 'chart'
-    }
-    'pivot_refresh' {
-      foreach ($pt in $ws.PivotTables()) { $pt.RefreshTable() }
-      $wb.RefreshAll(); $wb.Save(); Write-Output 'pivot_refreshed'
-    }
-    'calculate_save' { $excel.Calculate(); $wb.Save(); Write-Output 'calculated' }
   }
-}
-"#;
-    let out = excel_com_powershell(script, &[
+} finally { Close-LokanaExcel $excel $wb $alerts0 }
+"#);
+    let out = excel_com_powershell(&script, &[
         ("LOKANA_XL_PATH", target.to_string_lossy().to_string()),
         ("LOKANA_XL_SHEET", sheet.clone()),
         ("LOKANA_XL_RANGE", if range.is_empty() { "A1".into() } else { range.clone() }),
@@ -1383,7 +1451,9 @@ fn embed_status_of(st: &Option<EmbedState>) -> ExcelEmbedStatus {
             // "terbuka" hijau. Watchdog monitor tetap mencoba
             // restore; Excel tidak ditutup paksa (workbook
             // pengguna tidak dikorbankan untuk verdict).
-            detail: if s.diag.contains("RIBBON: HILANG") {
+            detail: if s.com_diag.contains("wbReadOnly=True") {
+                "Excel tertempel tapi file READ-ONLY (terkunci instance Excel lain / write-reserved). Tutup instance lain itu, lalu buka lagi; lihat Detail teknis (wbFullName/ownerFile/zoneId).".into()
+            } else if s.diag.contains("RIBBON: HILANG") {
                 "Excel tertempel tapi RIBBON HILANG (tab File/Home/Insert tidak ada). Watchdog mencoba memulihkan; buka Detail teknis dan kirim screenshot-nya.".into()
             } else if s.diag.contains("RIBBON: BELUM PENUH") {
                 "Excel tertempel tapi ribbon BELUM PENUH (tabs-only/minimized). Watchdog mencoba memulihkan; lihat Detail teknis.".into()
@@ -1411,6 +1481,12 @@ static RIBBON_INFLIGHT: std::sync::atomic::AtomicBool =
 #[cfg(target_os = "windows")]
 static RIBBON_WAS_VISIBLE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+/// Berhenti spawn: COM sehat tapi child MsoCommandBar tetap
+/// 0 (embed_glue::watchdog_should_stop). Reset saat open dan
+/// transisi hidden->visible.
+#[cfg(target_os = "windows")]
+static RIBBON_STOPPED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(target_os = "windows")]
 fn ribbon_watchdog_reset() {
@@ -1418,15 +1494,18 @@ fn ribbon_watchdog_reset() {
     RIBBON_ATTEMPTS.store(0, Ordering::SeqCst);
     RIBBON_LAST_MS.store(now_ms(), Ordering::SeqCst);
     RIBBON_WAS_VISIBLE.store(true, Ordering::SeqCst);
+    RIBBON_STOPPED.store(false, Ordering::SeqCst);
 }
 
 #[cfg(target_os = "windows")]
 fn ribbon_watchdog_tick(excel_hwnd: isize) {
     use std::sync::atomic::Ordering;
-    let (visible, opening, open_id) = {
+    let (visible, opening, open_id, path) = {
         let guard = embed_state().lock().unwrap();
         match guard.as_ref() {
-            Some(st) if st.excel_hwnd == excel_hwnd => (st.visible, st.opening, st.open_id),
+            Some(st) if st.excel_hwnd == excel_hwnd => {
+                (st.visible, st.opening, st.open_id, st.path.clone())
+            }
             _ => return,
         }
     };
@@ -1437,6 +1516,10 @@ fn ribbon_watchdog_tick(excel_hwnd: isize) {
         // Service switch back / panel reopen: fresh budget.
         RIBBON_ATTEMPTS.store(0, Ordering::SeqCst);
         RIBBON_LAST_MS.store(0, Ordering::SeqCst);
+        RIBBON_STOPPED.store(false, Ordering::SeqCst);
+    }
+    if RIBBON_STOPPED.load(Ordering::SeqCst) {
+        return;
     }
     if !visible {
         RIBBON_WAS_VISIBLE.store(false, Ordering::SeqCst);
@@ -1462,7 +1545,23 @@ fn ribbon_watchdog_tick(excel_hwnd: isize) {
     RIBBON_ATTEMPTS.store(attempts + 1, Ordering::SeqCst);
     RIBBON_LAST_MS.store(now_ms(), Ordering::SeqCst);
     std::thread::spawn(move || {
-        let result = excel_com_ribbon_reassert(excel_hwnd);
+        // Watchdog tidak aktivasi (aktivasi sekali saat open).
+        let result = excel_com_ribbon_reassert(excel_hwnd, &path, false);
+        // COM sehat tapi child tetap 0: restore berikutnya
+        // tidak mengubah apa pun; berhenti spawn powershell
+        // (kedip + risiko lock) sampai open/visible berikut.
+        let (health_after, _top) = embed_win::ribbon_health_of(excel_hwnd);
+        let stop = watchdog_should_stop(&result, health_after);
+        if stop {
+            RIBBON_STOPPED.store(true, Ordering::SeqCst);
+        }
+        let result = if stop {
+            format!(
+                "{result} | watchdog BERHENTI spawn: COM ribbon sehat tapi child MsoCommandBar tetap h=0, restore COM tidak akan mengubahnya; kirim screenshot Detail teknis"
+            )
+        } else {
+            result
+        };
         let mut guard = embed_state().lock().unwrap();
         if let Some(st) = guard.as_mut() {
             // Never resurrect hidden/switched Excel: only
@@ -1529,29 +1628,34 @@ fn next_open_id() -> u64 {
 /// sehat rect 0, HideRibbon). Restore is NEVER gated on the
 /// Height probe; toggles only when probed pressed (ExecuteMso
 /// toggles); settle 400ms then re-probe so diag shows the
-/// settled state, not a mid-layout read. Display-options:
-/// probe the ShowTabsAndCommands candidate id — execute only
-/// when the probe succeeds and reports not-selected (invalid
-/// id throws, verbatim in ribbonErr, never executed blind).
+/// settled state, not a mid-layout read. Id display-options
+/// v0.3.11 dibuang (tidak terverifikasi ada di Excel asli).
+/// HideRibbon hanya di-toggle bila child MsoCommandBar
+/// terukur h=0 (parameter $childH; -1 = belum terukur).
 /// Registry/officeUI probe is READ-ONLY: user registry is
 /// never modified or deleted by Lokana.
 #[cfg(target_os = "windows")]
 const RIBBON_PS: &str = r#"
-function Restore-LokanaRibbon($excel) {
+function Restore-LokanaRibbon($excel, $childH) {
   $errs = @()
   $h0 = try { [int]$excel.CommandBars.Item('Ribbon').Height } catch { $errs += "height0:$($_.Exception.Message)"; '?' }
   $v0 = try { [bool]$excel.CommandBars.Item('Ribbon').Visible } catch { $errs += "visible0:$($_.Exception.Message)"; '?' }
   $m0 = try { [bool]$excel.CommandBars.GetPressedMso('MinimizeRibbon') } catch { $errs += "min0:$($_.Exception.Message)"; '?' }
   $hide0 = try { [bool]$excel.CommandBars.GetPressedMso('HideRibbon') } catch { $errs += "hideRibbon0:$($_.Exception.Message)"; '?' }
   $f0 = try { [bool]$excel.DisplayFullScreen } catch { $errs += "fs0:$($_.Exception.Message)"; '?' }
-  $disp0 = try { [bool]$excel.CommandBars.GetPressedMso('RibbonDisplayOptionsShowTabsAndCommands') } catch { $errs += "displayOptions0:$($_.Exception.Message)"; '?' }
   # UNGATED restore (veto): jalan apa pun hasil probe di atas.
+  # Id display-options v0.3.11 DIBUANG: tidak terverifikasi
+  # ada di Excel asli (kemungkinan karangan yang selalu
+  # throw), dan restore tidak boleh bergantung id tebakan.
   try { $excel.DisplayFullScreen = $false } catch { $errs += "fsSet:$($_.Exception.Message)" }
   $showRet = try { $excel.ExecuteExcel4Macro('SHOW.TOOLBAR("Ribbon",True)') } catch { $errs += "showToolbar:$($_.Exception.Message)"; '?' }
   try { $excel.CommandBars.Item('Ribbon').Visible = $true } catch { $errs += "visibleSet:$($_.Exception.Message)" }
-  if ($hide0 -eq $true) { try { $excel.CommandBars.ExecuteMso('HideRibbon') } catch { $errs += "hideRibbonToggle:$($_.Exception.Message)" } }
+  # HideRibbon HANYA di-toggle bila child MsoCommandBar
+  # terukur h=0: ExecuteMso adalah toggle, toggle buta saat
+  # child sehat/belum terukur bisa justru menyembunyikan
+  # ribbon. $childH -1 = belum terukur (sebelum glue).
+  if ($hide0 -eq $true -and $childH -eq 0) { try { $excel.CommandBars.ExecuteMso('HideRibbon') } catch { $errs += "hideRibbonToggle:$($_.Exception.Message)" } }
   if ($m0 -eq $true) { try { $excel.CommandBars.ExecuteMso('MinimizeRibbon') } catch { $errs += "unminimize:$($_.Exception.Message)" } }
-  if ($disp0 -eq $false) { try { $excel.CommandBars.ExecuteMso('RibbonDisplayOptionsShowTabsAndCommands') } catch { $errs += "displayOptionsSet:$($_.Exception.Message)" } }
   Start-Sleep -Milliseconds 400
   $h1 = try { [int]$excel.CommandBars.Item('Ribbon').Height } catch { $errs += "height1:$($_.Exception.Message)"; '?' }
   $v1 = try { [bool]$excel.CommandBars.Item('Ribbon').Visible } catch { $errs += "visible1:$($_.Exception.Message)"; '?' }
@@ -1559,18 +1663,43 @@ function Restore-LokanaRibbon($excel) {
   $hide1 = try { [bool]$excel.CommandBars.GetPressedMso('HideRibbon') } catch { $errs += "hideRibbon1:$($_.Exception.Message)"; '?' }
   $f1 = try { [bool]$excel.DisplayFullScreen } catch { $errs += "fs1:$($_.Exception.Message)"; '?' }
   $errText = (($errs -join '; ') -replace '[|\r\n]', ' ')
-  return ("ribbonHeight={0}->{1} ribbonVisible={2}->{3} ribbonMinimized={4}->{5} hideRibbon={6}->{7} fullscreen={8}->{9} displayOptionsShowTabsCmd={10} showToolbarRet={11} settleMs=400 ribbonErr=[{12}]" -f $h0, $h1, $v0, $v1, $m0, $m1, $hide0, $hide1, $f0, $f1, $disp0, $showRet, $errText)
+  return ("ribbonHeight={0}->{1} ribbonVisible={2}->{3} ribbonMinimized={4}->{5} hideRibbon={6}->{7} hideRibbonGateChildH={8} fullscreen={9}->{10} showToolbarRet={11} settleMs=400 ribbonErr=[{12}]" -f $h0, $h1, $v0, $v1, $m0, $m1, $hide0, $hide1, $childH, $f0, $f1, $showRet, $errText)
 }
-function Get-LokanaWorkbookDiag($excel) {
+function Get-LokanaWorkbookDiag($excel, $wb) {
+  # Diag workbook TARGET, bukan ActiveWorkbook: workbook
+  # aktif bisa workbook lain (instance kedua, Protected
+  # View, file lain) dan ReadOnly-nya menyesatkan.
   $errs = @()
   $pv = try { [int]$excel.ProtectedViewWindows.Count } catch { $errs += "protectedView:$($_.Exception.Message)"; '?' }
-  $ro = try { [bool]$excel.ActiveWorkbook.ReadOnly } catch { $errs += "readOnly:$($_.Exception.Message)"; '?' }
-  $ror = try { [bool]$excel.ActiveWorkbook.ReadOnlyRecommended } catch { $errs += "readOnlyRecommended:$($_.Exception.Message)"; '?' }
-  $wbName = try { $excel.ActiveWorkbook.Name } catch { $errs += "wbName:$($_.Exception.Message)"; '?' }
   $winCount = try { [int]$excel.Windows.Count } catch { $errs += "windows:$($_.Exception.Message)"; '?' }
   $wbCount = try { [int]$excel.Workbooks.Count } catch { $errs += "workbooks:$($_.Exception.Message)"; '?' }
+  if ($null -eq $wb) {
+    $errText = (($errs -join '; ') -replace '[|\r\n]', ' ')
+    return ("wbTarget=tidak-ditemukan protectedViewWindows={0} windows={1} workbooks={2} wbErr=[{3}]" -f $pv, $winCount, $wbCount, $errText)
+  }
+  $full = try { $wb.FullName } catch { $errs += "fullName:$($_.Exception.Message)"; '?' }
+  $ro = try { [bool]$wb.ReadOnly } catch { $errs += "readOnly:$($_.Exception.Message)"; '?' }
+  $ror = try { [bool]$wb.ReadOnlyRecommended } catch { $errs += "readOnlyRecommended:$($_.Exception.Message)"; '?' }
+  $wr = try { [bool]$wb.WriteReserved } catch { $errs += "writeReserved:$($_.Exception.Message)"; '?' }
+  $wrb = try { [string]$wb.WriteReservedBy } catch { $errs += "writeReservedBy:$($_.Exception.Message)"; '?' }
+  $ownerFile = 'tidak'; $ownerName = ''
+  $zoneId = 'tidak-ada'
+  try {
+    $dir = Split-Path $full -Parent; $leaf = Split-Path $full -Leaf
+    $ownerPath = Join-Path $dir ('~$' + $leaf)
+    if (Test-Path -LiteralPath $ownerPath) {
+      $ownerFile = 'ada'
+      try { $ownerName = ((Get-Content -LiteralPath $ownerPath -Raw -ErrorAction Stop) -replace '[^\x20-\x7E]', ' ').Trim() } catch {}
+      if ($ownerName.Length -gt 64) { $ownerName = $ownerName.Substring(0, 64) }
+    }
+    $zone = Get-Content -LiteralPath $full -Stream Zone.Identifier -ErrorAction SilentlyContinue
+    foreach ($line in @($zone)) { if ($line -match 'ZoneId=(\d+)') { $zoneId = $Matches[1] } }
+  } catch { $errs += "ownerZone:$($_.Exception.Message)" }
+  $fullClean = ($full -replace '[|\r\n]', ' ')
+  $wrbClean = ($wrb -replace '[|\r\n]', ' ')
+  $ownerClean = ($ownerName -replace '[|\r\n]', ' ')
   $errText = (($errs -join '; ') -replace '[|\r\n]', ' ')
-  return ("protectedViewWindows={0} wbReadOnly={1} wbReadOnlyRecommended={2} activeWorkbook=[{3}] windows={4} workbooks={5} wbErr=[{6}]" -f $pv, $ro, $ror, $wbName, $winCount, $wbCount, $errText)
+  return ("wbFullName=[{0}] wbReadOnly={1} writeReserved={2} writeReservedBy=[{3}] wbReadOnlyRecommended={4} protectedViewWindows={5} ownerFile={6} ownerName=[{7}] zoneId={8} windows={9} workbooks={10} wbErr=[{11}]" -f $fullClean, $ro, $wr, $wrbClean, $ror, $pv, $ownerFile, $ownerClean, $zoneId, $winCount, $wbCount, $errText)
 }
 function Get-LokanaRibbonRegistry($excel) {
   try {
@@ -1591,10 +1720,11 @@ function Get-LokanaRibbonRegistry($excel) {
 }
 "#;
 
-/// COM open + WindowState assertion, shared by first open and
-/// same-file reopen (iterasi 2 B7: reopen reasserts app
-/// xlNormal + workbook xlMaximized instead of early-returning,
-/// so a manually un-maximized workbook fills the frame again).
+/// COM open + WindowState assertion, FIRST open saja.
+/// Reopen file yang sama TIDAK lewat sini lagi: New-Object
+/// membuat instance kedua yang membuka file yang sama
+/// read-only (akar read-only) — reopen memakai reassert
+/// instance persis yang sudah tertempel.
 /// SDI decision (tetap, tertulis di REVIEW): a second workbook
 /// window / Protected View window is NOT glued; only the
 /// application window returned here is. If COM attaches to a
@@ -1609,32 +1739,36 @@ $excel = New-Object -ComObject Excel.Application
 # QUITS when the PowerShell COM client exits and releases its reference,
 # so the glued window vanished and Lokana silently fell back to the grid.
 $excel.UserControl = $true
-$excel.DisplayAlerts = $false
-$wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH, 0, $false, 5, '', '', $true)
+# Visible SEBELUM Workbooks.Open: ribbon host MsoCommandBar
+# dibangun saat jendela Excel pertama tampil; membuka
+# workbook saat Excel masih invisible lalu Visible sesudahnya
+# adalah urutan yang belum pernah dihilangkan sebagai
+# variabel host h=0. Rust menunggu child MsoCommandBar
+# terukur sesudah skrip ini, sebelum glue.
 $excel.Visible = $true
 try { $excel.Interactive = $true } catch {}
+$alerts0 = $excel.DisplayAlerts
+$excel.DisplayAlerts = $false
+try {
+  $wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH, 0, $false, 5, '', '', $true)
+} finally {
+  # DisplayAlerts dipulihkan: $false permanen menelan dialog
+  # File in Use berikutnya dan menyembunyikan read-only.
+  try { $excel.DisplayAlerts = $alerts0 } catch {}
+}
 # v0.3.6: APPLICATION window xlNormal (SetWindowPos must stick),
-# WORKBOOK window xlMaximized so it fills the Excel frame. v0.3.4
-# set the workbook xlNormal, leaving it at its stored size inside
-# the frame instead of filling the pane.
+# WORKBOOK window xlMaximized so it fills the Excel frame.
 try { $excel.WindowState = -4143 } catch {}
 try { $wb.Windows.Item(1).WindowState = -4137 } catch {}
-# v0.3.11 ribbon restore (corrector veto): UNGATED. v0.3.10
-# gated SHOW.TOOLBAR+Visible on COM Height<40; Papah v0.3.10
-# title bar tampil tapi ribbon tetap 0 — Height is the logical
-# command-bar height, not the measured MsoCommandBar child
-# rect, so nominal Height / throwing probe skipped restore
-# exactly when the host child was 0. Restore-LokanaRibbon
-# (shared snippet below) always runs SHOW.TOOLBAR + Visible +
-# fullscreen-off, toggles MinimizeRibbon/HideRibbon only when
-# probed pressed, probes display-options, then settle
-# re-probes. Every step error verbatim, never first-only.
-$ribbonDiag = Restore-LokanaRibbon $excel
-$wbDiag = Get-LokanaWorkbookDiag $excel
+# Ribbon restore UNGATED (veto v0.3.11), childH=-1 belum
+# terukur sebelum glue: HideRibbon tidak di-toggle di sini,
+# reassert pasca-glue yang mengukur child h=0 yang boleh.
+$ribbonDiag = Restore-LokanaRibbon $excel -1
+$wbDiag = Get-LokanaWorkbookDiag $excel $wb
 $regDiag = Get-LokanaRibbonRegistry $excel
 $appState = try { $excel.WindowState } catch { '?' }
 $wbState = try { $wb.Windows.Item(1).WindowState } catch { '?' }
-Write-Output ("{0}|{1}|appWindowState={2} wbWindowState={3} {4} {5} {6}" -f $excel.Hwnd, $excel.Version, $appState, $wbState, $ribbonDiag, $wbDiag, $regDiag)
+Write-Output ("{0}|{1}|appWindowState={2} wbWindowState={3} visibleSebelumOpen=1 {4} {5} {6}" -f $excel.Hwnd, $excel.Version, $appState, $wbState, $ribbonDiag, $wbDiag, $regDiag)
 "#);
     let out = excel_com_powershell(&script, &[
         ("LOKANA_XL_PATH", target.to_string_lossy().to_string()),
@@ -1657,10 +1791,18 @@ Write-Output ("{0}|{1}|appWindowState={2} wbWindowState={3} {4} {5} {6}" -f $exc
 /// that instance's Window object; GetActiveObject is fallback
 /// only, and a hwnd mismatch SKIPS restore and reports failure
 /// (wrong-instance is never success). Runs after glue (open
-/// completion) and from the monitor ribbon watchdog.
+/// completion, activate=true SEKALI) and from the monitor
+/// ribbon watchdog (activate=false: aktivasi berulang adalah
+/// variabel yang dihilangkan; watchdog hanya restore).
+/// Workbook target dicari dari FullName == path tertempel,
+/// bukan ActiveWorkbook.
 #[cfg(target_os = "windows")]
-fn excel_com_ribbon_reassert(expect_hwnd: isize) -> String {
+fn excel_com_ribbon_reassert(expect_hwnd: isize, target_path: &str, activate: bool) -> String {
     let excel7 = embed_win::excel7_child(expect_hwnd);
+    let child_h = embed_win::ribbon_health_of(expect_hwnd)
+        .1
+        .map(|(h, _, _)| h)
+        .unwrap_or(0);
     let body = r#"
 $ErrorActionPreference = 'Stop'
 $attach = 'gagal'; $excel = $null; $win = $null; $attachErr = ''
@@ -1696,13 +1838,19 @@ if ($hwndCOM -ne [int64]$env:LOKANA_XL_HWND) {
   Write-Output ("attach={0}-beda hwndCOM={1} hwndTertempel={2} restore TIDAK diterapkan (instance lain, bukan sukses) attachErr=[{3}]" -f $attach, $hwndCOM, $env:LOKANA_XL_HWND, $attachErr)
   exit 0
 }
+$wb = $null
+foreach ($cand in $excel.Workbooks) {
+  try { if ($cand.FullName -ieq $env:LOKANA_XL_PATH) { $wb = $cand; break } } catch {}
+}
 $actErr = ''
-try { if ($null -ne $win) { $win.Activate() } else { $excel.ActiveWindow.Activate() } } catch { $actErr = "windowActivate:$($_.Exception.Message)" }
-try { if ($null -ne $excel.ActiveWorkbook) { $excel.ActiveWorkbook.Activate() } } catch { $actErr = "$actErr wbActivate:$($_.Exception.Message)" }
+if ($env:LOKANA_XL_ACTIVATE -eq '1') {
+  try { if ($null -ne $win) { $win.Activate() } else { $excel.ActiveWindow.Activate() } } catch { $actErr = "windowActivate:$($_.Exception.Message)" }
+  try { if ($null -ne $wb) { $wb.Activate() } } catch { $actErr = "$actErr wbActivate:$($_.Exception.Message)" }
+}
 $actErr = ($actErr -replace '[|\r\n]', ' ')
-$ribbonDiag = Restore-LokanaRibbon $excel
-$wbDiag = Get-LokanaWorkbookDiag $excel
-Write-Output ("attach={0} hwndCOM={1} hwndTertempel={2} excel7={3} activateErr=[{4}] {5} {6} attachErr=[{7}]" -f $attach, $hwndCOM, $env:LOKANA_XL_HWND, $env:LOKANA_XL_EXCEL7, $actErr, $ribbonDiag, $wbDiag, $attachErr)
+$ribbonDiag = Restore-LokanaRibbon $excel ([int]$env:LOKANA_XL_CHILD_H)
+$wbDiag = Get-LokanaWorkbookDiag $excel $wb
+Write-Output ("attach={0} hwndCOM={1} hwndTertempel={2} excel7={3} activate={4} activateErr=[{5}] {6} {7} attachErr=[{8}]" -f $attach, $hwndCOM, $env:LOKANA_XL_HWND, $env:LOKANA_XL_EXCEL7, $env:LOKANA_XL_ACTIVATE, $actErr, $ribbonDiag, $wbDiag, $attachErr)
 "#;
     let script = format!("{}\n{}", RIBBON_PS, body);
     match excel_com_powershell(
@@ -1710,6 +1858,9 @@ Write-Output ("attach={0} hwndCOM={1} hwndTertempel={2} excel7={3} activateErr=[
         &[
             ("LOKANA_XL_HWND", expect_hwnd.to_string()),
             ("LOKANA_XL_EXCEL7", excel7.to_string()),
+            ("LOKANA_XL_PATH", target_path.to_string()),
+            ("LOKANA_XL_CHILD_H", child_h.to_string()),
+            ("LOKANA_XL_ACTIVATE", if activate { "1".into() } else { "0".into() }),
         ],
     ) {
         Ok(out) => out.trim().to_string(),
@@ -1750,7 +1901,7 @@ pub fn xl_excel_embed_open(
         //   stripped style captured from a glued window.
         // - none: fresh placeholder.
         #[derive(Clone, Copy)]
-        enum Plan { Reopen(isize), Fresh }
+        enum Plan { Reopen(isize), Fresh(isize) }
         let plan = {
             let mut guard = embed_state().lock().unwrap();
             if let Some(st) = guard.as_mut() {
@@ -1787,7 +1938,7 @@ pub fn xl_excel_embed_open(
                         prev_hwnd, prev_orig_style: prev_orig,
                         prev_orig_ex_style: prev_ex,
                     });
-                    Plan::Fresh
+                    Plan::Fresh(prev_hwnd)
                 }
             } else {
                 *guard = Some(EmbedState {
@@ -1799,12 +1950,55 @@ pub fn xl_excel_embed_open(
                     diag_hidden: false,
                     prev_hwnd: 0, prev_orig_style: 0, prev_orig_ex_style: 0,
                 });
-                Plan::Fresh
+                Plan::Fresh(0)
             }
         };
         // COM outside the lock: hide/resize/detach/close landing
         // here mutate the placeholder and win at completion.
-        let com = excel_com_open(&target);
+        // Reopen file sama TIDAK open ulang: excel_com_open
+        // (New-Object) membuat instance kedua yang membuka
+        // file yang sama read-only — akar read-only. Reopen =
+        // reassert instance persis tertempel + aktivasi sekali.
+        // Ganti file: tunggu instance lama benar-benar mati
+        // (lock lepas) sebelum COM open, maks 3 detik; dialog
+        // simpan yang menunggu membuat hwnd tetap hidup dan
+        // diag menyebutnya, bukan diam-diam instance kedua.
+        let com = match plan {
+            Plan::Reopen(hwnd) => Ok((
+                hwnd,
+                format!(
+                    "reopen tanpa open ulang (instance persis) | {}",
+                    excel_com_ribbon_reassert(hwnd, &target_s, true)
+                ),
+            )),
+            Plan::Fresh(prev_hwnd) => {
+                let mut lock_note = String::new();
+                if prev_hwnd != 0 {
+                    let start = std::time::Instant::now();
+                    while embed_win::alive(prev_hwnd)
+                        && start.elapsed() < std::time::Duration::from_millis(3000)
+                    {
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                    }
+                    lock_note = format!(
+                        "tungguLockLepasMs={} prevHwndHidup={} | ",
+                        start.elapsed().as_millis(),
+                        embed_win::alive(prev_hwnd)
+                    );
+                }
+                excel_com_open(&target).map(|(hwnd, diag)| {
+                    // Tunggu MsoCommandBar terukur sebelum glue.
+                    let (mso_h, waited) = embed_win::wait_top_mso(hwnd, 2500);
+                    (
+                        hwnd,
+                        format!(
+                            "{lock_note}{diag} msoWaitMs={waited} msoTopH={}",
+                            mso_h.map(|h| h.to_string()).unwrap_or_else(|| "absent".into())
+                        ),
+                    )
+                })
+            }
+        };
         let (hwnd_raw, com_diag) = match com {
             Ok(v) => v,
             Err(e) => {
@@ -1829,7 +2023,7 @@ pub fn xl_excel_embed_open(
         if !embed_win::alive(hwnd_raw) {
             let mut guard = embed_state().lock().unwrap();
             if let Some(st) = guard.as_ref() {
-                if st.open_id == open_id && matches!(plan, Plan::Fresh) {
+                if st.open_id == open_id && matches!(plan, Plan::Fresh(_)) {
                     *guard = None;
                 }
             }
@@ -1851,7 +2045,7 @@ pub fn xl_excel_embed_open(
             if st.cancel == "close" {
                 let h = if st.excel_hwnd != 0 { st.excel_hwnd } else { hwnd_raw };
                 embed_win::close(h);
-                if matches!(plan, Plan::Fresh) {
+                if matches!(plan, Plan::Fresh(_)) {
                     *guard = None;
                 }
                 return Ok(embed_status_of(&guard.clone()));
@@ -1869,7 +2063,7 @@ pub fn xl_excel_embed_open(
                 *guard = None;
                 return Ok(embed_status_of(&None));
             }
-            let spawn = matches!(plan, Plan::Fresh);
+            let spawn = matches!(plan, Plan::Fresh(_));
             if spawn {
                 st.excel_hwnd = hwnd_raw;
                 // Same instance/hwnd reused after ganti-file:
@@ -1910,8 +2104,10 @@ pub fn xl_excel_embed_open(
         // state lock; result appended to com_diag and diag
         // refreshed with one re-glue so the screenshot shows
         // Height pasca-glue next to the measured rects.
-        if focus_hwnd != 0 {
-            let reassert = excel_com_ribbon_reassert(focus_hwnd);
+        // Reopen sudah reassert+aktivasi di atas; reassert
+        // pasca-glue hanya Fresh (aktivasi Excel sekali).
+        if focus_hwnd != 0 && matches!(plan, Plan::Fresh(_)) {
+            let reassert = excel_com_ribbon_reassert(focus_hwnd, &target_s, true);
             let mut guard = embed_state().lock().unwrap();
             if let Some(st) = guard.as_mut() {
                 if st.open_id == open_id {
@@ -1966,7 +2162,7 @@ pub fn xl_excel_embed_open(
         if !verified {
             let mut guard = embed_state().lock().unwrap();
             if let Some(st) = guard.as_ref() {
-                if st.open_id == open_id && matches!(plan, Plan::Fresh) {
+                if st.open_id == open_id && matches!(plan, Plan::Fresh(_)) {
                     *guard = None;
                 }
             }

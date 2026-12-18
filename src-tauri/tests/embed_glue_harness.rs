@@ -666,15 +666,17 @@ fn embed_glue_harness_windows() {
     move_owner(owner, 60, 40, 1400, 900);
     let diag = settle(owner, dummy, make_rect(owner, 1.0, 0.0), "panel-closed s1.0");
     println!("HARNESS-DIAG\n{diag}");
-    // v0.3.10: frame INTACT after glue (caption strip deleted
-    // the ribbon on Papah's PC); only APPWINDOW ex-style goes.
+    // Frame native persis: caption/thickframe/sysmenu/popup/
+    // APPWINDOW tidak disentuh; hanya max/min box dicabut.
     let st = embed_win::style(dummy) as u32;
     let ex = embed_win::ex_style(dummy) as u32;
     println!("HARNESS post-glue style={st:#x} exstyle={ex:#x}");
     assert_ne!(st & WS_CAPTION.0, 0, "caption KEPT (ribbon frame)");
     assert_ne!(st & WS_THICKFRAME.0, 0, "thickframe KEPT");
-    assert_eq!(st & WS_POPUP.0, 0, "popup cleared");
-    assert_eq!(ex & WS_EX_APPWINDOW.0, 0, "APPWINDOW stripped (no taskbar button)");
+    assert_eq!(st & WS_POPUP.0, 0, "popup native dummy memang tidak ada");
+    assert_eq!(st & WS_MAXIMIZEBOX.0, 0, "maxbox dicabut");
+    assert_eq!(st & WS_MINIMIZEBOX.0, 0, "minbox dicabut");
+    assert_ne!(ex & WS_EX_APPWINDOW.0, 0, "APPWINDOW native dibiarkan (deviasi strip dihapus)");
     assert!(diag.contains("caption=1"), "diag style flags caption=1:\n{diag}");
     assert!(diag.contains("child Excel:"), "diag child enum:\n{diag}");
     // v0.3.11 veto diag: verdict from top MsoCommandBar h>=100,
@@ -685,6 +687,8 @@ fn embed_glue_harness_windows() {
     assert!(diag.contains("orig_style native:"), "orig diag:\n{diag}");
     assert!(diag.contains("deviasiDariNative:"), "deviation diag:\n{diag}");
     assert!(diag.contains("glueFight:"), "fight diag:\n{diag}");
+    assert!(diag.contains("excelPid=") && diag.contains("jumlahEXCEL.EXE="),
+        "diag PID + jumlah EXCEL.EXE:\n{diag}");
     assert!(diag.contains("fit: OK persis pane + ribbon penuh"), "fit verified:\n{diag}");
     assert_ne!(embed_win::excel7_child(dummy), 0, "EXCEL7 child found for nativeOM");
     settle(owner, dummy, make_rect(owner, 1.0, 380.0), "panel-open380 s1.0");
@@ -794,10 +798,11 @@ fn embed_glue_harness_windows() {
     }
     std::thread::sleep(std::time::Duration::from_millis(150));
     settle(owner, dummy, make_rect(owner, 1.0, 380.0), "after-frame-restore");
-    assert_eq!(embed_win::ex_style(dummy) as u32 & WS_EX_APPWINDOW.0, 0);
+    assert_ne!(embed_win::ex_style(dummy) as u32 & WS_EX_APPWINDOW.0, 0,
+        "APPWINDOW native dibiarkan sesudah frame-restore");
     let st = embed_win::style(dummy) as u32;
     assert_ne!(st & WS_CAPTION.0, 0, "caption restored from v0.3.9 strip");
-    assert_eq!(st & WS_POPUP.0, 0, "popup cleared from v0.3.9 strip");
+    assert_eq!(st & WS_POPUP.0, 0, "popup sisa strip ikut orig native");
 
     // ---- Iterasi 2 B3 recovery: wrong landings must recover
     // on monitor ticks (backoff), never lock permanently, and
