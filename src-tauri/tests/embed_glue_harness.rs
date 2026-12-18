@@ -128,10 +128,10 @@ unsafe extern "system" fn dummy_proc(
                     &mut *(lparam.0 as *mut RECT)
                 };
                 if style & WS_CAPTION.0 != 0 {
-                    client.left = proposed.left + 8;
+                    // Only the TOP strip is modelled; l/r/b keep
+                    // the DefWindowProc frame so DWM insets stay
+                    // the real invisible border (7,0,7,7).
                     client.top = proposed.top + 96;
-                    client.right = proposed.right - 8;
-                    client.bottom = proposed.bottom - 6;
                 } else {
                     *client = proposed; // NC collapse: ribbon gone
                 }
