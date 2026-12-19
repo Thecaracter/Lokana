@@ -573,6 +573,14 @@ pub fn fight_gate(i: &FightInput) -> (FightDecision, u32, u64) {
 /// Reverts/fails fight hanya reset sesudah keadaan settled
 /// teramati terus-menerus >=5dtk. Settled sesaat sesudah
 /// koreksi (Excel belum sempat revert) tidak mereset.
+/// Reverts sesudah landing sukses: target/show BARU yang
+/// landing bersih membuktikan Excel tidak melawan
+/// konfigurasi itu, hitungan fight lama tidak dibawa.
+/// Target sama tetap mempertahankan reverts (landed_fit
+/// sesaat bukan bukti berhenti melawan).
+pub fn reverts_after_success(reverts: u32, same_target: bool, same_show: bool) -> u32 {
+    if same_target && same_show { reverts } else { 0 }
+}
 pub fn fight_reset_due(settled_since_ms: Option<u64>, now_ms: u64) -> bool {
     settled_since_ms
         .map(|t| now_ms.saturating_sub(t) >= 5_000)
@@ -1826,6 +1834,8 @@ pub mod embed_win {
                     } else if post_ok {
                         m.verified = true;
                         m.verified_clamp_state = false;
+                        m.reverts = super::reverts_after_success(
+                            m.reverts, same_target, same_show);
                         m.fails = 0;
                         m.last_observed_ok = true;
                         m.settled_since = Some(now);
@@ -2941,6 +2951,11 @@ mod tests {
         let (d, _, _) = fight_gate(&FightInput {
             needs_touch: false, ..base });
         assert_eq!(d, FightDecision::Settled);
+        assert_eq!(super::reverts_after_success(2, true, true), 2,
+            "target sama: landed_fit tidak reset reverts");
+        assert_eq!(super::reverts_after_success(2, false, true), 0,
+            "target baru landing bersih: fight lama tidak dibawa");
+        assert_eq!(super::reverts_after_success(2, true, false), 0);
         assert!(!super::fight_reset_due(Some(0), 4_999));
         assert!(super::fight_reset_due(Some(0), 5_000));
         assert!(!super::fight_reset_due(None, 99_999));
