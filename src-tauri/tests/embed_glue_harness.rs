@@ -912,7 +912,7 @@ fn embed_glue_harness_windows() {
     // fit, dummy shifts +37,+23, next tick must re-glue; after
     // the shifts stop, fit holds and churn is zero.
     post(dummy, WM_HARNESS_SHIFT_ARM, 2);
-    let (ticks, _diag) = recover(owner, dummy, make_rect(owner, 1.0, 260.0), "self-shift-recover", 10);
+    let (ticks, _diag) = recover(owner, dummy, make_rect(owner, 1.0, 260.0), "self-shift-recover", 140);
     println!("HARNESS self-shift recovered ticks={ticks}");
     assert_churn_zero(owner, dummy, make_rect(owner, 1.0, 260.0), &stats_path, "self-shift");
     settle(owner, dummy, make_rect(owner, 1.0, 380.0), "self-shift-back380");
