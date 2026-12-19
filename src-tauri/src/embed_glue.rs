@@ -1224,6 +1224,7 @@ pub mod embed_win {
         last_full_diag: Option<std::time::Instant>,
         last_health: Option<(super::RibbonHealth, Option<(i32, i32, bool)>)>,
         diag_full_current: bool,
+        verified_clamp_state: bool,
     }
     impl GlueMemory {
         fn fresh(target: (i32, i32, i32, i32), win: (i32, i32, i32, i32), show: bool) -> Self {
@@ -1237,6 +1238,7 @@ pub mod embed_win {
                 reverts: 0, last_observed_ok: false, circuit_until: None,
                 settled_since: None, events: Vec::new(),
                 last_full_diag: None, last_health: None, diag_full_current: false,
+                verified_clamp_state: false,
             }
         }
         fn record(&mut self, kind: u8) {
@@ -1323,7 +1325,7 @@ pub mod embed_win {
                 let mem = super::lock_recover(glue_memory());
                 match (mem.get(&excel), window_rect(ex)) {
                     (Some(m), Some(win)) => {
-                        m.verified
+                        m.verified && m.verified_clamp_state
                             && m.target == (target.x, target.y, target.w, target.h)
                             && m.win == rect_tuple(&win)
                             && m.show == show
@@ -1594,8 +1596,11 @@ pub mod embed_win {
                 t.saturating_duration_since(now).as_millis() as u64
             };
             let verified_clamp_wait = match &mem {
-                Some(m) if m.verified && same_target && same_show
+                Some(m) if m.verified && m.verified_clamp_state
+                    && same_target && same_show
                     && mem_matches_win && !same_rect && show
+                    && !style_changed && !owner_changed
+                    && !vis_changed && !zoomed
                     && now < m.next_retry =>
                 {
                     Some(remaining_ms(m.next_retry))
@@ -1662,6 +1667,7 @@ pub mod embed_win {
                     if let Some(win) = win0 { m.win = rect_tuple(&win); }
                     m.show = show;
                     m.verified = same_rect || verified_clamp;
+                    if same_rect { m.verified_clamp_state = false; }
                     m.last_observed_ok = true;
                 }
                 super::FightDecision::SkipBackoff { wait_ms }
@@ -1808,14 +1814,18 @@ pub mod embed_win {
                         m.win = rect_tuple(&win);
                     }
                     m.show = show;
-                    if verified_clamp {
+                    if verified_clamp && post_style_ok && post_owner_ok
+                        && post_vis_ok && !IsZoomed(ex).as_bool()
+                    {
                         m.verified = true;
+                        m.verified_clamp_state = true;
                         m.fails = 0;
                         m.next_retry = now
                             + std::time::Duration::from_millis(CLAMP_RECHECK_MS);
                         m.last_observed_ok = false;
                     } else if post_ok {
                         m.verified = true;
+                        m.verified_clamp_state = false;
                         m.fails = 0;
                         m.last_observed_ok = true;
                         m.settled_since = Some(now);
@@ -1830,6 +1840,8 @@ pub mod embed_win {
                         };
                     } else {
                         m.verified = false;
+                        m.verified_clamp_state = false;
+                        verified_clamp = false;
                         m.fails = base_fails + 1;
                         m.last_observed_ok = false;
                         let wait = super::glue_retry_wait_ms(m.fails);

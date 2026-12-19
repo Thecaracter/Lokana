@@ -814,7 +814,10 @@ fn embed_glue_harness_windows() {
         let _ = PostMessageW(Some(embed_win::hwnd(dummy)), WM_HARNESS_FRAME, WPARAM(0), LPARAM(0));
     }
     std::thread::sleep(std::time::Duration::from_millis(150));
-    settle(owner, dummy, make_rect(owner, 1.0, 380.0), "after-frame-restore");
+    // Token bucket fight: koreksi revert maks 1/2dtk,
+    // pemulihan frame dibuktikan recover (fit persis),
+    // bukan settle 8 tick yang mengasumsikan bypass lama.
+    recover(owner, dummy, make_rect(owner, 1.0, 380.0), "after-frame-restore", 80);
     assert_ne!(embed_win::ex_style(dummy) as u32 & WS_EX_APPWINDOW.0, 0,
         "APPWINDOW native dibiarkan sesudah frame-restore");
     let st = embed_win::style(dummy) as u32;
@@ -877,7 +880,7 @@ fn embed_glue_harness_windows() {
         collapsed.map(|v| v < 40).unwrap_or(false),
         "caption strip collapses NC ribbon strip, got {collapsed:?}"
     );
-    let diag2 = settle(owner, dummy, ribbon_rect, "ribbon-caption-restored");
+    let (_ticks2, diag2) = recover(owner, dummy, ribbon_rect, "ribbon-caption-restored", 80);
     assert_eq!(
         embed_win::client_top_inset(embed_win::hwnd(dummy)),
         Some(96),
