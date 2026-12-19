@@ -22,7 +22,8 @@ use tauri::{AppHandle, Manager};
 use crate::embed_glue::{
     apply_hide, apply_resize, com_rpc_rejected, hide_ribbon_gate_child_h, hung_circuit_open,
     hung_recovery_decision, lock_recover, monitor_sleep_ms, monitor_spawn_decision, monitor_tick,
-    oleacc_dll_name, ribbon_backoff_ms, ribbon_reassert_due, watchdog_should_stop,
+    oleacc_dll_name, ribbon_backoff_ms, ribbon_reassert_due, watchdog_probe_due,
+    watchdog_should_stop,
     watchdog_stop_reason, watchdog_tick_decision, BoolGuard, EmbedRect, EmbedState, HungRecovery,
     RibbonHealth, TickOutcome, WatchdogTick, HUNG_RECOVERY_COOLDOWN_MS,
 };
@@ -1239,9 +1240,9 @@ $ErrorActionPreference = 'Stop'
 $excel = $null; $wb = $null; $alerts0 = $true
 try {
   $excel = New-Object -ComObject Excel.Application
-try { Set-Content -LiteralPath $env:LOKANA_COM_MARKER -Value ([string]$excel.Hwnd) } catch {}
   $excel.Visible = $true
   $alerts0 = $excel.DisplayAlerts
+try { Set-Content -LiteralPath $env:LOKANA_COM_MARKER -Value ([string]$excel.Hwnd + '|' + $(if ($alerts0) { '1' } else { '0' })) } catch {}
   $excel.DisplayAlerts = $false
   $wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH, 0, $false, 5, '', '', $true)
   if ($wb.ReadOnly) { throw "File terkunci/read-only (masih dibuka instance Excel lain): $($wb.FullName). Tutup instance itu lalu coba lagi; edit dibatalkan, file tidak diubah." }
@@ -1342,6 +1343,95 @@ pub fn com_wait_decision(
 /// single-flight mati permanen bila cucu mewarisi pipe.
 pub fn reader_collect_expired(elapsed_ms: u64) -> bool {
     elapsed_ms >= COM_READER_DEADLINE_MS
+}
+/// Keputusan collect pasangan reader (veto ronde 3
+/// blocker 3): stdout+stderr berbagi SATU deadline.
+/// Lama sekuensial (stdout 1,5+1,5dtk lalu stderr
+/// 1,5+1,5dtk = sampai 6dtk menahan ComGate) dan collect
+/// membunuh tree lagi sesudah child exit (PID root bisa
+/// sudah dipakai ulang proses lain; timeout path sudah
+/// membunuh tree sebelum collect, jadi kill kedua
+/// redundan + berbahaya). Sesudah deadline: detach saja,
+/// TANPA kill.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CollectPairDecision {
+    Done,
+    Wait,
+    Detach,
+}
+pub fn collect_pair_decision(
+    out_done: bool,
+    err_done: bool,
+    elapsed_ms: u64,
+) -> CollectPairDecision {
+    if out_done && err_done {
+        CollectPairDecision::Done
+    } else if reader_collect_expired(elapsed_ms) {
+        CollectPairDecision::Detach
+    } else {
+        CollectPairDecision::Wait
+    }
+}
+/// Antrean ComGate penuh (veto ronde 3 blocker 2):
+/// PowerShell TIDAK di-spawn, jadi attempt watchdog tidak
+/// boleh terbakar. Deadline antrean watchdog 4dtk vs COM
+/// user 20dtk: dua kali antre penuh lama menghabiskan
+/// budget 2 attempt tanpa satu pun spawn.
+pub fn com_queue_full(result: &str) -> bool {
+    result.contains("antrean penuh")
+}
+/// Refund attempt watchdog sesudah antrean penuh (murni):
+/// hanya bila hasil antrean penuh, open masih current,
+/// dan counter masih persis attempts_before+1 (reset
+/// open/show yang mendarat di tengah tidak ditimpa).
+/// Mengembalikan nilai attempts sesudah refund.
+pub fn watchdog_attempt_refund(
+    result: &str,
+    attempts_before: u32,
+    attempts_now: u32,
+    still_current: bool,
+) -> Option<u32> {
+    if com_queue_full(result) && still_current
+        && attempts_now == attempts_before + 1
+    {
+        Some(attempts_before)
+    } else {
+        None
+    }
+}
+/// Marker COM "hwnd|alerts0" (residual ronde 3):
+/// DisplayAlerts awal dicatat skrip sebelum diubah, jadi
+/// cleanup sesudah kill memulihkan nilai AWAL, bukan
+/// selalu $true. Marker lama tanpa alerts = None.
+pub fn parse_com_marker(text: &str) -> (isize, Option<bool>) {
+    let mut parts = text.trim().split('|');
+    let hwnd: isize = parts.next()
+        .and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+    let alerts = match parts.next().map(|v| v.trim()) {
+        Some("1") | Some("True") | Some("true") => Some(true),
+        Some("0") | Some("False") | Some("false") => Some(false),
+        _ => None,
+    };
+    (hwnd, alerts)
+}
+/// Orphan cleanup boleh WM_CLOSE? (veto ronde 3 blocker
+/// 3): alive(hwnd) saja tidak cukup — hwnd bisa dipakai
+/// ulang jendela aplikasi lain sesudah Excel orphan mati.
+/// Wajib kelas XLMAIN, PID valid, bukan hwnd tertempel,
+/// dan bukan PID instance tertempel (jendela workbook
+/// lain milik instance user tidak ditutup).
+pub fn orphan_close_allowed(
+    marker_hwnd: isize,
+    glued_hwnd: isize,
+    class: &str,
+    marker_pid: u32,
+    glued_pid: u32,
+) -> bool {
+    marker_hwnd != 0
+        && marker_hwnd != glued_hwnd
+        && class == "XLMAIN"
+        && marker_pid != 0
+        && (glued_pid == 0 || marker_pid != glued_pid)
 }
 
 /// Single-flight COM global dengan antrean berdeadline +
@@ -1497,23 +1587,37 @@ fn excel_com_powershell_cleanup(
 #[cfg(target_os = "windows")]
 fn com_cleanup_after_kill(marker: &std::path::Path, cleanup: ComCleanup) -> String {
     let mut notes: Vec<String> = Vec::new();
+    let (marker_hwnd, marker_alerts0) = std::fs::read_to_string(marker)
+        .map(|t| parse_com_marker(&t))
+        .unwrap_or((0, None));
     if cleanup.close_orphan {
-        let marker_hwnd: isize = std::fs::read_to_string(marker)
-            .ok()
-            .and_then(|t| t.trim().parse().ok())
-            .unwrap_or(0);
         let glued = crate::embed_glue::lock_recover(embed_state())
             .as_ref()
             .map(|st| st.excel_hwnd)
             .unwrap_or(0);
-        if marker_hwnd != 0 && marker_hwnd != glued && embed_win::alive(marker_hwnd) {
+        // Validasi kelas+PID sebelum WM_CLOSE (ronde 3):
+        // hwnd marker bisa dipakai ulang jendela lain.
+        let class = if embed_win::alive(marker_hwnd) {
+            embed_win::window_class(marker_hwnd)
+        } else {
+            String::new()
+        };
+        let marker_pid = embed_win::excel_pid(marker_hwnd);
+        let glued_pid = if glued != 0 {
+            embed_win::excel_pid(glued)
+        } else {
+            0
+        };
+        if orphan_close_allowed(
+            marker_hwnd, glued, &class, marker_pid, glued_pid,
+        ) {
             embed_win::close(marker_hwnd);
             notes.push(format!(
-                "orphan Excel hwnd={marker_hwnd} dikirim WM_CLOSE (dialog simpan mungkin muncul di jendela Excel itu)"
+                "orphan Excel hwnd={marker_hwnd} pid={marker_pid} kelas={class} dikirim WM_CLOSE (dialog simpan mungkin muncul di jendela Excel itu)"
             ));
         } else {
             notes.push(format!(
-                "orphan tidak ditutup paksa (markerHwnd={marker_hwnd} hwndTertempel={glued}); bila file terkunci read-only, tutup instance Excel yatim dari Task Manager"
+                "orphan tidak ditutup paksa (markerHwnd={marker_hwnd} kelas={class} pid={marker_pid} hwndTertempel={glued} pidTertempel={glued_pid}); bila file terkunci read-only, tutup instance Excel yatim dari Task Manager"
             ));
         }
     }
@@ -1521,11 +1625,19 @@ fn com_cleanup_after_kill(marker: &std::path::Path, cleanup: ComCleanup) -> Stri
         let script = r#"
 try {
   $excel = [Runtime.InteropServices.Marshal]::GetActiveObject('Excel.Application')
-  $excel.DisplayAlerts = $true
-  Write-Output ("displayAlertsDipulihkan=1 hwnd=" + $excel.Hwnd)
+  $excel.DisplayAlerts = ($env:LOKANA_ALERTS0 -eq '1')
+  Write-Output ("displayAlertsDipulihkan=" + $env:LOKANA_ALERTS0 + " hwnd=" + $excel.Hwnd)
 } catch { Write-Output ("displayAlertsDipulihkan=0 err=" + $_.Exception.Message) }
 "#;
-        match run_powershell_raw(script, &[], 3_000) {
+        // Pulihkan nilai AWAL dari marker, bukan selalu
+        // $true (residual ronde 3); marker tanpa alerts
+        // (skrip status, alerts tidak diubah) = $true.
+        let alerts0 = if marker_alerts0.unwrap_or(true) { "1" } else { "0" };
+        match run_powershell_raw(
+            script,
+            &[("LOKANA_ALERTS0", alerts0.to_string())],
+            3_000,
+        ) {
             Ok(out) => notes.push(out.trim().to_string()),
             Err(e) => notes.push(format!("cleanup DisplayAlerts gagal: {}", e.msg)),
         }
@@ -1612,21 +1724,63 @@ fn run_powershell_raw(
         if let Some(pipe) = err_pipe.as_mut() { let _ = pipe.read_to_end(&mut buf); }
         let _ = err_tx.send(buf);
     });
-    // Kumpulkan reader berbatas: timeout pertama -> bunuh
-    // tree (cucu pemegang pipe) -> tunggu sekali lagi ->
-    // detach, jangan join tanpa batas.
-    let collect = |rx: &std::sync::mpsc::Receiver<Vec<u8>>| -> (Vec<u8>, bool) {
-        let deadline = std::time::Duration::from_millis(COM_READER_DEADLINE_MS);
-        match rx.recv_timeout(deadline) {
-            Ok(buf) => (buf, false),
-            Err(_) => {
-                kill_process_tree(root_pid);
-                match rx.recv_timeout(deadline) {
-                    Ok(buf) => (buf, false),
-                    Err(_) => (Vec::new(), true),
+    // Kumpulkan reader berbatas (veto ronde 3 blocker 3):
+    // stdout+stderr paralel berbagi satu deadline 1,5dtk,
+    // sesudah itu detach TANPA kill. Kill di sini lama
+    // redundan (timeout path sudah membunuh tree) dan
+    // berbahaya sesudah child exit (PID root bisa dipakai
+    // ulang proses lain dalam jendela collect).
+    let collect_pair = |
+        out_rx: &std::sync::mpsc::Receiver<Vec<u8>>,
+        err_rx: &std::sync::mpsc::Receiver<Vec<u8>>,
+    | -> (Vec<u8>, bool, Vec<u8>, bool) {
+        let start = std::time::Instant::now();
+        let mut out: Option<Vec<u8>> = None;
+        let mut err: Option<Vec<u8>> = None;
+        let mut out_detached = false;
+        let mut err_detached = false;
+        loop {
+            match collect_pair_decision(
+                out.is_some(), err.is_some(),
+                start.elapsed().as_millis() as u64,
+            ) {
+                CollectPairDecision::Done => break,
+                CollectPairDecision::Detach => {
+                    out_detached = out.is_none();
+                    err_detached = err.is_none();
+                    break;
+                }
+                CollectPairDecision::Wait => {}
+            }
+            if out.is_none() {
+                match out_rx.recv_timeout(
+                    std::time::Duration::from_millis(25),
+                ) {
+                    Ok(buf) => out = Some(buf),
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                        out = Some(Vec::new());
+                        out_detached = true;
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                }
+            }
+            if err.is_none() {
+                match err_rx.recv_timeout(
+                    std::time::Duration::from_millis(25),
+                ) {
+                    Ok(buf) => err = Some(buf),
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                        err = Some(Vec::new());
+                        err_detached = true;
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 }
             }
         }
+        (
+            out.unwrap_or_default(), out_detached,
+            err.unwrap_or_default(), err_detached,
+        )
     };
     let start = std::time::Instant::now();
     let status = loop {
@@ -1647,8 +1801,8 @@ fn run_powershell_raw(
                                 std::time::Duration::from_millis(50)),
                         }
                     }
-                    let (_o, out_detached) = collect(&out_rx);
-                    let (_e, err_detached) = collect(&err_rx);
+                    let (_o, out_detached, _e, err_detached) =
+                        collect_pair(&out_rx, &err_rx);
                     return Err(ComRunError {
                         msg: format!(
                             "COM Excel timeout {timeout_ms}ms: Excel tidak merespons (Not Responding/dialog menunggu?). Tree PowerShell COM dihentikan (readerDetach stdout={} stderr={}), Excel tidak dibunuh.",
@@ -1670,8 +1824,7 @@ fn run_powershell_raw(
                             std::time::Duration::from_millis(50)),
                     }
                 }
-                let (_o, _) = collect(&out_rx);
-                let (_e, _) = collect(&err_rx);
+                let _ = collect_pair(&out_rx, &err_rx);
                 return Err(ComRunError {
                     msg: format!(
                         "Gagal menunggu COM Automation Excel: {e}. Tree PowerShell dihentikan supaya tidak leak."
@@ -1681,8 +1834,8 @@ fn run_powershell_raw(
             }
         }
     };
-    let (stdout, out_detached) = collect(&out_rx);
-    let (stderr, err_detached) = collect(&err_rx);
+    let (stdout, out_detached, stderr, err_detached) =
+        collect_pair(&out_rx, &err_rx);
     let reader_note = if out_detached || err_detached {
         format!(
             " readerDetach stdout={} stderr={} (pipe dipegang proses cucu, reader ditinggal sesudah deadline {}ms)",
@@ -1741,6 +1894,58 @@ mod com_logic_tests {
             "try_wait Err = kill tree, bukan leak");
         assert!(!reader_collect_expired(COM_READER_DEADLINE_MS - 1));
         assert!(reader_collect_expired(COM_READER_DEADLINE_MS));
+    }
+    #[test]
+    fn collect_pair_shared_deadline_detach_no_kill() {
+        // Satu deadline bersama: dua reader lambat tidak
+        // lagi 1,5+1,5 sekuensial per stream (6dtk gate).
+        assert_eq!(collect_pair_decision(true, true, 0),
+            CollectPairDecision::Done);
+        assert_eq!(collect_pair_decision(true, false, 100),
+            CollectPairDecision::Wait);
+        assert_eq!(collect_pair_decision(false, false,
+            COM_READER_DEADLINE_MS - 1), CollectPairDecision::Wait);
+        assert_eq!(collect_pair_decision(false, true,
+            COM_READER_DEADLINE_MS), CollectPairDecision::Detach,
+            "deadline bersama habis: detach, tanpa kill PID");
+        assert_eq!(collect_pair_decision(true, true,
+            COM_READER_DEADLINE_MS + 9_999), CollectPairDecision::Done,
+            "selesai sebelum deadline tetap Done");
+    }
+    #[test]
+    fn watchdog_queue_full_refunds_attempt() {
+        // Antrean penuh 2x (COM user 20dtk vs deadline
+        // antrean watchdog 4dtk) tidak menghabiskan budget.
+        let q = "COM Excel antrean penuh: menunggu giliran             single-flight lewat deadline 4000ms, PowerShell             tidak di-spawn. Coba lagi sebentar.";
+        assert!(com_queue_full(q));
+        assert_eq!(watchdog_attempt_refund(q, 0, 1, true), Some(0),
+            "attempt pertama refund penuh");
+        assert_eq!(watchdog_attempt_refund(q, 0, 0, true), None,
+            "counter sudah direset open/show: jangan timpa");
+        assert_eq!(watchdog_attempt_refund(q, 1, 2, false), None,
+            "open basi: tidak refund");
+        assert_eq!(watchdog_attempt_refund(
+            "COM Excel timeout 8000ms", 0, 1, true), None,
+            "timeout nyata tetap menghabiskan attempt");
+        assert_eq!(watchdog_attempt_refund(
+            "attach=nativeOM ribbonHeight=0->0", 0, 1, true), None);
+    }
+    #[test]
+    fn orphan_marker_validation_and_alerts0() {
+        assert_eq!(parse_com_marker("12345|1"), (12345, Some(true)));
+        assert_eq!(parse_com_marker("12345|0"), (12345, Some(false)),
+            "DisplayAlerts awal false dipulihkan false");
+        assert_eq!(parse_com_marker("12345"), (12345, None));
+        assert_eq!(parse_com_marker(""), (0, None));
+        assert!(orphan_close_allowed(111, 222, "XLMAIN", 10, 20));
+        assert!(!orphan_close_allowed(111, 222, "Chrome_WidgetWin_1", 10, 20),
+            "hwnd dipakai ulang aplikasi lain: jangan WM_CLOSE");
+        assert!(!orphan_close_allowed(222, 222, "XLMAIN", 10, 20),
+            "hwnd tertempel tidak ditutup");
+        assert!(!orphan_close_allowed(111, 222, "XLMAIN", 20, 20),
+            "PID instance tertempel: jendela user tidak ditutup");
+        assert!(!orphan_close_allowed(111, 222, "XLMAIN", 0, 20));
+        assert!(orphan_close_allowed(111, 0, "XLMAIN", 10, 0));
     }
 }
 
@@ -1828,9 +2033,9 @@ $ErrorActionPreference = 'Stop'
 $excel = $null; $wb = $null; $alerts0 = $true
 try {
   $excel = New-Object -ComObject Excel.Application
-try { Set-Content -LiteralPath $env:LOKANA_COM_MARKER -Value ([string]$excel.Hwnd) } catch {}
   $excel.Visible = $true
   $alerts0 = $excel.DisplayAlerts
+try { Set-Content -LiteralPath $env:LOKANA_COM_MARKER -Value ([string]$excel.Hwnd + '|' + $(if ($alerts0) { '1' } else { '0' })) } catch {}
   $excel.DisplayAlerts = $false
   $action = $env:LOKANA_XL_ACTION
   $isWrite = @('write','format_bold','format_fill','number_format','add_sheet','chart','pivot_refresh','calculate_save') -contains $action
@@ -1930,12 +2135,26 @@ fn embed_status_of(st: &Option<EmbedState>) -> ExcelEmbedStatus {
             embedded: true,
             visible: s.visible,
             path: s.path.clone(),
-            // v0.3.11 veto syarat sukses: ribbon host 0/belum
-            // penuh = verdict GAGAL yang terlihat, bukan
-            // "terbuka" hijau. Watchdog monitor tetap mencoba
-            // restore; Excel tidak ditutup paksa (workbook
-            // pengguna tidak dikorbankan untuk verdict).
-            detail: if s.diag.contains("NOT RESPONDING") {
+            // Circuit fight tampil di status (ronde 3
+            // blocker 1): bukan "Terbuka" hijau saat Lokana
+            // berhenti menyentuh koreksi Excel.
+            detail: {
+                #[cfg(target_os = "windows")]
+                let circuit_ms = if s.excel_hwnd != 0 {
+                    embed_win::circuit_remaining_ms(s.excel_hwnd)
+                } else {
+                    0
+                };
+                #[cfg(not(target_os = "windows"))]
+                let circuit_ms = 0u64;
+                if circuit_ms > 0 && s.visible {
+                    format!(
+                        "Excel melawan penempelan: circuit breaker aktif {} detik lagi — Lokana berhenti menyentuh koreksi Excel sementara lalu mencoba lagi (pindah layanan/modal lalu kembali tetap menampilkan Excel). Lihat Detail teknis.",
+                        circuit_ms.div_ceil(1000)
+                    )
+                // v0.3.11 veto: ribbon 0/belum penuh =
+                // verdict GAGAL terlihat, bukan hijau.
+                } else if s.diag.contains("NOT RESPONDING") {
                 "Excel NOT RESPONDING di dalam Lokana. Lokana berhenti menyentuhnya (tanpa glue/COM berulang) sampai Excel responsif lagi; lihat Detail teknis.".into()
             } else if s.com_diag.contains("wbReadOnly=True") {
                 "Excel tertempel tapi file READ-ONLY (terkunci instance Excel lain / write-reserved). Tutup instance lain itu, lalu buka lagi; lihat Detail teknis (wbFullName/ownerFile/zoneId).".into()
@@ -1943,8 +2162,9 @@ fn embed_status_of(st: &Option<EmbedState>) -> ExcelEmbedStatus {
                 "Excel tertempel tapi RIBBON HILANG (tab File/Home/Insert tidak ada). Watchdog mencoba memulihkan; buka Detail teknis dan kirim screenshot-nya.".into()
             } else if s.diag.contains("RIBBON: BELUM PENUH") {
                 "Excel tertempel tapi ribbon BELUM PENUH (tabs-only/minimized). Watchdog mencoba memulihkan; lihat Detail teknis.".into()
-            } else {
-                "Terbuka di dalam Lokana.".into()
+                } else {
+                    "Terbuka di dalam Lokana.".into()
+                }
             },
         },
         None => ExcelEmbedStatus { embedded: false, visible: false, path: String::new(),
@@ -1983,6 +2203,12 @@ static RIBBON_HUNG_STREAK: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(0);
 #[cfg(target_os = "windows")]
 static RIBBON_LAST_FULL_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+/// Throttle probe watchdog (veto ronde 3 blocker 4):
+/// ribbon_health_of + excel_dialogs maks 1/dtk, termasuk
+/// jalur dialog modal yang tidak memperbarui LAST_MS.
+#[cfg(target_os = "windows")]
+static RIBBON_LAST_PROBE_MS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 /// Hung-stop TERPISAH dari RIBBON_STOPPED (veto ronde 2
 /// blocker 8): hung bukan BERHENTI permanen; sesudah
@@ -2051,6 +2277,7 @@ fn ribbon_watchdog_reset() {
     RIBBON_HUNG_RECOVER_AFTER_MS.store(0, Ordering::SeqCst);
     RIBBON_HUNG_STREAK.store(0, Ordering::SeqCst);
     RIBBON_LAST_FULL_MS.store(0, Ordering::SeqCst);
+    RIBBON_LAST_PROBE_MS.store(0, Ordering::SeqCst);
     *lock_recover(ribbon_last_error()) = String::new();
 }
 
@@ -2093,6 +2320,7 @@ fn ribbon_watchdog_tick(excel_hwnd: isize) {
             RIBBON_STOPPED.store(false, Ordering::SeqCst);
             RIBBON_HUNG_STREAK.store(0, Ordering::SeqCst);
             RIBBON_LAST_FULL_MS.store(0, Ordering::SeqCst);
+            RIBBON_LAST_PROBE_MS.store(0, Ordering::SeqCst);
         }
         WatchdogTick::Run { reset: false } => {}
     }
@@ -2173,6 +2401,18 @@ fn ribbon_watchdog_tick(excel_hwnd: isize) {
     {
         return;
     }
+    // Throttle probe maks 1/dtk (blocker 4): tick 120ms
+    // tidak lagi EnumChild+EnumWindows 8,3/dtk, terutama
+    // jalur dialog modal di bawah yang return tanpa
+    // memperbarui LAST_MS/attempts.
+    let last_probe = RIBBON_LAST_PROBE_MS.load(Ordering::SeqCst);
+    if !watchdog_probe_due(
+        if last_probe == 0 { None } else { Some(last_probe) },
+        now_ms(),
+    ) {
+        return;
+    }
+    RIBBON_LAST_PROBE_MS.store(now_ms(), Ordering::SeqCst);
     let (health, _top) = embed_win::ribbon_health_of(excel_hwnd);
     if health == RibbonHealth::Full {
         RIBBON_LAST_FULL_MS.store(now_ms(), Ordering::SeqCst);
@@ -2228,6 +2468,34 @@ fn ribbon_watchdog_tick(excel_hwnd: isize) {
         if timed_out || com_rpc_rejected(&result) || result.contains("gagal") {
             *lock_recover(ribbon_last_error()) = result.clone();
         }
+        // Antrean ComGate penuh (blocker 2): PowerShell
+        // tidak di-spawn, attempt refund + retry ~1dtk
+        // (bukan backoff 15/30dtk, budget tidak terbakar).
+        let result = match watchdog_attempt_refund(
+            &result,
+            attempts,
+            RIBBON_ATTEMPTS.load(Ordering::SeqCst),
+            still_current,
+        ) {
+            Some(refunded)
+                if RIBBON_ATTEMPTS.compare_exchange(
+                    attempts + 1, refunded,
+                    Ordering::SeqCst, Ordering::SeqCst,
+                ).is_ok() =>
+            {
+                let wait = ribbon_backoff_ms(refunded).unwrap_or(15_000);
+                RIBBON_LAST_MS.store(
+                    now_ms() + 1_000 - wait.min(now_ms() + 1_000),
+                    Ordering::SeqCst,
+                );
+                *lock_recover(ribbon_last_error()) =
+                    "antrean COM penuh (COM lain berjalan): attempt watchdog tidak dihitung, coba lagi ~1dtk".into();
+                format!(
+                    "{result} | antrean penuh: attempt watchdog TIDAK dihitung (refund ke {refunded}), retry ~1dtk"
+                )
+            }
+            _ => result,
+        };
         let stop_reason = watchdog_stop_reason(&result, health_after);
         let _ = watchdog_should_stop(&result, health_after);
         let stop = still_current && stop_reason.is_some();
@@ -2315,6 +2583,20 @@ fn embed_monitor(app: AppHandle, excel_hwnd: isize) {
         guard.insert(excel_hwnd);
     }
     std::thread::spawn(move || {
+        // Registry cleanup saat panic/return (residual
+        // ronde 3): guard Drop melepas hwnd dari registry,
+        // monitor berikut bisa spawn lagi; lama panic =
+        // registry nyangkut, monitor mati permanen.
+        #[cfg(target_os = "windows")]
+        struct MonitorGuard(isize);
+        #[cfg(target_os = "windows")]
+        impl Drop for MonitorGuard {
+            fn drop(&mut self) {
+                monitor_unregister(self.0);
+            }
+        }
+        #[cfg(target_os = "windows")]
+        let _monitor_guard = MonitorGuard(excel_hwnd);
         // Monitor adaptif (veto ronde 2 blocker 4): stabil
         // EKSPLISIT (TickReport.stable dari settled/hidden,
         // bukan substring diag) = sleep 1000ms; belum stabil
@@ -2342,7 +2624,23 @@ fn embed_monitor(app: AppHandle, excel_hwnd: isize) {
             )));
             let allow_glue = now_ms().saturating_sub(last_glue_ms) >= 1000
                 || last_glue_ms == 0;
-            let report = monitor_tick(embed_state(), excel_hwnd, allow_glue);
+            // Panic tick tidak membunuh monitor (residual
+            // ronde 3): tangkap, diam 1dtk, lanjut; registry
+            // tetap bersih lewat MonitorGuard bila thread
+            // benar-benar berakhir.
+            let report = match std::panic::catch_unwind(
+                std::panic::AssertUnwindSafe(|| {
+                    monitor_tick(embed_state(), excel_hwnd, allow_glue)
+                }),
+            ) {
+                Ok(r) => r,
+                Err(_) => {
+                    stable = false;
+                    std::thread::sleep(
+                        std::time::Duration::from_millis(1000));
+                    continue;
+                }
+            };
             if allow_glue {
                 last_glue_ms = now_ms();
             }
@@ -2350,11 +2648,17 @@ fn embed_monitor(app: AppHandle, excel_hwnd: isize) {
                 TickOutcome::Running => {
                     stable = report.stable;
                     #[cfg(target_os = "windows")]
-                    ribbon_watchdog_tick(excel_hwnd);
+                    if std::panic::catch_unwind(
+                        std::panic::AssertUnwindSafe(|| {
+                            ribbon_watchdog_tick(excel_hwnd)
+                        }),
+                    ).is_err() {
+                        stable = false;
+                        std::thread::sleep(
+                            std::time::Duration::from_millis(1000));
+                    }
                 }
                 TickOutcome::Gone | TickOutcome::Closed(_) => {
-                    #[cfg(target_os = "windows")]
-                    monitor_unregister(excel_hwnd);
                     if let TickOutcome::Closed(path) = report.outcome {
                         use tauri::Emitter;
                         let _ = app.emit("xl-excel-embed-closed", path);
@@ -2515,8 +2819,8 @@ $excel.UserControl = $true
 # terukur sesudah skrip ini, sebelum glue.
 $excel.Visible = $true
 try { $excel.Interactive = $true } catch {}
-try { Set-Content -LiteralPath $env:LOKANA_COM_MARKER -Value ([string]$excel.Hwnd) } catch {}
 $alerts0 = $excel.DisplayAlerts
+try { Set-Content -LiteralPath $env:LOKANA_COM_MARKER -Value ([string]$excel.Hwnd + '|' + $(if ($alerts0) { '1' } else { '0' })) } catch {}
 $excel.DisplayAlerts = $false
 try {
   $wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH, 0, $false, 5, '', '', $true)
@@ -2975,6 +3279,12 @@ fn xl_excel_embed_open_sync(
             Completion::Glue { excel, owner, rect, visible, gen, orig, orig_ex, fresh } => {
                 if fresh {
                     embed_win::forget(hwnd_raw);
+                } else {
+                    // Reopen file sama intent user (ronde 3
+                    // blocker 1): fight memory lama (circuit/
+                    // reverts hwnd sama) tidak boleh memblokir
+                    // glue open ini; orig/counter dipertahankan.
+                    embed_win::reset_fight(excel);
                 }
                 embed_win::set_orig(excel, orig, orig_ex);
                 let show = visible && embed_win::owner_usable(owner);

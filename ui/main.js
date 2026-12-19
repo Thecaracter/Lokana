@@ -9379,7 +9379,7 @@ function xlEmbedSync(forceHide) {
   xlEmbedEnqueue(async () => {
     if (xlEmbedQueuedSync === queued) xlEmbedQueuedSync = null;
     try {
-      const visible = !queued.forceHide && excelMainOpen && !excelPanel.hidden && !xlEmbedModalOpen() && !linkPopupOpen; // v0.3.8 login Muse di side-panel: Excel tetap tampil + refit
+      const visible = !queued.forceHide && !appLocked && excelMainOpen && !excelPanel.hidden && !xlEmbedModalOpen() && !linkPopupOpen; // lockScreen: Excel owned tidak boleh tembus/resume saat terkunci // v0.3.8 login Muse di side-panel: Excel tetap tampil + refit
       if (!visible) { if (window.__xlEmbedded || queued.forceHide) await xlEmbedHideInvoke(); return; }
       if (!window.__xlEmbedded) return;
       const rect = xlEmbedRect();
@@ -9446,7 +9446,7 @@ async function xlEmbedOpen(manual) {
     window.__xlEmbedded = !!st.embedded;
     xlEmbedLastSent = null; xlEmbedHiddenSent = false;
     xlEmbedOpenKey = window.__xlEmbedded ? openKey : "";
-    if (!excelMainOpen || xlEmbedModalOpen() || linkPopupOpen) await xlEmbedHideNow();
+    if (appLocked || !excelMainOpen || xlEmbedModalOpen() || linkPopupOpen) await xlEmbedHideNow();
     if (window.__xlEmbedded) el("xlEmbedError").hidden = true;
     excelPanel.classList.toggle("xlEmbedded", window.__xlEmbedded);
     el("xlEmbedStatus").textContent = st.detail;

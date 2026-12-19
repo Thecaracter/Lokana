@@ -965,6 +965,30 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   console.log("veto ronde2 backend tests OK");
 }
 
+// Veto korektor ronde 3 (PR #25): 4 blocker terlokalisasi.
+{
+  assert.ok(glueRs.includes("show_transition")
+    && glueRs.includes("verified_clamp_recheck")
+    && glueRs.includes("clamp_recheck_cycles_never_become_fight_circuit")
+    && glueRs.includes("circuitSisaMs")
+    && wsRs.includes("reset_fight")
+    && wsRs.includes("circuit_remaining_ms"),
+    "show/open dikecualikan circuit, clamp recheck bukan revert, status/diag circuit");
+  assert.ok(wsRs.includes("watchdog_attempt_refund")
+    && wsRs.includes("watchdog_queue_full_refunds_attempt"),
+    "antrean ComGate penuh tidak membakar attempt watchdog");
+  assert.ok(wsRs.includes("collect_pair_decision")
+    && wsRs.includes("orphan_close_allowed")
+    && glueRs.includes("window_class"),
+    "collect deadline bersama detach tanpa kill, orphan validasi XLMAIN/PID");
+  assert.ok(glueRs.includes("watchdog_probe_due")
+    && wsRs.includes("RIBBON_LAST_PROBE_MS"),
+    "probe dialog modal watchdog maks 1/dtk");
+  assert.ok(js.includes("!appLocked && excelMainOpen"),
+    "lockScreen: Excel tidak tembus/resume saat terkunci");
+  console.log("veto ronde3 tests OK");
+}
+
 // Blocker 5+9: perilaku frontend sungguhan (eval slice
 // produksi dengan stub), bukan string-match.
 {
@@ -977,7 +1001,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   let failNext = true;
   const rafQueue = [];
   const factory = new Function(
-    "invoke", "excelMainOpen", "excelPanel", "xlEmbedModalOpen",
+    "invoke", "excelMainOpen", "excelPanel", "xlEmbedModalOpen", "appLocked",
     "linkPopupOpen", "xlEmbedRect", "window", "requestAnimationFrame",
     "museLoginRect",
     slice + "\nreturn { xlEmbedSync, xlEmbedDragSync };"
@@ -988,7 +1012,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
       if (failNext) { failNext = false; throw new Error("backend gagal"); }
       return {};
     },
-    true, { hidden: false }, () => false, false,
+    true, { hidden: false }, () => false, false, false,
     () => rect,
     { __xlEmbedded: true, __museLoginOpen: false },
     (cb) => { rafQueue.push(cb); return rafQueue.length; },

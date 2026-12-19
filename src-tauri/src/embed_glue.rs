@@ -449,6 +449,15 @@ pub fn monitor_sleep_ms(stable: bool, hung_circuit: bool) -> u64 {
 pub fn full_diag_due(last_full_ms: Option<u64>, now_ms: u64) -> bool {
     last_full_ms.map(|t| now_ms.saturating_sub(t) >= 1000).unwrap_or(true)
 }
+/// Probe watchdog dialog modal (veto ronde 3 blocker 4):
+/// ribbon_health_of (EnumChildWindows) + excel_dialogs
+/// (EnumWindows) maks 1/dtk. Lama tick monitor 120ms
+/// meng-enumerasi 8,3/dtk tanpa throttle selama dialog
+/// modal terbuka (jalur dialog tidak memperbarui
+/// LAST_MS/attempts, jadi due terus tiap tick).
+pub fn watchdog_probe_due(last_probe_ms: Option<u64>, now_ms: u64) -> bool {
+    full_diag_due(last_probe_ms, now_ms)
+}
 
 /// Satu monitor per hwnd (veto ronde 2): hwnd yang sudah
 /// punya monitor tidak di-spawn lagi; hwnd dipakai ulang
@@ -500,10 +509,20 @@ pub fn churn_window_count(events_ms: &[u64], now_ms: u64) -> u32 {
 /// sama) dihitung episode; koreksi revert pertama jalan,
 /// berikutnya maks 1 per 2dtk; revert ke-3 beruntun =
 /// circuit 30dtk berhenti menyentuh + diag "Excel melawan".
-/// Geometri/show transisi baru (resize/drag user, hide/show
-/// layanan) bukan retry dan jalan segera, KECUALI circuit
-/// fight sedang terbuka (berhenti menyentuh mutlak, hide
-/// transisi tetap boleh supaya modal tidak tembus).
+/// Geometri baru (resize/drag user) bukan retry dan jalan
+/// segera, KECUALI circuit fight sedang terbuka. Transisi
+/// hide DAN show/open intent user (veto ronde 3 blocker 1)
+/// dikecualikan circuit SATU sentuhan seperti hide: Excel
+/// yang melawan lalu user pindah layanan/modal dan kembali
+/// tidak boleh terkunci tak terlihat sampai circuit 30dtk
+/// habis. Circuit + reverts TIDAK direset oleh sentuhan
+/// show itu; koreksi berikutnya tetap kena bucket/circuit.
+/// Recheck clamp minimum terverifikasi BUKAN episode
+/// revert: rect memang tidak pernah persis pane, dan
+/// note_settled menandai clamp-settled teramati ok, jadi
+/// menghitung recheck 5dtk sebagai revert membuat 3 siklus
+/// clamp = circuit + diag salah tuduh "Excel melawan"
+/// selamanya di pane sempit.
 /// Reverts hanya reset sesudah stabil teramati >=5dtk
 /// (fight_reset_due), bukan oleh landed_fit sesaat.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -520,6 +539,13 @@ pub struct FightInput {
     pub same_show: bool,
     pub needs_touch: bool,
     pub hide_transition: bool,
+    /// Transisi hidden->visible intent user (show/open):
+    /// satu sentuhan dikecualikan circuit, circuit tetap.
+    pub show_transition: bool,
+    /// Recheck clamp minimum terverifikasi (rect mismatch
+    /// hanya karena minimum Excel, style/owner/vis ok):
+    /// bukan episode revert.
+    pub verified_clamp_recheck: bool,
     /// Sisa tunggu recheck clamp terverifikasi (ms), bila ada.
     pub verified_clamp_wait_ms: Option<u64>,
     pub last_observed_ok: bool,
@@ -534,7 +560,9 @@ pub fn fight_gate(i: &FightInput) -> (FightDecision, u32, u64) {
     if !i.needs_touch {
         return (FightDecision::Settled, i.reverts, i.circuit_until_ms);
     }
-    if i.hide_transition {
+    if i.hide_transition || i.show_transition {
+        // Satu sentuhan transisi user; reverts/circuit
+        // dipertahankan apa adanya untuk koreksi berikut.
         return (FightDecision::Allow, i.reverts, i.circuit_until_ms);
     }
     if let Some(wait) = i.verified_clamp_wait_ms {
@@ -542,7 +570,8 @@ pub fn fight_gate(i: &FightInput) -> (FightDecision, u32, u64) {
             return (FightDecision::SkipBackoff { wait_ms: wait }, i.reverts, i.circuit_until_ms);
         }
     }
-    let episode = i.has_memory && i.same_target && i.same_show && i.last_observed_ok;
+    let episode = i.has_memory && i.same_target && i.same_show
+        && i.last_observed_ok && !i.verified_clamp_recheck;
     let reverts = i.reverts + episode as u32;
     if episode && reverts >= FIGHT_REVERT_LIMIT {
         return (
@@ -1093,6 +1122,18 @@ pub mod embed_win {
 
     /// PID proses pemilik jendela Excel tertempel (diag:
     /// membedakan instance tertempel dari EXCEL.EXE lain).
+    /// Kelas jendela (validasi orphan cleanup ronde 3:
+    /// marker hwnd bisa dipakai ulang jendela lain sesudah
+    /// Excel mati; hanya XLMAIN yang boleh di-WM_CLOSE).
+    pub fn window_class(raw: isize) -> String {
+        let mut buf = [0u16; 64];
+        let n = unsafe { GetClassNameW(hwnd(raw), &mut buf) };
+        if n > 0 {
+            String::from_utf16_lossy(&buf[..n as usize])
+        } else {
+            String::new()
+        }
+    }
     pub fn excel_pid(raw: isize) -> u32 {
         let mut pid: u32 = 0;
         unsafe {
@@ -1436,6 +1477,36 @@ pub mod embed_win {
             }
         }
     }
+    /// Reset fight memory saat open/reopen intent user
+    /// (veto ronde 3 blocker 1): reopen file sama pada hwnd
+    /// sama tidak boleh kena circuit/reverts lama. Orig
+    /// style + counter churn dipertahankan (orig wajib
+    /// untuk glued_style; counter untuk diag).
+    pub fn reset_fight(raw: isize) {
+        let _ser = lock_serializer();
+        let mut mem = super::lock_recover(glue_memory());
+        if let Some(m) = mem.get_mut(&raw) {
+            m.reverts = 0;
+            m.fails = 0;
+            m.circuit_until = None;
+            m.last_observed_ok = false;
+            m.settled_since = None;
+            m.verified = false;
+            m.verified_clamp_state = false;
+            m.next_retry = std::time::Instant::now();
+        }
+    }
+    /// Sisa circuit fight (ms) untuk status/diag: user
+    /// harus melihat circuit aktif, bukan status hijau
+    /// "Terbuka" saat Lokana berhenti menyentuh Excel.
+    pub fn circuit_remaining_ms(raw: isize) -> u64 {
+        super::lock_recover(glue_memory())
+            .get(&raw)
+            .and_then(|m| m.circuit_until)
+            .map(|t| t.saturating_duration_since(std::time::Instant::now())
+                .as_millis() as u64)
+            .unwrap_or(0)
+    }
     /// Diag penuh terakhir sudah basi? Monitor settled
     /// me-refresh diag penuh maks 1/dtk supaya Detail teknis
     /// tetap lengkap tanpa EnumChild tiap tick.
@@ -1622,6 +1693,23 @@ pub mod embed_win {
             };
             let hide_transition = !show && vis_changed
                 && mem.as_ref().map(|m| m.show).unwrap_or(true);
+            // Show intent user: memory terakhir hidden
+            // (modal/layanan/lock) dan sekarang diminta
+            // visible. Excel menyembunyikan diri sendiri
+            // (mem.show=true, vis hilang) BUKAN transisi
+            // user: itu koreksi fight biasa kena bucket.
+            let show_transition = show && vis_changed
+                && mem.as_ref().map(|m| !m.show).unwrap_or(false);
+            // Recheck clamp terverifikasi: semua selain rect
+            // sudah ok dan rect persis rect clamp terverifikasi
+            // (mem_matches_win); mismatch hanya minimum Excel.
+            let verified_clamp_recheck = match &mem {
+                Some(m) => m.verified && m.verified_clamp_state
+                    && same_target && same_show && mem_matches_win
+                    && show && !same_rect && !style_changed
+                    && !owner_changed && !vis_changed && !zoomed,
+                None => false,
+            };
             let (decision, new_reverts, new_circuit_until_ms) = super::fight_gate(
                 &super::FightInput {
                     has_memory: mem.is_some(),
@@ -1629,6 +1717,8 @@ pub mod embed_win {
                     same_show,
                     needs_touch,
                     hide_transition,
+                    show_transition,
+                    verified_clamp_recheck,
                     verified_clamp_wait_ms: verified_clamp_wait,
                     last_observed_ok: mem.as_ref()
                         .map(|m| m.last_observed_ok).unwrap_or(false),
@@ -1654,7 +1744,8 @@ pub mod embed_win {
             });
             let mut attempts = 0u32;
             let mut insets_used = measured_insets.unwrap_or((0, 0, 0, 0));
-            let mut verified_clamp = verified_clamp_wait.is_some();
+            let mut verified_clamp = verified_clamp_wait.is_some()
+                || verified_clamp_recheck;
             let mut retry_note = String::new();
             let mut touched = false;
             match decision {
@@ -1692,9 +1783,13 @@ pub mod embed_win {
                     }
                     m.last_observed_ok = false;
                     m.settled_since = None;
-                    retry_note = if circuit {
+                    retry_note = if circuit && verified_clamp {
                         format!(
-                            "Excel melawan: revert ke-{} beruntun, circuit breaker {}ms lagi — Lokana BERHENTI menyentuh Excel (tanpa SetWindowPos/style/owner/show) sampai circuit habis; kirim screenshot Detail teknis ini",
+                            "clamp minimum terverifikasi (bukan Excel melawan): recheck ditunda circuit breaker {}ms lagi, Excel tetap tampil di ukuran minimumnya; sesudah circuit habis recheck jalan lagi",
+                            wait_ms)
+                    } else if circuit {
+                        format!(
+                            "Excel melawan: revert ke-{} beruntun, circuit breaker {}ms lagi — Lokana BERHENTI menyentuh koreksi Excel (tanpa SetWindowPos/style/owner) sampai circuit habis; transisi show/hide intent user tetap satu sentuhan; kirim screenshot Detail teknis ini",
                             m.reverts, wait_ms)
                     } else if verified_clamp {
                         format!(
@@ -1709,9 +1804,10 @@ pub mod embed_win {
                 super::FightDecision::Allow => {
                     touched = true;
                     m.reverts = new_reverts;
-                    if !hide_transition {
+                    if !hide_transition && !show_transition {
                         m.circuit_until = None;
-                    } // hide saat circuit: circuit tetap berlaku
+                    } // hide/show saat circuit: circuit tetap
+                      // berlaku untuk koreksi berikutnya
                     m.settled_since = None;
                     // Zoomed: hide dulu (tanpa SW_RESTORE),
                     // style strip + SWP show meng-unmaximize.
@@ -1834,8 +1930,19 @@ pub mod embed_win {
                     } else if post_ok {
                         m.verified = true;
                         m.verified_clamp_state = false;
-                        m.reverts = super::reverts_after_success(
-                            m.reverts, same_target, same_show);
+                        // Show satu sentuhan saat fight/circuit
+                        // (ronde 3): landing bersih TIDAK
+                        // mereset reverts (same_show=false lama
+                        // mereset lewat reverts_after_success)
+                        // dan koreksi berikut tetap bucket 2dtk
+                        // + circuit yang masih berlaku.
+                        let fight_ongoing = show_transition
+                            && (m.reverts > 0 || m.circuit_until
+                                .map(|t| t > now).unwrap_or(false));
+                        if !fight_ongoing {
+                            m.reverts = super::reverts_after_success(
+                                m.reverts, same_target, same_show);
+                        }
                         m.fails = 0;
                         m.last_observed_ok = true;
                         m.settled_since = Some(now);
@@ -1843,7 +1950,9 @@ pub mod embed_win {
                         // berikutnya maks 1 per 2dtk. Sentuhan
                         // awal/geometri baru sukses tidak
                         // menunda koreksi revert pertama.
-                        m.next_retry = if m.reverts > 0 && same_target && same_show {
+                        m.next_retry = if fight_ongoing
+                            || (m.reverts > 0 && same_target && same_show)
+                        {
                             now + std::time::Duration::from_millis(2_000)
                         } else {
                             now
@@ -1856,13 +1965,24 @@ pub mod embed_win {
                         m.last_observed_ok = false;
                         let wait = super::glue_retry_wait_ms(m.fails);
                         m.next_retry = now + std::time::Duration::from_millis(wait);
+                        let circuit_left_ms = m.circuit_until
+                            .map(|t| t.saturating_duration_since(now)
+                                .as_millis() as u64)
+                            .unwrap_or(0);
                         if m.fails >= 3 {
                             m.circuit_until = Some(
                                 now + std::time::Duration::from_millis(
                                     super::FIGHT_CIRCUIT_MS));
                             retry_note = format!(
-                                "Excel melawan: gagal ke-{} beruntun, circuit breaker {}ms — Lokana BERHENTI menyentuh Excel sampai circuit habis",
+                                "Excel melawan: gagal ke-{} beruntun, circuit breaker {}ms — Lokana BERHENTI menyentuh koreksi Excel sampai circuit habis (show/hide intent user tetap satu sentuhan)",
                                 m.fails, super::FIGHT_CIRCUIT_MS);
+                        } else if circuit_left_ms > 0 {
+                            // Sentuhan show gagal tapi circuit
+                            // lama masih berlaku: jangan janjikan
+                            // retry 2dtk yang sebenarnya diblokir.
+                            retry_note = format!(
+                                "sentuhan show belum landing (gagal ke-{}); circuit breaker lama masih {}ms — koreksi berikutnya menunggu circuit habis, hide/show intent user tetap boleh",
+                                m.fails, circuit_left_ms);
                         } else {
                             retry_note = format!(
                                 "retry berkala backoff: percobaan berikutnya ~{}ms lagi (gagal ke-{}), tidak dikunci permanen",
@@ -1992,10 +2112,14 @@ pub mod embed_win {
             // Churn jendela geser 60dtk (blocker 7), bukan
             // kumulatif/umur.
             let fight_line = format!(
-                "glueFight: styleChanges={} exChanges={} ownerChanges={} setWindowPos={} frameChanged={} showWindow={} hideWindow={} reverts={} fails={} churnPerMenit[style={} owner={} swp={} frame={} show={}] jendela60dtk selama={}dtk (steady idle wajib 0/menit)\nexcelPid={} jumlahEXCEL.EXE={} hwndExcel={} hwndOwner={} hung={} dialogModalExcel={} abNoOwner={} (A/B: env LOKANA_EXCEL_NO_OWNER=1 = tanpa transfer owner + tanpa strip max/min box; env dibaca sekali saat start, mengubahnya WAJIB restart Lokana) force={} touched={} diagPenuh={}",
+                "glueFight: styleChanges={} exChanges={} ownerChanges={} setWindowPos={} frameChanged={} showWindow={} hideWindow={} reverts={} fails={} circuitSisaMs={} churnPerMenit[style={} owner={} swp={} frame={} show={}] jendela60dtk selama={}dtk (steady idle wajib 0/menit)\nexcelPid={} jumlahEXCEL.EXE={} hwndExcel={} hwndOwner={} hung={} dialogModalExcel={} abNoOwner={} (A/B: env LOKANA_EXCEL_NO_OWNER=1 = tanpa transfer owner + tanpa strip max/min box; env dibaca sekali saat start, mengubahnya WAJIB restart Lokana) force={} touched={} diagPenuh={}",
                 m.style_changes, m.ex_changes, m.owner_changes,
                 m.swp_count, m.frame_count, m.show_count, m.hide_count,
                 m.reverts, m.fails,
+                m.circuit_until
+                    .map(|t| t.saturating_duration_since(
+                        std::time::Instant::now()).as_millis() as u64)
+                    .unwrap_or(0),
                 m.window_count(0), m.window_count(1), m.window_count(2),
                 m.window_count(3), m.window_count(4),
                 m.created.elapsed().as_secs(),
@@ -2024,7 +2148,20 @@ pub mod embed_win {
                     insets_used.0, insets_used.1, insets_used.2, insets_used.3, attempts
                 ),
             };
+            let skipped = matches!(decision,
+                super::FightDecision::SkipBackoff { .. }
+                | super::FightDecision::SkipCircuit { .. });
             let fit = match after {
+                // Tick skip (bucket/circuit/clamp-wait) tidak
+                // menyentuh/verifikasi apa pun tick ini:
+                // jangan klaim "fit OK terverifikasi" hanya
+                // karena rect kebetulan persis saat dibaca.
+                Some((b, _)) if fits(&b) && skipped => format!(
+                    "fit: rect terbaca persis pane tapi TIDAK diverifikasi tick ini (sentuhan ditunda bucket/circuit); {}{}",
+                    &health_line,
+                    if retry_note.is_empty() { String::new() }
+                    else { format!("; {}", retry_note) }
+                ),
                 Some((b, _)) if fits(&b) => format!(
                     "{}; {}{}",
                     super::fit_verdict(true, health),
@@ -2895,6 +3032,7 @@ mod tests {
         let base = FightInput {
             has_memory: true, same_target: true, same_show: true,
             needs_touch: true, hide_transition: false,
+            show_transition: false, verified_clamp_recheck: false,
             verified_clamp_wait_ms: None, last_observed_ok: true,
             reverts: 0, now_ms: 0, next_retry_ms: 0, circuit_until_ms: 0,
         };
@@ -2938,6 +3076,27 @@ mod tests {
             now_ms: 10_000, reverts, circuit_until_ms: circuit_until,
             hide_transition: true, ..base });
         assert_eq!(d, FightDecision::Allow, "hide transisi tetap boleh");
+        // Ronde 3: show intent user (kembali dari modal/
+        // layanan) satu sentuhan dikecualikan circuit,
+        // circuit+reverts dipertahankan untuk koreksi
+        // berikutnya (bukan reset diam-diam).
+        let (d, reverts2, circuit2) = fight_gate(&FightInput {
+            now_ms: 10_000, reverts, circuit_until_ms: circuit_until,
+            same_show: false, show_transition: true,
+            last_observed_ok: false, ..base });
+        assert_eq!(d, FightDecision::Allow,
+            "show saat circuit: satu sentuhan boleh");
+        assert_eq!(reverts2, reverts, "show tidak reset reverts");
+        assert_eq!(circuit2, circuit_until,
+            "show tidak menghapus circuit");
+        // Koreksi berikutnya (bukan transisi) tetap diblokir
+        // circuit sampai habis.
+        let (d, _, _) = fight_gate(&FightInput {
+            now_ms: 10_120, reverts: reverts2,
+            circuit_until_ms: circuit2, last_observed_ok: true,
+            ..base });
+        assert!(matches!(d, FightDecision::SkipCircuit { .. }),
+            "koreksi sesudah show tetap bucket/circuit");
         // Sesudah circuit: satu probe koreksi boleh.
         let (d, _, _) = fight_gate(&FightInput {
             now_ms: 32_240, reverts, circuit_until_ms: circuit_until,
@@ -2962,6 +3121,94 @@ mod tests {
     }
 
     #[test]
+    fn clamp_recheck_cycles_never_become_fight_circuit() {
+        // Ronde 3 blocker 1: pane sempit, clamp minimum
+        // terverifikasi. Siklus nyata: glue verifikasi clamp
+        // (last_observed_ok=false) -> monitor settled-clamp
+        // note_settled (last_observed_ok=true) -> recheck
+        // 5dtk. Lama tiap recheck dihitung revert: 3 siklus
+        // = circuit + diag salah tuduh selamanya. Sekarang
+        // recheck bukan episode, berapa siklus pun.
+        use super::{fight_gate, FightDecision, FightInput};
+        let mut reverts = 0;
+        let mut now = 0u64;
+        for cycle in 0..6 {
+            // Selama masa tunggu clamp: skip backoff, nol
+            // sentuhan, reverts tidak bergerak.
+            let (d, r, circuit) = fight_gate(&FightInput {
+                has_memory: true, same_target: true,
+                same_show: true, needs_touch: true,
+                hide_transition: false, show_transition: false,
+                verified_clamp_recheck: true,
+                verified_clamp_wait_ms: Some(5_000),
+                last_observed_ok: true, reverts,
+                now_ms: now, next_retry_ms: now + 5_000,
+                circuit_until_ms: 0,
+            });
+            assert_eq!(d, FightDecision::SkipBackoff { wait_ms: 5_000 },
+                "siklus {cycle}: tunggu recheck clamp");
+            assert_eq!((r, circuit), (reverts, 0));
+            // Recheck due: Allow verifikasi ulang, BUKAN
+            // revert walau last_observed_ok=true dari
+            // note_settled clamp-settled.
+            let (d, r, circuit) = fight_gate(&FightInput {
+                has_memory: true, same_target: true,
+                same_show: true, needs_touch: true,
+                hide_transition: false, show_transition: false,
+                verified_clamp_recheck: true,
+                verified_clamp_wait_ms: None,
+                last_observed_ok: true, reverts,
+                now_ms: now + 5_000, next_retry_ms: now + 5_000,
+                circuit_until_ms: 0,
+            });
+            assert_eq!(d, FightDecision::Allow,
+                "siklus {cycle}: recheck clamp jalan");
+            assert_eq!(r, 0,
+                "siklus {cycle}: recheck clamp bukan revert");
+            assert_eq!(circuit, 0, "clamp tidak pernah circuit");
+            reverts = r;
+            now += 5_000;
+        }
+        // Tapi Excel benar-benar melawan saat clamp (style
+        // dikembalikan: caller verified_clamp_recheck=false
+        // karena style_changed) tetap episode fight.
+        let (d, r, _) = fight_gate(&FightInput {
+            has_memory: true, same_target: true, same_show: true,
+            needs_touch: true, hide_transition: false,
+            show_transition: false, verified_clamp_recheck: false,
+            verified_clamp_wait_ms: None, last_observed_ok: true,
+            reverts: 0, now_ms: now, next_retry_ms: 0,
+            circuit_until_ms: 0,
+        });
+        assert_eq!(d, FightDecision::Allow);
+        assert_eq!(r, 1, "fight style nyata tetap dihitung");
+    }
+
+    #[test]
+    fn show_transition_exempt_but_self_hide_correction_bucketed() {
+        // Excel menyembunyikan diri (bukan transisi user):
+        // caller show_transition=false, koreksi vis tetap
+        // kena circuit. Show user tanpa circuit: Allow.
+        use super::{fight_gate, FightDecision, FightInput};
+        let base = FightInput {
+            has_memory: true, same_target: true, same_show: true,
+            needs_touch: true, hide_transition: false,
+            show_transition: false, verified_clamp_recheck: false,
+            verified_clamp_wait_ms: None, last_observed_ok: false,
+            reverts: 3, now_ms: 10_000, next_retry_ms: 0,
+            circuit_until_ms: 32_240,
+        };
+        let (d, _, _) = fight_gate(&base);
+        assert!(matches!(d, FightDecision::SkipCircuit { .. }),
+            "Excel hide sendiri: koreksi tetap circuit");
+        let (d, r, c) = fight_gate(&FightInput {
+            same_show: false, show_transition: true, ..base });
+        assert_eq!(d, FightDecision::Allow);
+        assert_eq!((r, c), (3, 32_240),
+            "satu sentuhan show, fight memory utuh");
+    }
+
+    #[test]
     fn churn_window_is_sliding_sixty_seconds() {
         use super::churn_window_count;
         // Event lama di luar jendela tidak mengencerkan/
@@ -2979,6 +3226,12 @@ mod tests {
         assert!(super::full_diag_due(None, 0));
         assert!(!super::full_diag_due(Some(0), 999));
         assert!(super::full_diag_due(Some(0), 1000));
+        // Probe watchdog maks 1/dtk (dialog modal tidak
+        // enumerasi 8,3/dtk di tick 120ms).
+        assert!(super::watchdog_probe_due(None, 0));
+        assert!(!super::watchdog_probe_due(Some(10_000), 10_120));
+        assert!(!super::watchdog_probe_due(Some(10_000), 10_999));
+        assert!(super::watchdog_probe_due(Some(10_000), 11_000));
         assert!(super::monitor_spawn_decision(false));
         assert!(!super::monitor_spawn_decision(true),
             "satu monitor per hwnd");
