@@ -1695,7 +1695,9 @@ pub mod embed_win {
                 super::FightDecision::Allow => {
                     touched = true;
                     m.reverts = new_reverts;
-                    m.circuit_until = None;
+                    if !hide_transition {
+                        m.circuit_until = None;
+                    } // hide saat circuit: circuit tetap berlaku
                     m.settled_since = None;
                     // Zoomed: hide dulu (tanpa SW_RESTORE),
                     // style strip + SWP show meng-unmaximize.
@@ -2937,10 +2939,10 @@ mod tests {
         use super::churn_window_count;
         // Event lama di luar jendela tidak mengencerkan/
         // melebihkan laju sekarang (blocker 7).
-        let events = [0, 1_000, 59_000, 60_000, 119_000];
+        let events = [0, 1_000, 59_000, 60_000];
         assert_eq!(churn_window_count(&events, 60_000), 3,
-            "hanya event <60dtk terakhir");
-        assert_eq!(churn_window_count(&events, 120_000), 1);
+            "hanya event <60dtk terakhir (event tepat 60dtk lalu keluar)");
+        assert_eq!(churn_window_count(&[0, 60_000, 119_000], 120_000), 1);
         assert_eq!(churn_window_count(&[], 120_000), 0);
         assert_eq!(churn_window_count(&[120_000], 120_000), 1);
     }
