@@ -2,9 +2,12 @@
 
 Gejala: Excel `TEST DASAR.xlsx - Excel (Not Responding)`, blank pucat,
 Name Box E14, ribbon File/Home/Insert hilang, berat banget.
-Versi TIDAK dinaikkan (tetap 0.3.12; Papah minta kembali 0.3.10
-sampai bisa, nomor lama tidak bisa dipakai ulang untuk updater).
-Tidak ada klaim sembuh sebelum acceptance PC di bawah lulus.
+Update finisher 19 Des 2026: korektor sign-off kuat PR #25 head
+621673b, di-merge ke main (075be647), lalu bump teknis wajib
+updater 0.3.12 -> 0.3.13 sebagai release UJI (nomor lama tidak
+bisa dipakai ulang updater; Papah minta kembali 0.3.10 sampai
+bisa, tetapi updater mewajibkan nomor naik). TIDAK ada klaim
+sembuh sebelum acceptance PC di bawah lulus.
 
 ## Akar terbukti dari kode (sebelum)
 
@@ -86,7 +89,9 @@ Tidak ada klaim sembuh sebelum acceptance PC di bawah lulus.
 ## Ronde 2: veto korektor PR #25 (9 blocker)
 
 Belum terbukti di PC Papah; CI tidak punya Excel berlisensi.
-Versi tetap 0.3.12, tidak merge/tag/release dari ronde ini.
+(Ronde ini awalnya tanpa merge/tag/release; sesudah korektor
+sign-off kuat, finisher merge + release UJI 0.3.13 — tetap
+bukan klaim sembuh, acceptance PC di atas belum lulus.)
 
 1. Fight style/owner/zoomed/visibility masuk token bucket
    yang sama dengan rect; 3 revert beruntun = circuit 30dtk
