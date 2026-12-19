@@ -302,7 +302,7 @@ assert.ok(!html.includes("Excel asli") && js.includes("xlEmbedOpen")); // v0.3.4
 assert.ok(js.includes("xl_excel_com_edit")); // kontrol COM lewat Muse, tombol toolbar dihapus
 assert.ok(js.includes('invoke("xl_excel_embed_open"') && js.includes('invoke("xl_excel_com_edit"'));
 assert.ok(js.includes("function xlSelectCell") && wsRs.includes("pub fn xl_preview_edit") && wsRs.includes("pub fn xl_apply_edit"));
-assert.ok(wsRs.includes("pub fn xl_open_external") && wsRs.includes("pub fn xl_excel_com_edit"));
+assert.ok(wsRs.includes("pub fn xl_open_external") && wsRs.includes("pub async fn xl_excel_com_edit"));
 assert.ok(wsRs.includes("Excel.Application") && wsRs.includes("Range($env:LOKANA_XL_CELL)"));
 assert.ok(wsRs.includes("LOKANA_XL_VALUE") && wsRs.includes("excel_com_edit"));
 assert.ok(agentRs.includes("excel_read_range") && agentRs.includes("excel_propose_edit") && agentRs.includes("excel_apply_edit"));
@@ -327,7 +327,7 @@ assert.ok(existsSync("docs/preview-excel-fullscreen-v0.1.9.html"));
 console.log("v0.1.9 Excel fullscreen header/sidebar hide tests OK");
 
 // v0.1.9 deep real-Excel COM control
-assert.ok(wsRs.includes("pub fn xl_excel_status") && wsRs.includes("pub fn xl_excel_com_action"));
+assert.ok(wsRs.includes("pub async fn xl_excel_status") && wsRs.includes("pub async fn xl_excel_com_action"));
 for (const a of ["format_bold","number_format","add_sheet","chart","pivot_refresh","calculate_save","ChartObjects","PivotTables","RefreshAll"]) {
   assert.ok(wsRs.includes(a), "COM action " + a);
 }
@@ -346,7 +346,7 @@ assert.ok(js.includes('invoke("xl_excel_embed_detach"') && js.includes('invoke("
 assert.ok(js.includes("function xlEmbedOpen") && js.includes("function xlEmbedSync") && js.includes("xlEmbedRect"));
 assert.ok(js.includes("agentPanel") && js.includes("occupied right strip = ANY visible drawer"));
 assert.ok(js.includes("xl-excel-embed-closed") && !js.includes("xlPaintGrid"));
-assert.ok(wsRs.includes("pub fn xl_excel_embed_open") && glueRs.includes("GWLP_HWNDPARENT"));
+assert.ok(wsRs.includes("pub async fn xl_excel_embed_open") && glueRs.includes("GWLP_HWNDPARENT"));
 assert.ok(glueRs.includes("WS_CAPTION") && wsRs.includes("embed_monitor") && wsRs.includes("$excel.Hwnd"));
 assert.ok(libRs.includes("workspace::xl_excel_embed_open") && libRs.includes("workspace::xl_excel_embed_status"));
 assert.ok(css.includes(".xlExcelHost{") && !css.includes("xlGridWrap"));
@@ -689,8 +689,8 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "HideRibbon probe + toggle hanya bila pressed");
   assert.ok(!wsRs.includes("RibbonDisplayOptionsShowTabsAndCommands"),
     "id display-options tak terverifikasi dibuang");
-  assert.ok(wsRs.includes("Start-Sleep -Milliseconds 400") && wsRs.includes("settleMs=400"),
-    "settle re-probe sesudah restore");
+  assert.ok(!wsRs.includes("Start-Sleep -Milliseconds 400") && wsRs.includes("settleMs=0"),
+    "veto: tanpa sleep settle 400ms, re-probe langsung");
   assert.ok(wsRs.includes("AccessibleObjectFromWindow") && wsRs.includes("nativeOM"),
     "reassert instance persis via EXCEL7 nativeOM");
   assert.ok(wsRs.includes("restore TIDAK diterapkan (instance lain, bukan sukses)"),
@@ -814,16 +814,16 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "urutan lama STOPPED-sebelum-!visible sudah hilang");
   assert.ok(wsN2.includes("ribbon_watchdog_reset();\n        if spawn_monitor {"),
     "reset watchdog Fresh + Reopen, monitor hanya Fresh");
-  assert.ok(wsRs.includes("still_current && watchdog_should_stop"),
+  assert.ok(wsRs.includes("still_current") && wsRs.includes("watchdog_should_stop(&result, health_after) || timed_out"),
     "inflight basi tidak memasang STOPPED sesudah reset Reopen");
   // 2 Reopen reassert WindowState app xlNormal workbook
   // xlMaximized, di jalur reassert yang dipakai Reopen.
   const reassertAt = wsN2.indexOf("fn excel_com_ribbon_reassert");
-  const openAt2 = wsN2.indexOf("pub fn xl_excel_embed_open", reassertAt);
+  const openAt2 = wsN2.indexOf("pub async fn xl_excel_embed_open", reassertAt);
   const reassertSeg = wsN2.slice(reassertAt, openAt2);
   assert.ok(reassertAt > 0 && openAt2 > reassertAt
-    && reassertSeg.includes("$excel.WindowState = -4143")
-    && reassertSeg.includes("$wb.Windows.Item(1).WindowState = -4137")
+    && reassertSeg.includes("if ($appState0 -ne -4143) { $excel.WindowState = -4143 }")
+    && reassertSeg.includes("if ($wbState0 -ne -4137) { $wb.Windows.Item(1).WindowState = -4137 }")
     && reassertSeg.includes("appWindowState=") && reassertSeg.includes("wbWindowState="),
     "reassert WindowState app xlNormal + workbook xlMaximized + diag");
   assert.ok(wsRs.includes("excel_com_ribbon_reassert(hwnd, &target_s, true)"),
@@ -849,4 +849,72 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(existsSync("docs/REVIEW-v0.3.12.md") && existsSync("docs/RELEASE-NOTES-v0.3.12.md"),
     "REVIEW + release notes v0.3.12 ada");
   console.log("korektor veto iterasi2 PR24 tests OK");
+}
+
+// Audit hang/berat v0.3.12 (Excel Not Responding Papah):
+// polling/COM/SetWindowPos dikunci supaya tidak balik agresif.
+{
+  // COM: timeout + kill PowerShell, command async (bukan
+  // thread utama), watchdog timeout lebih pendek.
+  assert.ok(wsRs.includes("excel_com_powershell_timeout") && wsRs.includes("COM Excel timeout"),
+    "COM PowerShell punya timeout, bukan cmd.output() menggantung");
+  assert.ok(wsRs.includes("child.kill()") && wsRs.includes("COM_WATCHDOG_TIMEOUT_MS"),
+    "timeout membunuh PowerShell COM, watchdog 20s");
+  assert.ok(!wsRs.includes(".output()"), "tidak ada spawn .output() tanpa timeout");
+  assert.ok(wsRs.includes("pub async fn xl_excel_embed_open")
+    && wsRs.includes("pub async fn xl_excel_com_edit")
+    && wsRs.includes("pub async fn xl_excel_status")
+    && wsRs.includes("pub async fn xl_excel_com_action"),
+    "command COM async, tidak memblokir thread utama");
+  // Circuit breaker hung: glue + watchdog berhenti menyentuh.
+  assert.ok(glueRs.includes("IsHungAppWindow") && glueRs.includes("NOT RESPONDING"),
+    "glue circuit breaker IsHungAppWindow");
+  assert.ok(glueRs.includes("hung_circuit_open") && wsRs.includes("RIBBON_HUNG_STREAK"),
+    "watchdog circuit breaker hung streak");
+  assert.ok(wsRs.includes("watchdog: state=") && wsRs.includes("lastError=["),
+    "diag watchdog screenshot-able state/attempts/hung/lastError");
+  // Watchdog maks 2 attempt, backoff 4s -> 20s.
+  assert.ok(glueRs.includes("RIBBON_REASSERT_MAX: u32 = 2")
+    && glueRs.includes("ribbon_backoff_ms")
+    && glueRs.includes("watchdog_backoff_exponential_and_capped_at_two"),
+    "watchdog maks 2 attempt backoff eksponensial");
+  // Dedupe geometry >1px backend + frontend, monitor adaptif.
+  assert.ok(glueRs.includes("embed_rect_changed") && glueRs.includes("geometry_debounce_one_px"),
+    "dedupe geometry backend >1px");
+  assert.ok(js.includes("xlEmbedRectChanged") && js.includes("xlEmbedLastSent")
+    && js.includes("xlEmbedHiddenSent"),
+    "dedupe invoke resize/hide frontend saat diam");
+  assert.ok(glueRs.includes("monitor_sleep_ms") && wsRs.includes("stable_streak"),
+    "monitor adaptif 120/500/2000ms, bukan 120ms selamanya");
+  assert.ok(!wsRs.includes("from_millis(120)"),
+    "monitor tidak lagi sleep 120ms tetap");
+  console.log("audit hang v0.3.12 tests OK");
+}
+
+// Veto korektor hang: steady-state nol sentuhan, token
+// bucket/circuit, COM single-flight, tanpa polling frontend.
+{
+  assert.ok(glueRs.includes("pub fn settled") && glueRs.includes("jangan sentuh Excel sama sekali"),
+    "monitor settled = nol SetWindowPos/ShowWindow/style/owner/COM");
+  assert.ok(glueRs.includes("glue_retry_wait_ms") && glueRs.includes("glue_token_bucket_and_circuit_30s"),
+    "token bucket 1/2dtk + circuit 30dtk sesudah 3 gagal");
+  assert.ok(!glueRs.includes("AttachThreadInput("),
+    "tanpa AttachThreadInput fight fokus");
+  assert.ok(glueRs.includes("churnPerMenit") && glueRs.includes("setWindowPos=")
+    && glueRs.includes("frameChanged=") && glueRs.includes("dialogModalExcel="),
+    "counter churn per menit + dialog modal di diag");
+  assert.ok(glueRs.includes("LOKANA_EXCEL_NO_OWNER") && glueRs.includes("ab_no_owner_keeps_max_min_box"),
+    "A/B ownership flag diag, default tidak berubah");
+  assert.ok(wsRs.includes("com_single_flight") && wsRs.includes("COM_TIMEOUT_MS: u64 = 20_000")
+    && wsRs.includes("COM_WATCHDOG_TIMEOUT_MS: u64 = 8_000"),
+    "COM single-flight global + timeout open 20dtk reassert 8dtk");
+  assert.ok(wsRs.includes("LokanaOleacc-v1.dll") && wsRs.includes("Add-Type -Path $oleDll"),
+    "Add-Type compile sekali ke DLL cache, bukan tiap spawn");
+  assert.ok(!js.includes("setInterval(() => xlEmbedSync"),
+    "frontend polling force 450ms dihapus");
+  assert.ok(js.includes("MutationObserver") && js.includes("xlEmbedSync(false)"),
+    "sync modal event-driven MutationObserver");
+  assert.ok(glueRs.includes("RIBBON_REASSERT_COOLDOWN_MS: u64 = 15_000"),
+    "watchdog cooldown >=15dtk, maks 2/open, show tidak reset");
+  console.log("veto korektor hang tests OK");
 }

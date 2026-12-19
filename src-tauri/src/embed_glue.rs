@@ -1,5 +1,21 @@
 // Lokana: rect glue for the real Microsoft Excel window.
 //
+// HANG/BERAT AUDIT (v0.3.12, screenshot Papah 19 Dec: Excel
+// Not Responding, blank, ribbon hilang): idle path lama
+// menjalankan glue()+diag penuh 8,33x/dtk (monitor 120ms) +
+// 2,22x/dtk (frontend interval 450ms invoke resize force),
+// EnumChildWindows ~25x/dtk, dan bila rect tidak pernah fit
+// persis, SetWindowPos+FRAMECHANGED sampai ~13x/dtk tanpa
+// henti (force frontend melewati backoff monitor). Glue juga
+// menyentuh jendela Excel yang hung (SetWindowPos/style =
+// pesan sinkron ke thread Excel) sambil memegang lock state,
+// dan COM PowerShell output tanpa timeout. Fix di
+// file ini + workspace.rs + ui/main.js: dedupe geometry
+// >1px, monitor adaptif, watchdog maks 2 attempt backoff
+// 4s->20s, circuit breaker IsHungAppWindow (glue/watchdog
+// berhenti menyentuh Excel hung), COM timeout+kill. Belum
+// terbukti di PC Papah; CI tidak punya Excel berlisensi.
+//
 // RIBBON + READ-ONLY + KEDIP (sesudah v0.3.11, belum terbukti
 // di PC Papah): frame caption kembali di v0.3.10 tapi host
 // MsoCommandBar tetap h=0. Deviasi glue dari native yang belum
@@ -350,8 +366,21 @@ pub fn fit_verdict(rect_fits: bool, health: RibbonHealth) -> &'static str {
 /// restore while the ribbon is not full, throttled, capped per
 /// open/visible-transition so a user-chosen tabs-only ribbon is
 /// not fought forever.
-pub const RIBBON_REASSERT_COOLDOWN_MS: u64 = 4000;
-pub const RIBBON_REASSERT_MAX: u32 = 6;
+pub const RIBBON_REASSERT_COOLDOWN_MS: u64 = 15_000;
+/// Maks 2 attempt per open/transisi visible (audit hang
+/// v0.3.12): restore COM berulang ke Excel yang lambat/hung
+/// adalah beban layout + risiko lock, bukan pemulihan.
+/// Sesudah 2x gagal: diam + diag, user coba lagi manual.
+pub const RIBBON_REASSERT_MAX: u32 = 2;
+/// Backoff eksponensial watchdog: attempt ke-0 sesudah 15s,
+/// attempt ke-1 sesudah +30s, sesudah itu tidak due lagi.
+pub fn ribbon_backoff_ms(attempts: u32) -> Option<u64> {
+    match attempts {
+        0 => Some(RIBBON_REASSERT_COOLDOWN_MS),
+        1 => Some(30_000),
+        _ => None,
+    }
+}
 pub fn ribbon_reassert_due(
     health: RibbonHealth,
     attempts: u32,
@@ -359,8 +388,88 @@ pub fn ribbon_reassert_due(
     now_ms: u64,
 ) -> bool {
     health != RibbonHealth::Full
-        && attempts < RIBBON_REASSERT_MAX
-        && now_ms.saturating_sub(last_ms) >= RIBBON_REASSERT_COOLDOWN_MS
+        && ribbon_backoff_ms(attempts)
+            .map(|wait| now_ms.saturating_sub(last_ms) >= wait)
+            .unwrap_or(false)
+}
+
+/// Circuit breaker Excel hung (murni): 2 deteksi hung
+/// beruntun = berhenti menyentuh Excel (glue/watchdog/COM)
+/// sampai ia responsif lagi / open berikutnya. Satu deteksi
+/// bisa Excel sibuk hitung/modal sesaat.
+pub const HUNG_CIRCUIT_THRESHOLD: u32 = 2;
+pub fn hung_circuit_open(consecutive_hung: u32) -> bool {
+    consecutive_hung >= HUNG_CIRCUIT_THRESHOLD
+}
+
+/// Geometry berubah berarti (murni): ada tepi bergerak >1px.
+/// Perubahan <=1px (rounding DPI/frontend interval) tidak
+/// boleh memicu invoke/glue/SetWindowPos baru.
+pub fn geometry_changed(prev: (i32, i32, i32, i32), next: (i32, i32, i32, i32)) -> bool {
+    (prev.0 - next.0).abs() > 1
+        || (prev.1 - next.1).abs() > 1
+        || (prev.2 - next.2).abs() > 1
+        || (prev.3 - next.3).abs() > 1
+}
+
+/// EmbedRect berubah berarti (murni, dedupe apply_resize):
+/// field geometri/viewport bergerak >1 (logis), flag chrome
+/// berubah, atau scale berubah nyata.
+pub fn embed_rect_changed(prev: &EmbedRect, next: &EmbedRect) -> bool {
+    prev.hide_sidebar != next.hide_sidebar
+        || prev.hide_header != next.hide_header
+        || (prev.scale - next.scale).abs() > 0.001
+        || geometry_changed(
+            (prev.x.round() as i32, prev.y.round() as i32, prev.w.round() as i32, prev.h.round() as i32),
+            (next.x.round() as i32, next.y.round() as i32, next.w.round() as i32, next.h.round() as i32),
+        )
+        || (prev.vw - next.vw).abs() > 1.0
+        || (prev.vh - next.vh).abs() > 1.0
+        || (prev.drawer_w - next.drawer_w).abs() > 1.0
+}
+
+/// Interval monitor adaptif (murni): 120ms saat belum stabil
+/// (open/resize/recovery), 500ms sesudah geometri stabil,
+/// 2000ms saat circuit hung terbuka (jangan ganggu Excel).
+pub fn monitor_sleep_ms(stable: bool, hung_circuit: bool) -> u64 {
+    if hung_circuit {
+        2000
+    } else if stable {
+        500
+    } else {
+        120
+    }
+}
+
+/// Token bucket retry glue target sama (murni, veto
+/// korektor): retry SetWindowPos untuk target yang sama
+/// maks 1 per 2 detik; 3 gagal beruntun = circuit breaker
+/// 30 detik tanpa menyentuh Excel. Perubahan geometri
+/// baru (force dari resize user) bukan retry dan tidak
+/// kena token ini, tapi tetap maks 1-2 SetWindowPos.
+pub fn glue_retry_wait_ms(consecutive_fails: u32) -> u64 {
+    if consecutive_fails >= 3 {
+        30_000
+    } else {
+        2_000
+    }
+}
+
+/// A/B ownership (murni): mode diag tanpa transfer owner
+/// dan tanpa strip max/min box, untuk dibandingkan di PC
+/// Papah (GWLP_HWNDPARENT sesudah CreateWindow tidak
+/// didukung docs; default TIDAK berubah tanpa bukti).
+/// Aktif hanya bila env LOKANA_EXCEL_NO_OWNER=1.
+pub fn glued_style_ab(cur: isize, orig: isize, no_owner_ab: bool) -> isize {
+    if !no_owner_ab {
+        return glued_style(cur, orig);
+    }
+    let stripped_leftover =
+        orig != 0 && orig & WS_CAPTION_BIT != 0 && cur & WS_CAPTION_BIT == 0;
+    let base = if stripped_leftover { orig } else { cur };
+    // Hanya state maximize/minimize dicabut; box native utuh.
+    (base & !(WS_MAXIMIZE_BIT | WS_MINIMIZE_BIT | WS_VISIBLE_BIT))
+        | (cur & WS_VISIBLE_BIT)
 }
 
 /// COM restore plan (pure mirror of the PowerShell in
@@ -483,7 +592,10 @@ pub fn watchdog_tick_decision(
         return (WatchdogTick::Hidden, false);
     }
     if !was_visible {
-        return (WatchdogTick::Run { reset: true }, true);
+        // Veto korektor: show TIDAK me-reset budget/stopped.
+        // Reset hanya saat open (Fresh/Reopen manual), supaya
+        // pindah layanan bolak-balik tidak spawn COM lagi.
+        return (WatchdogTick::Run { reset: false }, true);
     }
     if stopped {
         return (WatchdogTick::Stopped, true);
@@ -521,6 +633,14 @@ pub mod embed_win {
     }
     pub fn alive(raw: isize) -> bool {
         raw != 0 && unsafe { IsWindow(Some(hwnd(raw))).as_bool() }
+    }
+    /// Excel Not Responding? IsHungAppWindow: thread jendela
+    /// tidak memproses pesan >5 detik. Glue/watchdog wajib
+    /// berhenti menyentuh jendela hung: SetWindowPos/style
+    /// mengirim pesan sinkron ke thread Excel dan bisa
+    /// memblokir pemanggil sambil memegang lock state.
+    pub fn is_hung(raw: isize) -> bool {
+        raw != 0 && unsafe { IsHungAppWindow(hwnd(raw)).as_bool() }
     }
     pub fn owner_usable(raw: isize) -> bool {
         alive(raw)
@@ -855,11 +975,113 @@ pub mod embed_win {
         ex_changes: u32,
         owner_changes: u32,
         corner_applied: bool,
+        // Counter churn (veto): total + laju per menit di diag.
+        swp_count: u32,
+        frame_count: u32,
+        show_count: u32,
+        created: std::time::Instant,
     }
     const CLAMP_RECHECK_MS: u64 = 5000;
     fn backoff_ms(fails: u32) -> u64 {
-        // 100, 200, 400, 800, then cap 1000ms.
-        (100u64 << fails.saturating_sub(1).min(3)).min(1000)
+        // Token bucket 1/2dtk, circuit 30dtk sesudah 3 gagal
+        // (super::glue_retry_wait_ms, unit-tested).
+        super::glue_retry_wait_ms(fails)
+    }
+    pub fn no_owner_ab() -> bool {
+        static AB: OnceLock<bool> = OnceLock::new();
+        *AB.get_or_init(|| {
+            std::env::var("LOKANA_EXCEL_NO_OWNER").map(|v| v == "1").unwrap_or(false)
+        })
+    }
+    /// Steady-state settled? Baca saja (tanpa SetWindowPos/
+    /// ShowWindow/style/owner/COM): rect persis pane, style
+    /// sudah sesuai, owner sesuai, visible sesuai, tidak
+    /// zoomed/hung. Monitor memakai ini supaya idle 60dtk
+    /// = nol sentuhan ke Excel.
+    pub fn settled(excel: isize, owner: isize, rect: EmbedRect, show: bool) -> bool {
+        unsafe {
+            let ex = hwnd(excel);
+            if !alive(excel) || (show && is_hung(excel)) {
+                return false;
+            }
+            if IsWindowVisible(ex).as_bool() != show {
+                return false;
+            }
+            if !show {
+                return true;
+            }
+            if IsZoomed(ex).as_bool() {
+                return false;
+            }
+            let cur = get_long(excel, GWL_STYLE);
+            if super::glued_style_ab(cur, orig_of(excel).0, no_owner_ab()) != cur {
+                return false;
+            }
+            if !no_owner_ab() && get_long(excel, GWLP_HWNDPARENT) != owner {
+                return false;
+            }
+            let mut origin = POINT { x: 0, y: 0 };
+            if !ClientToScreen(hwnd(owner), &mut origin).as_bool() {
+                return false;
+            }
+            let mut client = RECT::default();
+            if GetClientRect(hwnd(owner), &mut client).is_err() {
+                return false;
+            }
+            let target = pane_target(
+                &rect, origin.x, origin.y,
+                client.right - client.left, client.bottom - client.top,
+            );
+            match visible_bounds(ex) {
+                Some((b, _)) => {
+                    b.left == target.x && b.top == target.y
+                        && b.right - b.left == target.w
+                        && b.bottom - b.top == target.h
+                }
+                None => false,
+            }
+        }
+    }
+    /// Dialog modal Excel (veto): jendela #32770 visible
+    /// milik PID Excel tertempel — dialog tersembunyi di
+    /// belakang Lokana adalah penyebab COM menggantung.
+    pub fn excel_dialogs(excel: isize) -> Vec<String> {
+        use windows::core::BOOL;
+        struct Ctx { pid: u32, out: Vec<String> }
+        unsafe extern "system" fn collect(hwnd_: HWND, lparam: LPARAM) -> BOOL {
+            unsafe {
+                let ctx = &mut *(lparam.0 as *mut Ctx);
+                if ctx.out.len() >= 4 {
+                    return BOOL(0);
+                }
+                let mut pid: u32 = 0;
+                GetWindowThreadProcessId(hwnd_, Some(&mut pid as *mut u32));
+                if pid == ctx.pid && IsWindowVisible(hwnd_).as_bool() {
+                    let mut buf = [0u16; 64];
+                    let n = GetClassNameW(hwnd_, &mut buf);
+                    let class = if n > 0 {
+                        String::from_utf16_lossy(&buf[..n as usize])
+                    } else { String::new() };
+                    if class == "#32770" {
+                        let mut tbuf = [0u16; 128];
+                        let tn = GetWindowTextW(hwnd_, &mut tbuf);
+                        let title = if tn > 0 {
+                            String::from_utf16_lossy(&tbuf[..tn as usize])
+                        } else { String::new() };
+                        ctx.out.push(format!("#32770[{title}]"));
+                    }
+                }
+                BOOL(1)
+            }
+        }
+        let mut ctx = Ctx { pid: excel_pid(excel), out: Vec::new() };
+        if ctx.pid == 0 {
+            return ctx.out;
+        }
+        unsafe {
+            let _ = EnumWindows(Some(collect), LPARAM(&mut ctx as *mut Ctx as isize));
+        }
+        ctx.out
     }
     fn glue_memory() -> &'static Mutex<HashMap<isize, GlueMemory>> {
         static MEM: OnceLock<Mutex<HashMap<isize, GlueMemory>>> = OnceLock::new();
@@ -868,6 +1090,14 @@ pub mod embed_win {
     pub fn forget(raw: isize) {
         glue_memory().lock().unwrap().remove(&raw);
         orig_map().lock().unwrap().remove(&raw);
+    }
+    pub fn churn_counts(raw: isize) -> (u32, u32, u32, u64) {
+        glue_memory()
+            .lock()
+            .unwrap()
+            .get(&raw)
+            .map(|m| (m.swp_count, m.frame_count, m.show_count, m.created.elapsed().as_secs()))
+            .unwrap_or((0, 0, 0, 0))
     }
     pub fn fight_counts(raw: isize) -> (u32, u32, u32, bool) {
         glue_memory()
@@ -985,6 +1215,21 @@ pub mod embed_win {
                     env!("CARGO_PKG_VERSION"), seq, now_ms, show, origin_ok, have_client, rect.vw, rect.vh,
                 );
             }
+            // Circuit breaker hung (audit v0.3.12): Excel Not
+            // Responding tidak boleh disentuh glue sama sekali
+            // — SetWindowPos/SetWindowLong mengirim pesan
+            // sinkron (WM_WINDOWPOSCHANGING/WM_STYLECHANGING)
+            // ke thread Excel yang hung dan memblokir thread
+            // ini sambil memegang lock embed_state, sehingga
+            // hide/resize/diag ikut macet (Lokana berat).
+            // Hide (show=false) tetap jalan: menyembunyikan
+            // Excel hung saat modal/pindah layanan wajib bisa.
+            if show && is_hung(excel) {
+                return format!(
+                    "Lokana v{} Excel diag seq={} t={} visible={}\nExcel NOT RESPONDING (IsHungAppWindow=1): glue BERHENTI menyentuh Excel (tanpa SetWindowPos/style/COM) sampai Excel responsif lagi. Tunggu Excel selesai, atau tutup Excel dari Task Manager bila macet total; kirim screenshot Detail teknis ini.\nfit: TIDAK TERVERIFIKASI (Excel hung, rect tidak disentuh)",
+                    env!("CARGO_PKG_VERSION"), seq, now_ms, show,
+                );
+            }
             // Iterasi 2: no ShowWindow(SW_RESTORE) for a maximized
             // Excel — SW_RESTORE activates and can steal focus /
             // churn z-order. Hide it first, then the style strip
@@ -995,6 +1240,7 @@ pub mod embed_win {
             // guard at the end is the second line of defence.
             if show && IsZoomed(ex).as_bool() {
                 let _ = ShowWindow(ex, SW_HIDE);
+                show_count += 1;
             }
             // Style native persis (lihat header): hanya
             // maximize/minimize dicabut, WS_POPUP/caption/
@@ -1003,9 +1249,14 @@ pub mod embed_win {
             // Fight inventory tetap dicatat.
             let (mut style_changes, ex_changes, mut owner_changes, corner_applied) =
                 fight_counts(excel);
+            let (mut swp_count, mut frame_count, mut show_count, churn_secs) =
+                churn_counts(excel);
+            let churn_created = glue_memory().lock().unwrap()
+                .get(&excel).map(|m| m.created)
+                .unwrap_or_else(std::time::Instant::now);
             let cur = get_long(excel, GWL_STYLE);
             let style_before = cur;
-            let want = super::glued_style(cur, orig_of(excel).0);
+            let want = super::glued_style_ab(cur, orig_of(excel).0, no_owner_ab());
             let style_changed = want != cur;
             if style_changed {
                 set_long(excel, GWL_STYLE, want);
@@ -1014,7 +1265,10 @@ pub mod embed_win {
             let ex_changed = false;
             // B6: set owner only when it changes; re-setting
             // GWLP_HWNDPARENT every 120ms churns z-order.
-            let owner_changed = get_long(excel, GWLP_HWNDPARENT) != owner;
+            // A/B no-owner: jangan transfer ownership sama
+            // sekali (default tetap owner Lokana).
+            let owner_changed = !no_owner_ab()
+                && get_long(excel, GWLP_HWNDPARENT) != owner;
             if owner_changed {
                 set_long(excel, GWLP_HWNDPARENT, owner);
                 owner_changes += 1;
@@ -1138,13 +1392,26 @@ pub mod embed_win {
                 };
                 let mut prev_win: Option<(i32, i32, i32, i32)> = None;
                 let mut landed_fit = false;
-                for attempt in 0..4 {
+                // Maks 2 SetWindowPos per glue (audit hang:
+                // loop 4x + FRAMECHANGED tiap attempt membanjiri
+                // thread Excel; koreksi inset/konfirmasi clamp
+                // cukup 1 retry, sisanya tick backoff berikut).
+                for attempt in 0..2 {
                     attempts = attempt + 1;
                     insets_used = insets;
                     let (wx, wy, ww, wh) = compensated_window_rect(&target, insets);
                     let insert_after = if raise { Some(HWND_TOP) } else { None };
                     let _ = SetWindowPos(ex, insert_after, wx, wy, ww, wh, flags);
-                    flags |= SWP_FRAMECHANGED;
+                    swp_count += 1;
+                    if flags & SWP_FRAMECHANGED != SET_WINDOW_POS_FLAGS(0) {
+                        frame_count += 1;
+                    }
+                    if vis_changed {
+                        show_count += 1;
+                    }
+                    // FRAMECHANGED hanya bila style berubah
+                    // (sudah di flags awal); retry koreksi inset
+                    // TIDAK menambah FRAMECHANGED berulang.
                     let Some((after, _)) = visible_bounds(ex) else {
                         break;
                     };
@@ -1206,6 +1473,10 @@ pub mod embed_win {
                             ex_changes,
                             owner_changes,
                             corner_applied,
+                            swp_count,
+                            frame_count,
+                            show_count,
+                            created: churn_created,
                         },
                     );
                 }
@@ -1227,39 +1498,21 @@ pub mod embed_win {
                             ex_changes,
                             owner_changes,
                             corner_applied,
+                            swp_count,
+                            frame_count,
+                            show_count,
+                            created: churn_created,
                         },
                     );
                 }
             }
-            let focus_restored = if fg_before != 0
+            // Tanpa AttachThreadInput (veto: fight fokus):
+            // kembalikan foreground sekali bila glue mencurinya.
+            let focus_restored = fg_before != 0
                 && fg_before != excel
                 && GetForegroundWindow().0 as isize == excel
-            {
-                if SetForegroundWindow(hwnd(fg_before)).as_bool()
-                    && GetForegroundWindow().0 as isize == fg_before
-                {
-                    true
-                } else {
-                    // Foreground lock refused the plain restore
-                    // (flaky in CI): attach input queues with the
-                    // Excel thread, restore, detach.
-                    use windows::Win32::System::Threading::AttachThreadInput;
-                    let fg_thread = GetWindowThreadProcessId(ex, None);
-                    let target_thread = GetWindowThreadProcessId(hwnd(fg_before), None);
-                    let attached = fg_thread != 0
-                        && target_thread != 0
-                        && fg_thread != target_thread
-                        && AttachThreadInput(target_thread, fg_thread, true).as_bool();
-                    let ok = SetForegroundWindow(hwnd(fg_before)).as_bool()
-                        && GetForegroundWindow().0 as isize == fg_before;
-                    if attached {
-                        let _ = AttachThreadInput(target_thread, fg_thread, false);
-                    }
-                    ok
-                }
-            } else {
-                false
-            };
+                && SetForegroundWindow(hwnd(fg_before)).as_bool()
+                && GetForegroundWindow().0 as isize == fg_before;
             let after = visible_bounds(ex);
             let win_rect = window_rect(ex).unwrap_or_default();
             // v0.3.10 diag: client rect in screen coords (Name
@@ -1379,15 +1632,35 @@ pub mod embed_win {
                 },
                 if style_changed { "tick-ini" } else { "tidak" },
             );
+            let per_min = |n: u32| -> f64 {
+                if churn_secs >= 10 {
+                    n as f64 * 60.0 / churn_secs as f64
+                } else {
+                    0.0
+                }
+            };
+            let dialogs = excel_dialogs(excel);
             let fight_line = format!(
-                "glueFight: styleChanges={} exChanges={} ownerChanges={} (naik tiap tick = Office melawan glue, FRAMECHANGED thrash)\nexcelPid={} jumlahEXCEL.EXE={} hwndExcel={} hwndOwner={}",
+                "glueFight: styleChanges={} exChanges={} ownerChanges={} setWindowPos={} frameChanged={} showWindow={} churnPerMenit[style={:.1} owner={:.1} swp={:.1} frame={:.1} show={:.1}] selama={}dtk (steady idle wajib 0/menit)\nexcelPid={} jumlahEXCEL.EXE={} hwndExcel={} hwndOwner={} hung={} dialogModalExcel={} abNoOwner={} (A/B: env LOKANA_EXCEL_NO_OWNER=1 = tanpa transfer owner + tanpa strip max/min box)",
                 style_changes,
                 ex_changes,
                 owner_changes,
+                swp_count,
+                frame_count,
+                show_count,
+                per_min(style_changes),
+                per_min(owner_changes),
+                per_min(swp_count),
+                per_min(frame_count),
+                per_min(show_count),
+                churn_secs,
                 excel_pid(excel),
                 count_excel_processes(),
                 excel,
-                owner
+                owner,
+                is_hung(excel) as u8,
+                if dialogs.is_empty() { "tidak-ada".to_string() } else { dialogs.join(";") },
+                no_owner_ab() as u8
             );
             let inset_line = match measured_insets {
                 Some((l, t, r, b)) if attempts == 0 => {
@@ -1591,18 +1864,35 @@ fn diag_hidden(st: &mut EmbedState, reason: &str) {
     st.diag_hidden = true;
 }
 
-/// Resize/show request: serialized with hide and monitor ticks
-/// through the state lock, generation-stamped (B1/B2 backend).
-/// During a COM open (placeholder, excel_hwnd=0) only the
-/// recorded rect/visible/gen change; open completion applies
-/// the latest recorded state.
+/// Resize/show request (veto korektor: lock TIDAK dipegang
+/// selama Win32 cross-process glue). Pola snapshot: mutasi
+/// state di bawah lock, lepas lock, glue, ambil lock lagi
+/// dan terapkan diag hanya bila gen masih sama. Hide/resize
+/// yang mendarat selama glue menaikkan gen, jadi diag basi
+/// tidak menimpa dan intent terakhir menang; bila intent
+/// terakhir hidden, Excel disembunyikan ulang sesudah glue.
 pub fn apply_resize(
     state: &std::sync::Mutex<Option<EmbedState>>,
     rect: EmbedRect,
     visible: bool,
 ) {
-    let mut guard = state.lock().unwrap();
-    if let Some(st) = guard.as_mut() {
+    // (excel, owner, rect, gen, show) untuk glue di luar lock;
+    // hwnd untuk hide di luar lock.
+    let mut glue_job: Option<(isize, isize, EmbedRect, u64)> = None;
+    let mut hide_hwnd: isize = 0;
+    {
+        let mut guard = state.lock().unwrap();
+        let Some(st) = guard.as_mut() else { return };
+        // Dedupe geometry: resize identik/<=1px saat sudah
+        // visible bukan perintah baru.
+        if visible
+            && st.visible
+            && !st.opening
+            && !st.diag_hidden
+            && !embed_rect_changed(&st.rect, &rect)
+        {
+            return;
+        }
         st.gen += 1;
         st.rect = rect;
         st.visible = visible;
@@ -1613,18 +1903,9 @@ pub fn apply_resize(
                     diag_hidden(st, "resize visible=false selama Excel dibuka (COM)");
                 }
             } else if visible && embed_win::owner_usable(st.owner_hwnd) {
-                st.diag = embed_win::glue(
-                    st.excel_hwnd,
-                    st.owner_hwnd,
-                    st.rect,
-                    true,
-                    st.gen,
-                    true,
-                );
-                st.diag_hidden = false;
-                append_com(st);
+                glue_job = Some((st.excel_hwnd, st.owner_hwnd, st.rect, st.gen));
             } else {
-                embed_win::show(st.excel_hwnd, false);
+                hide_hwnd = st.excel_hwnd;
                 diag_hidden(
                     st,
                     if visible {
@@ -1642,20 +1923,41 @@ pub fn apply_resize(
             }
         }
     }
+    #[cfg(target_os = "windows")]
+    {
+        if hide_hwnd != 0 && embed_win::is_visible(hide_hwnd) {
+            embed_win::show(hide_hwnd, false);
+        }
+        if let Some((excel, owner, rect, gen)) = glue_job {
+            let diag = embed_win::glue(excel, owner, rect, true, gen, true);
+            let mut guard = state.lock().unwrap();
+            if let Some(st) = guard.as_mut() {
+                if st.gen == gen && st.excel_hwnd == excel && st.visible {
+                    st.diag = diag;
+                    st.diag_hidden = false;
+                    append_com(st);
+                } else if !st.visible && embed_win::is_visible(st.excel_hwnd) {
+                    // Hide mendarat selama glue: jangan bangkitkan.
+                    embed_win::show(st.excel_hwnd, false);
+                }
+            }
+        }
+    }
 }
 
-/// Hide request: same lock, generation-stamped. A monitor tick
-/// either runs wholly before this (then this hides) or wholly
-/// after (then it sees visible=false and keeps Excel hidden).
-/// During a COM open the hide is recorded on the placeholder
-/// and wins at completion (iterasi 2 B1).
+/// Hide request: state dicatat di bawah lock, ShowWindow di
+/// luar lock, hanya bila Excel memang masih visible.
 pub fn apply_hide(state: &std::sync::Mutex<Option<EmbedState>>) {
-    let mut guard = state.lock().unwrap();
-    if let Some(st) = guard.as_mut() {
+    let mut hide_hwnd: isize = 0;
+    {
+        let mut guard = state.lock().unwrap();
+        let Some(st) = guard.as_mut() else { return };
+        if !st.visible && st.diag_hidden && !st.opening {
+            return;
+        }
         st.gen += 1;
         st.visible = false;
-        #[cfg(target_os = "windows")]
-        embed_win::show(st.excel_hwnd, false);
+        hide_hwnd = st.excel_hwnd;
         diag_hidden(
             st,
             if st.opening {
@@ -1665,63 +1967,95 @@ pub fn apply_hide(state: &std::sync::Mutex<Option<EmbedState>>) {
             },
         );
     }
+    #[cfg(target_os = "windows")]
+    if hide_hwnd != 0 && embed_win::is_visible(hide_hwnd) {
+        embed_win::show(hide_hwnd, false);
+    }
 }
 
-/// One monitor tick, holding the lock across glue (B1).
-/// Monitor ticks do NOT force: an unverified miss retries on
-/// its backoff schedule instead of churning every 120ms (B3).
+/// One monitor tick (veto: lock tidak dipegang selama glue;
+/// steady-state settled = nol SetWindowPos/ShowWindow/
+/// style/owner/COM, hanya baca rect/style/hung).
 pub fn monitor_tick(
     state: &std::sync::Mutex<Option<EmbedState>>,
     excel_hwnd: isize,
 ) -> TickOutcome {
-    let mut guard = state.lock().unwrap();
-    let Some(st) = guard.as_mut() else {
-        return TickOutcome::Gone;
+    let snapshot = {
+        let mut guard = state.lock().unwrap();
+        let Some(st) = guard.as_mut() else {
+            return TickOutcome::Gone;
+        };
+        if st.excel_hwnd != excel_hwnd {
+            return TickOutcome::Gone;
+        }
+        #[cfg(target_os = "windows")]
+        {
+            if st.opening {
+                return TickOutcome::Running;
+            }
+            if !embed_win::alive(st.excel_hwnd) {
+                embed_win::forget(st.excel_hwnd);
+                let path = st.path.clone();
+                *guard = None;
+                return TickOutcome::Closed(path);
+            }
+        }
+        st.clone()
     };
-    if st.excel_hwnd != excel_hwnd {
-        return TickOutcome::Gone;
-    }
     #[cfg(target_os = "windows")]
     {
-        if st.opening {
-            // COM open/reopen in flight: apply_hide/apply_resize
-            // record (and directly apply) the latest intent;
-            // the monitor must not resurrect or re-glue mid-COM.
-            return TickOutcome::Running;
-        }
-        if !embed_win::alive(st.excel_hwnd) {
-            // HWND may be reused by an unrelated window later:
-            // its anti-churn memory must not be inherited.
-            embed_win::forget(st.excel_hwnd);
-            let path = st.path.clone();
-            *guard = None;
-            return TickOutcome::Closed(path);
-        }
-        if st.visible && embed_win::owner_usable(st.owner_hwnd) {
-            st.diag = embed_win::glue(
-                st.excel_hwnd,
-                st.owner_hwnd,
-                st.rect,
+        if snapshot.visible && embed_win::owner_usable(snapshot.owner_hwnd) {
+            // Settled: jangan sentuh Excel sama sekali.
+            if embed_win::settled(
+                snapshot.excel_hwnd,
+                snapshot.owner_hwnd,
+                snapshot.rect,
                 true,
-                st.gen,
+            ) {
+                return TickOutcome::Running;
+            }
+            let diag = embed_win::glue(
+                snapshot.excel_hwnd,
+                snapshot.owner_hwnd,
+                snapshot.rect,
+                true,
+                snapshot.gen,
                 false,
             );
-            st.diag_hidden = false;
-            append_com(st);
+            let mut guard = state.lock().unwrap();
+            if let Some(st) = guard.as_mut() {
+                if st.gen == snapshot.gen
+                    && st.excel_hwnd == excel_hwnd
+                    && st.visible
+                {
+                    st.diag = diag;
+                    st.diag_hidden = false;
+                    append_com(st);
+                } else if !st.visible && embed_win::is_visible(st.excel_hwnd) {
+                    embed_win::show(st.excel_hwnd, false);
+                }
+            }
         } else {
-            embed_win::show(st.excel_hwnd, false);
-            if !st.diag_hidden {
-                diag_hidden(
-                    st,
-                    if st.visible {
-                        "owner minimize/tidak terlihat"
-                    } else {
-                        "hide"
-                    },
-                );
+            if embed_win::is_visible(snapshot.excel_hwnd) {
+                embed_win::show(snapshot.excel_hwnd, false);
+            }
+            let mut guard = state.lock().unwrap();
+            if let Some(st) = guard.as_mut() {
+                if st.gen == snapshot.gen && !st.diag_hidden {
+                    diag_hidden(
+                        st,
+                        if st.visible {
+                            "owner minimize/tidak terlihat"
+                        } else {
+                            "hide"
+                        },
+                    );
+                }
             }
         }
     }
+    #[cfg(not(target_os = "windows"))]
+    let _ = snapshot;
     TickOutcome::Running
 }
 
@@ -1986,13 +2320,13 @@ mod tests {
     #[test]
     fn watchdog_throttled_and_capped() {
         use super::{ribbon_reassert_due, RibbonHealth, RIBBON_REASSERT_MAX};
-        assert!(ribbon_reassert_due(RibbonHealth::Hilang, 0, 0, 10_000));
-        assert!(!ribbon_reassert_due(RibbonHealth::Full, 0, 0, 10_000));
-        assert!(!ribbon_reassert_due(RibbonHealth::Hilang, 1, 9_000, 10_000), "cooldown");
+        assert!(ribbon_reassert_due(RibbonHealth::Hilang, 0, 0, 20_000));
+        assert!(!ribbon_reassert_due(RibbonHealth::Full, 0, 0, 20_000));
+        assert!(!ribbon_reassert_due(RibbonHealth::Hilang, 1, 9_000, 20_000), "cooldown");
         assert!(!ribbon_reassert_due(
             RibbonHealth::Hilang, RIBBON_REASSERT_MAX, 0, 999_999
         ), "cap per open");
-        assert!(ribbon_reassert_due(RibbonHealth::BelumPenuh, 0, 0, 10_000));
+        assert!(ribbon_reassert_due(RibbonHealth::BelumPenuh, 0, 0, 20_000));
     }
 
     #[test]
@@ -2037,8 +2371,8 @@ mod tests {
         assert_eq!(tick, WatchdogTick::Hidden, "hide ditangani sebelum stopped");
         assert!(!was, "hide mengosongkan was_visible walau stopped");
         let (tick, was) = watchdog_tick_decision(true, was, true);
-        assert_eq!(tick, WatchdogTick::Run { reset: true },
-            "hide->visible sesudah stop = reset, bukan stopped permanen");
+        assert_eq!(tick, WatchdogTick::Run { reset: false },
+            "veto: show TIDAK reset budget/stopped; reset hanya open");
         assert!(was);
         // Visible terus + stopped (tanpa hide di tengah):
         // tetap stopped, tidak reset diam-diam tiap tick.
@@ -2050,12 +2384,89 @@ mod tests {
         assert_eq!(watchdog_tick_decision(true, true, false),
             (WatchdogTick::Run { reset: false }, true));
         assert_eq!(watchdog_tick_decision(true, false, false),
-            (WatchdogTick::Run { reset: true }, true));
+            (WatchdogTick::Run { reset: false }, true));
         // Hidden berulang idempotent.
         assert_eq!(watchdog_tick_decision(false, false, true),
             (WatchdogTick::Hidden, false));
         assert_eq!(watchdog_tick_decision(false, false, false),
             (WatchdogTick::Hidden, false));
+    }
+
+    #[test]
+    fn watchdog_backoff_exponential_and_capped_at_two() {
+        use super::{ribbon_backoff_ms, ribbon_reassert_due, RibbonHealth, RIBBON_REASSERT_MAX};
+        assert_eq!(RIBBON_REASSERT_MAX, 2, "maks 2 attempt lalu diam");
+        assert_eq!(ribbon_backoff_ms(0), Some(15_000));
+        assert_eq!(ribbon_backoff_ms(1), Some(30_000));
+        assert_eq!(ribbon_backoff_ms(2), None);
+        // Attempt 2 tidak due walau menunggu sangat lama.
+        assert!(!ribbon_reassert_due(RibbonHealth::Hilang, 2, 0, 999_999_999));
+        // Cooldown antar-reassert >=15s (veto): attempt 1
+        // butuh 30s sejak attempt 0.
+        assert!(!ribbon_reassert_due(RibbonHealth::Hilang, 1, 0, 29_999));
+        assert!(ribbon_reassert_due(RibbonHealth::Hilang, 1, 0, 30_000));
+        assert!(!ribbon_reassert_due(RibbonHealth::Hilang, 0, 0, 14_999));
+        assert!(ribbon_reassert_due(RibbonHealth::Hilang, 0, 0, 15_000));
+    }
+
+    #[test]
+    fn hung_circuit_breaker_opens_after_two() {
+        use super::hung_circuit_open;
+        assert!(!hung_circuit_open(0));
+        assert!(!hung_circuit_open(1), "satu deteksi bisa Excel sibuk sesaat");
+        assert!(hung_circuit_open(2));
+        assert!(hung_circuit_open(9));
+    }
+
+    #[test]
+    fn geometry_debounce_one_px() {
+        use super::{embed_rect_changed, geometry_changed};
+        assert!(!geometry_changed((100, 44, 1200, 800), (101, 44, 1200, 800)), "<=1px diam");
+        assert!(!geometry_changed((100, 44, 1200, 800), (100, 45, 1199, 801)));
+        assert!(geometry_changed((100, 44, 1200, 800), (102, 44, 1200, 800)), ">1px jalan");
+        assert!(geometry_changed((100, 44, 1200, 800), (100, 44, 1200, 700)));
+        let a = rect(1536.0, 864.0, 380.0);
+        let mut b = a;
+        assert!(!embed_rect_changed(&a, &b), "rect identik dedupe");
+        b.drawer_w += 1.0;
+        assert!(!embed_rect_changed(&a, &b), "drawer +1px dedupe");
+        b.drawer_w += 40.0;
+        assert!(embed_rect_changed(&a, &b), "panel drag >1px refit");
+        let mut c = a;
+        c.hide_sidebar = true;
+        assert!(embed_rect_changed(&a, &c), "chrome berubah jalan");
+    }
+
+    #[test]
+    fn monitor_sleep_adaptive() {
+        use super::monitor_sleep_ms;
+        assert_eq!(monitor_sleep_ms(false, false), 120, "recovery cepat");
+        assert_eq!(monitor_sleep_ms(true, false), 500, "stabil melambat");
+        assert_eq!(monitor_sleep_ms(true, true), 2000, "hung circuit diam");
+        assert_eq!(monitor_sleep_ms(false, true), 2000);
+    }
+
+    #[test]
+    fn glue_token_bucket_and_circuit_30s() {
+        use super::glue_retry_wait_ms;
+        assert_eq!(glue_retry_wait_ms(0), 2_000, "token 1 per 2dtk");
+        assert_eq!(glue_retry_wait_ms(2), 2_000);
+        assert_eq!(glue_retry_wait_ms(3), 30_000, "3 gagal = circuit 30dtk");
+        assert_eq!(glue_retry_wait_ms(9), 30_000);
+    }
+
+    #[test]
+    fn ab_no_owner_keeps_max_min_box() {
+        use super::*;
+        let excel = WS_CAPTION_BIT | WS_THICKFRAME_BIT | WS_SYSMENU_BIT
+            | WS_MINIMIZEBOX_BIT | WS_MAXIMIZEBOX_BIT | WS_VISIBLE_BIT
+            | WS_MAXIMIZE_BIT;
+        let ab = glued_style_ab(excel, excel, true);
+        assert_eq!(ab & WS_MAXIMIZEBOX_BIT, WS_MAXIMIZEBOX_BIT, "A/B box utuh");
+        assert_eq!(ab & WS_MINIMIZEBOX_BIT, WS_MINIMIZEBOX_BIT);
+        assert_eq!(ab & WS_MAXIMIZE_BIT, 0, "state maximize tetap dicabut");
+        let def = glued_style_ab(excel, excel, false);
+        assert_eq!(def & WS_MAXIMIZEBOX_BIT, 0, "default lama tidak berubah");
     }
 
     #[test]

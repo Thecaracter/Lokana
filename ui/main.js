@@ -9328,25 +9328,40 @@ function xlEmbedModalOpen() {
 //   DOM state the next sync reads.
 let xlEmbedChain = Promise.resolve();
 let xlEmbedQueuedSync = null; // { forceHide, promise, resolve }
+let xlEmbedLastSent = null; // rect terakhir yang benar-benar di-invoke
+let xlEmbedHiddenSent = false;
+function xlEmbedRectChanged(a, b) {
+  if (!a || !b) return true;
+  if (a.hide_sidebar !== b.hide_sidebar || a.hide_header !== b.hide_header) return true;
+  return ["x", "y", "w", "h", "vw", "vh", "drawer_w"].some(k => Math.abs((a[k] || 0) - (b[k] || 0)) > 1)
+    || Math.abs((a.scale || 1) - (b.scale || 1)) > 0.001;
+}
 function xlEmbedEnqueue(job) {
   const run = xlEmbedChain.then(job, job);
   xlEmbedChain = run.catch(() => {});
   return run;
 }
 async function xlEmbedHideInvoke() {
-  // Direct backend hide, no dedupe, no dependence on the
-  // __xlEmbedded flag: Excel tidak boleh tembus ke layanan lain.
-  try { await invoke("xl_excel_embed_hide"); } catch (_) {}
+  // Hide pertama selalu invoke (Excel tidak boleh tembus);
+  // hide berulang saat sudah hidden tidak invoke lagi
+  // (audit hang: dulu 2,22x/dtk selama di layanan lain).
+  xlEmbedLastSent = null;
+  if (xlEmbedHiddenSent) return;
+  xlEmbedHiddenSent = true;
+  try { await invoke("xl_excel_embed_hide"); } catch (_) { xlEmbedHiddenSent = false; }
 }
 function xlEmbedHideNow() {
   return xlEmbedEnqueue(xlEmbedHideInvoke);
 }
-// v0.3.7 B2: no JS dedupe. The old dedupe marked the rect sent
-// BEFORE awaiting invoke, so a slow older invoke could finish
-// after a newer one and the backend (then the 120ms monitor)
-// enforced a stale rect permanently. The backend glue is
-// idempotent (same rect = no SetWindowPos), so the 450ms
-// interval re-sync is cheap.
+// Audit hang v0.3.12: dedupe geometry di titik EKSEKUSI
+// antrean serial (bukan sebelum invoke seperti bug B2 lama):
+// interval 450ms + ResizeObserver mengirim rect sama terus
+// = invoke resize 2,22x/dtk saat diam, tiap invoke glue+diag
+// penuh di backend dan force melewati backoff SetWindowPos.
+// Rect berubah <=1px / hide berulang tidak invoke lagi;
+// perubahan >1px, transisi visible, dan hide pertama tetap
+// jalan. Kunci dibersihkan saat hide/open supaya show
+// berikut selalu invoke segar.
 function xlEmbedSync(forceHide) {
   if (xlEmbedQueuedSync) {
     xlEmbedQueuedSync.forceHide = !!forceHide; // last value wins
@@ -9361,7 +9376,11 @@ function xlEmbedSync(forceHide) {
       const visible = !queued.forceHide && excelMainOpen && !excelPanel.hidden && !xlEmbedModalOpen() && !linkPopupOpen; // v0.3.8 login Muse di side-panel: Excel tetap tampil + refit
       if (!visible) { if (window.__xlEmbedded || queued.forceHide) await xlEmbedHideInvoke(); return; }
       if (!window.__xlEmbedded) return;
-      await invoke("xl_excel_embed_resize", { rect: xlEmbedRect(), visible });
+      const rect = xlEmbedRect();
+      if (!xlEmbedRectChanged(xlEmbedLastSent, rect)) return; // diam: tanpa invoke
+      xlEmbedLastSent = rect;
+      xlEmbedHiddenSent = false;
+      await invoke("xl_excel_embed_resize", { rect, visible });
     } catch (_) {
       // Backend unreachable this tick; the 450ms interval retries
       // with the then-current rect (no dedupe state to poison).
@@ -9388,6 +9407,7 @@ async function xlEmbedOpen(manual) {
       id: xlState.wsId, rel: xlState.rel, rect: xlEmbedRect(),
     });
     window.__xlEmbedded = !!st.embedded;
+    xlEmbedLastSent = null; xlEmbedHiddenSent = false;
     xlEmbedOpenKey = window.__xlEmbedded ? openKey : "";
     if (!excelMainOpen || xlEmbedModalOpen() || linkPopupOpen) await xlEmbedHideNow();
     if (window.__xlEmbedded) el("xlEmbedError").hidden = true;
@@ -9443,7 +9463,17 @@ window.addEventListener("resize", () => xlEmbedSync(false));
 if (window.ResizeObserver) {
   new ResizeObserver(() => xlEmbedSync(false)).observe(el("xlExcelHost"));
 }
-setInterval(() => xlEmbedSync(false), 450);
+// Tanpa polling interval (veto korektor): sync hanya dari
+// event — ResizeObserver, window resize, drag panel, dan
+// perubahan DOM modal/popup (MutationObserver, coalesce rAF,
+// dedupe geometry di xlEmbedSync membuat invoke diam = 0).
+if (window.MutationObserver) {
+  let xlModalRaf = 0;
+  new MutationObserver(() => {
+    if (xlModalRaf) return;
+    xlModalRaf = requestAnimationFrame(() => { xlModalRaf = 0; xlEmbedSync(false); });
+  }).observe(document.body, { attributes: true, attributeFilter: ["hidden", "class"], subtree: true });
+}
 try {
   window.__TAURI__.event.listen("xl-excel-embed-closed", () => {
     window.__xlEmbedded = false;

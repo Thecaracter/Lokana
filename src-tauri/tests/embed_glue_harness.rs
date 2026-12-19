@@ -902,7 +902,7 @@ fn embed_glue_harness_windows() {
     assert!(first.contains("TIDAK BISA FIT"), "rejected landing reported:\n{first}");
     assert!(first.contains("retry berkala backoff"), "backoff retry scheduled:\n{first}");
     assert!(!first.contains("terverifikasi clamp"), "rejected landing is NOT verified clamp:\n{first}");
-    let (ticks, _diag) = recover(owner, dummy, reject_rect, "reject-once-recover", 10);
+    let (ticks, _diag) = recover(owner, dummy, reject_rect, "reject-once-recover", 80);
     println!("HARNESS reject-once recovered ticks={ticks}");
     assert_churn_zero(owner, dummy, reject_rect, &stats_path, "reject-once");
     move_owner(owner, 60, 40, 1400, 900);

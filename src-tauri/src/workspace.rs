@@ -20,9 +20,9 @@ use std::path::{Component, Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
 use crate::embed_glue::{
-    apply_hide, apply_resize, hide_ribbon_gate_child_h, monitor_tick, ribbon_reassert_due,
-    watchdog_should_stop, watchdog_tick_decision, EmbedRect, EmbedState, RibbonHealth,
-    TickOutcome, WatchdogTick,
+    apply_hide, apply_resize, hide_ribbon_gate_child_h, hung_circuit_open, monitor_sleep_ms,
+    monitor_tick, ribbon_backoff_ms, ribbon_reassert_due, watchdog_should_stop,
+    watchdog_tick_decision, EmbedRect, EmbedState, RibbonHealth, TickOutcome, WatchdogTick,
 };
 #[cfg(target_os = "windows")]
 use crate::embed_glue::embed_win;
@@ -1190,7 +1190,7 @@ function Close-LokanaExcel($excel, $wb, $alerts0) {
 /// wajib, audit dicatat. Bila Excel/COM tidak tersedia, error jelas
 /// dan grid Lokana tetap menjadi jalur terkontrol penuh.
 #[tauri::command]
-pub fn xl_excel_com_edit(
+pub async fn xl_excel_com_edit(
     app: AppHandle,
     id: String,
     rel: String,
@@ -1233,20 +1233,14 @@ try {
   $wb.Save()
 } finally { Close-LokanaExcel $excel $wb $alerts0 }
 "#);
-        let out = crate::hidden_cmd::hidden_command("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-            .env("LOKANA_XL_PATH", &target)
-            .env("LOKANA_XL_SHEET", &sheet)
-            .env("LOKANA_XL_CELL", &cell_ref)
-            .env("LOKANA_XL_VALUE", &value)
-            .output()
-            .map_err(|e| format!("Gagal menjalankan COM Automation Excel: {e}"))?;
-        if !out.status.success() {
-            return Err(format!(
-                "Excel asli/COM tidak bisa mengedit (backup aman {backup_name}): {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            ));
-        }
+        excel_com_powershell(&script, &[
+            ("LOKANA_XL_PATH", target.to_string_lossy().to_string()),
+            ("LOKANA_XL_SHEET", sheet.clone()),
+            ("LOKANA_XL_CELL", cell_ref.clone()),
+            ("LOKANA_XL_VALUE", value.clone()),
+        ]).map_err(|e| format!(
+            "Excel asli/COM tidak bisa mengedit (backup aman {backup_name}): {e}"
+        ))?;
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -1272,27 +1266,89 @@ pub struct ExcelComStatus {
     pub detail: String,
 }
 
+/// Timeout COM (audit hang v0.3.12): output tanpa timeout lama
+/// tanpa timeout — Excel hung/dialog menunggu membuat
+/// PowerShell COM menggantung selamanya, thread watchdog/
+/// command ikut macet dan inflight tidak pernah lepas.
+/// Sekarang: spawn + baca stdout/stderr di thread pembaca
+/// (anti deadlock pipe penuh), poll try_wait, kill
+/// PowerShell sesudah timeout, error menyebut timeout-nya.
+/// Excel-nya sendiri tidak dibunuh (workbook user aman).
+pub const COM_TIMEOUT_MS: u64 = 20_000;
+pub const COM_WATCHDOG_TIMEOUT_MS: u64 = 8_000;
+/// Single-flight COM global (veto): semua PowerShell COM
+/// Excel (open/reassert/edit/action/status) serial lewat
+/// satu mutex, tidak pernah dua COM bersamaan ke Excel.
+fn com_single_flight() -> &'static Mutex<()> {
+    static COM_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    COM_LOCK.get_or_init(|| Mutex::new(()))
+}
 fn excel_com_powershell(script: &str, envs: &[(&str, String)]) -> Result<String, String> {
+    excel_com_powershell_timeout(script, envs, COM_TIMEOUT_MS)
+}
+fn excel_com_powershell_timeout(
+    script: &str,
+    envs: &[(&str, String)],
+    timeout_ms: u64,
+) -> Result<String, String> {
     #[cfg(target_os = "windows")]
     {
+        use std::io::Read;
+        let _com_guard = com_single_flight().lock().unwrap();
         let mut cmd = crate::hidden_cmd::hidden_command("powershell");
-        cmd.args(["-NoProfile", "-NonInteractive", "-Command", script]);
+        cmd.args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
         for (k, v) in envs { cmd.env(k, v); }
-        let out = cmd.output().map_err(|e| format!("Gagal menjalankan COM Automation Excel: {e}"))?;
-        if !out.status.success() {
-            return Err(format!("Excel asli/COM gagal: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        let mut child = cmd.spawn()
+            .map_err(|e| format!("Gagal menjalankan COM Automation Excel: {e}"))?;
+        let mut out_pipe = child.stdout.take();
+        let mut err_pipe = child.stderr.take();
+        let out_thread = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(pipe) = out_pipe.as_mut() { let _ = pipe.read_to_end(&mut buf); }
+            buf
+        });
+        let err_thread = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(pipe) = err_pipe.as_mut() { let _ = pipe.read_to_end(&mut buf); }
+            buf
+        });
+        let start = std::time::Instant::now();
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) => {
+                    if start.elapsed().as_millis() as u64 >= timeout_ms {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        let _ = out_thread.join();
+                        let _ = err_thread.join();
+                        return Err(format!(
+                            "COM Excel timeout {timeout_ms}ms: Excel tidak merespons (Not Responding/dialog menunggu?). PowerShell COM dihentikan, Excel tidak dibunuh."
+                        ));
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                Err(e) => return Err(format!("Gagal menunggu COM Automation Excel: {e}")),
+            }
+        };
+        let stdout = out_thread.join().unwrap_or_default();
+        let stderr = err_thread.join().unwrap_or_default();
+        if !status.success() {
+            return Err(format!("Excel asli/COM gagal: {}", String::from_utf8_lossy(&stderr).trim()));
         }
-        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+        Ok(String::from_utf8_lossy(&stdout).trim().to_string())
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (script, envs);
+        let _ = (script, envs, timeout_ms);
         Err("Microsoft Excel asli lewat COM hanya tersedia di Windows dengan Excel terpasang.".into())
     }
 }
 
 #[tauri::command]
-pub fn xl_excel_status() -> ExcelComStatus {
+pub async fn xl_excel_status() -> ExcelComStatus {
     let script = format!("{}\n{}", COM_FINALLY_PS, r#"
 $ErrorActionPreference = 'Stop'
 $excel = $null
@@ -1310,7 +1366,7 @@ try {
 }
 
 #[tauri::command]
-pub fn xl_excel_com_action(
+pub async fn xl_excel_com_action(
     app: AppHandle,
     id: String,
     rel: String,
@@ -1452,7 +1508,9 @@ fn embed_status_of(st: &Option<EmbedState>) -> ExcelEmbedStatus {
             // "terbuka" hijau. Watchdog monitor tetap mencoba
             // restore; Excel tidak ditutup paksa (workbook
             // pengguna tidak dikorbankan untuk verdict).
-            detail: if s.com_diag.contains("wbReadOnly=True") {
+            detail: if s.diag.contains("NOT RESPONDING") {
+                "Excel NOT RESPONDING di dalam Lokana. Lokana berhenti menyentuhnya (tanpa glue/COM berulang) sampai Excel responsif lagi; lihat Detail teknis.".into()
+            } else if s.com_diag.contains("wbReadOnly=True") {
                 "Excel tertempel tapi file READ-ONLY (terkunci instance Excel lain / write-reserved). Tutup instance lain itu, lalu buka lagi; lihat Detail teknis (wbFullName/ownerFile/zoneId).".into()
             } else if s.diag.contains("RIBBON: HILANG") {
                 "Excel tertempel tapi RIBBON HILANG (tab File/Home/Insert tidak ada). Watchdog mencoba memulihkan; buka Detail teknis dan kirim screenshot-nya.".into()
@@ -1489,6 +1547,45 @@ static RIBBON_WAS_VISIBLE: std::sync::atomic::AtomicBool =
 #[cfg(target_os = "windows")]
 static RIBBON_STOPPED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+/// Circuit breaker hung + diag watchdog (audit hang):
+/// streak deteksi IsHungAppWindow, probe Full terakhir
+/// (throttle EnumChildWindows), error terakhir untuk
+/// Detail teknis screenshot-able.
+#[cfg(target_os = "windows")]
+static RIBBON_HUNG_STREAK: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(0);
+#[cfg(target_os = "windows")]
+static RIBBON_LAST_FULL_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+#[cfg(target_os = "windows")]
+fn ribbon_last_error() -> &'static Mutex<String> {
+    static LAST: OnceLock<Mutex<String>> = OnceLock::new();
+    LAST.get_or_init(|| Mutex::new(String::new()))
+}
+#[cfg(target_os = "windows")]
+fn ribbon_watchdog_diag(excel_hwnd: isize) -> String {
+    use std::sync::atomic::Ordering;
+    format!(
+        "watchdog: state={} attempts={}/{} inflight={} hungStreak={} hung={} circuitOpen={} lastError=[{}]",
+        if RIBBON_STOPPED.load(Ordering::SeqCst) { "BERHENTI" }
+        else if RIBBON_INFLIGHT.load(Ordering::SeqCst) { "COM-berjalan" }
+        else { "siaga" },
+        RIBBON_ATTEMPTS.load(Ordering::SeqCst),
+        crate::embed_glue::RIBBON_REASSERT_MAX,
+        RIBBON_INFLIGHT.load(Ordering::SeqCst) as u8,
+        RIBBON_HUNG_STREAK.load(Ordering::SeqCst),
+        embed_win::is_hung(excel_hwnd) as u8,
+        hung_circuit_open(RIBBON_HUNG_STREAK.load(Ordering::SeqCst)) as u8,
+        ribbon_last_error().lock().unwrap().clone(),
+    ) + &format!(
+        " excelPid={} dialogModal={}",
+        embed_win::excel_pid(excel_hwnd),
+        {
+            let d = embed_win::excel_dialogs(excel_hwnd);
+            if d.is_empty() { "tidak-ada".to_string() } else { d.join(";") }
+        }
+    )
+}
 
 #[cfg(target_os = "windows")]
 fn ribbon_watchdog_reset() {
@@ -1497,6 +1594,9 @@ fn ribbon_watchdog_reset() {
     RIBBON_LAST_MS.store(now_ms(), Ordering::SeqCst);
     RIBBON_WAS_VISIBLE.store(true, Ordering::SeqCst);
     RIBBON_STOPPED.store(false, Ordering::SeqCst);
+    RIBBON_HUNG_STREAK.store(0, Ordering::SeqCst);
+    RIBBON_LAST_FULL_MS.store(0, Ordering::SeqCst);
+    *ribbon_last_error().lock().unwrap() = String::new();
 }
 
 #[cfg(target_os = "windows")]
@@ -1530,26 +1630,82 @@ fn ribbon_watchdog_tick(excel_hwnd: isize) {
         WatchdogTick::Hidden | WatchdogTick::Stopped => return,
         WatchdogTick::Run { reset: true } => {
             // Service switch back / panel reopen: fresh budget.
+            // LAST=now (bukan 0): transisi visible tidak boleh
+            // spawn COM seketika; attempt pertama sesudah
+            // backoff 4s bila ribbon masih hilang.
             RIBBON_ATTEMPTS.store(0, Ordering::SeqCst);
-            RIBBON_LAST_MS.store(0, Ordering::SeqCst);
+            RIBBON_LAST_MS.store(now_ms(), Ordering::SeqCst);
             RIBBON_STOPPED.store(false, Ordering::SeqCst);
+            RIBBON_HUNG_STREAK.store(0, Ordering::SeqCst);
+            RIBBON_LAST_FULL_MS.store(0, Ordering::SeqCst);
         }
         WatchdogTick::Run { reset: false } => {}
     }
     if RIBBON_INFLIGHT.load(Ordering::SeqCst) {
         return;
     }
-    let (health, _top) = embed_win::ribbon_health_of(excel_hwnd);
-    if health == RibbonHealth::Full {
+    // Circuit breaker hung: Excel Not Responding tidak
+    // boleh di-probe COM / di-restore. 2 deteksi beruntun
+    // = berhenti + diag; streak bersih saat responsif lagi
+    // (tick berikut boleh menilai ulang, budget tetap).
+    if embed_win::is_hung(excel_hwnd) {
+        let streak = RIBBON_HUNG_STREAK.fetch_add(1, Ordering::SeqCst) + 1;
+        if hung_circuit_open(streak) && !RIBBON_STOPPED.swap(true, Ordering::SeqCst) {
+            *ribbon_last_error().lock().unwrap() =
+                "Excel NOT RESPONDING: watchdog BERHENTI spawn COM sampai open/transisi visible berikut".into();
+            let mut guard = embed_state().lock().unwrap();
+            if let Some(st) = guard.as_mut() {
+                if st.excel_hwnd == excel_hwnd && st.open_id == open_id {
+                    st.com_diag = format!(
+                        "{} | {}",
+                        st.com_diag,
+                        ribbon_watchdog_diag(excel_hwnd)
+                    );
+                    st.diag = format!("{}\nCOM: {}", st.diag, st.com_diag);
+                }
+            }
+        }
         return;
     }
+    RIBBON_HUNG_STREAK.store(0, Ordering::SeqCst);
     let attempts = RIBBON_ATTEMPTS.load(Ordering::SeqCst);
+    // Cap/cooldown dicek SEBELUM probe EnumChildWindows:
+    // lama probe jalan tiap tick walau attempt habis.
+    match ribbon_backoff_ms(attempts) {
+        None => return,
+        Some(wait)
+            if now_ms().saturating_sub(RIBBON_LAST_MS.load(Ordering::SeqCst)) < wait =>
+        {
+            return;
+        }
+        Some(_) => {}
+    }
+    // Ribbon Full terakhir <5s lalu: jangan EnumChildWindows
+    // tiap tick; collapse terdeteksi maks 5s kemudian.
+    if now_ms().saturating_sub(RIBBON_LAST_FULL_MS.load(Ordering::SeqCst)) < 5000
+        && RIBBON_LAST_FULL_MS.load(Ordering::SeqCst) != 0
+    {
+        return;
+    }
+    let (health, _top) = embed_win::ribbon_health_of(excel_hwnd);
+    if health == RibbonHealth::Full {
+        RIBBON_LAST_FULL_MS.store(now_ms(), Ordering::SeqCst);
+        return;
+    }
     if !ribbon_reassert_due(
         health,
         attempts,
         RIBBON_LAST_MS.load(Ordering::SeqCst),
         now_ms(),
     ) {
+        return;
+    }
+    // Dialog modal Excel: COM akan menggantung di belakang
+    // dialog; jangan spawn, catat di diag watchdog.
+    let dialogs = embed_win::excel_dialogs(excel_hwnd);
+    if !dialogs.is_empty() {
+        *ribbon_last_error().lock().unwrap() =
+            format!("dialog modal Excel {}: watchdog tidak spawn COM", dialogs.join(";"));
         return;
     }
     RIBBON_INFLIGHT.store(true, Ordering::SeqCst);
@@ -1574,7 +1730,14 @@ fn ribbon_watchdog_tick(excel_hwnd: isize) {
                     && st.open_id == open_id
                     && !st.opening)
         };
-        let stop = still_current && watchdog_should_stop(&result, health_after);
+        // COM timeout = Excel hung/dialog: berhenti, jangan
+        // attempt kedua menembak COM ke Excel yang sama.
+        let timed_out = result.contains("COM Excel timeout");
+        if timed_out || result.contains("gagal") {
+            *ribbon_last_error().lock().unwrap() = result.clone();
+        }
+        let stop = still_current
+            && (watchdog_should_stop(&result, health_after) || timed_out);
         if stop {
             RIBBON_STOPPED.store(true, Ordering::SeqCst);
         }
@@ -1585,30 +1748,47 @@ fn ribbon_watchdog_tick(excel_hwnd: isize) {
         } else {
             result
         };
-        let mut guard = embed_state().lock().unwrap();
-        if let Some(st) = guard.as_mut() {
-            // Never resurrect hidden/switched Excel: only
-            // append diag + re-glue if still the same visible
-            // embed; COM restore itself does not show Excel.
-            if st.excel_hwnd == excel_hwnd && st.open_id == open_id {
-                st.com_diag = format!(
-                    "{} | watchdog#{} {}",
-                    st.com_diag,
-                    attempts + 1,
-                    result
-                );
-                let show = st.visible && embed_win::owner_usable(st.owner_hwnd);
-                st.diag = embed_win::glue(
-                    st.excel_hwnd,
-                    st.owner_hwnd,
-                    st.rect,
-                    show,
-                    st.gen,
-                    true,
-                );
-                st.diag_hidden = !show;
-                if !st.com_diag.is_empty() {
-                    st.diag = format!("{}\nCOM: {}", st.diag, st.com_diag);
+        // Snapshot di bawah lock, glue di LUAR lock (veto),
+        // diag diterapkan hanya bila gen/open masih sama.
+        let snapshot = {
+            let guard = embed_state().lock().unwrap();
+            guard.as_ref()
+                .filter(|st| st.excel_hwnd == excel_hwnd && st.open_id == open_id)
+                .cloned()
+        };
+        if let Some(snap) = snapshot {
+            let show = snap.visible && embed_win::owner_usable(snap.owner_hwnd);
+            let diag = if show
+                && embed_win::settled(snap.excel_hwnd, snap.owner_hwnd, snap.rect, true)
+            {
+                None // settled: nol sentuhan, diag lama tetap
+            } else {
+                Some(embed_win::glue(
+                    snap.excel_hwnd, snap.owner_hwnd, snap.rect, show, snap.gen, false,
+                ))
+            };
+            let mut guard = embed_state().lock().unwrap();
+            if let Some(st) = guard.as_mut() {
+                if st.excel_hwnd == excel_hwnd
+                    && st.open_id == open_id
+                    && st.gen == snap.gen
+                {
+                    st.com_diag = format!(
+                        "{} | watchdog#{} {} | {}",
+                        st.com_diag,
+                        attempts + 1,
+                        result,
+                        ribbon_watchdog_diag(excel_hwnd)
+                    );
+                    if let Some(diag) = diag {
+                        st.diag = diag;
+                        st.diag_hidden = !show;
+                    }
+                    if !st.com_diag.is_empty() && !st.diag.contains(&st.com_diag) {
+                        st.diag = format!("{}\nCOM: {}", st.diag, st.com_diag);
+                    }
+                } else if !st.visible && embed_win::is_visible(st.excel_hwnd) {
+                    embed_win::show(st.excel_hwnd, false);
                 }
             }
         }
@@ -1617,8 +1797,29 @@ fn ribbon_watchdog_tick(excel_hwnd: isize) {
 }
 
 fn embed_monitor(app: AppHandle, excel_hwnd: isize) {
-    std::thread::spawn(move || loop {
-        std::thread::sleep(std::time::Duration::from_millis(120));
+    std::thread::spawn(move || {
+        // Monitor adaptif (audit hang): 120ms hanya saat
+        // belum stabil; geometri persis pane / backoff retry
+        // = stabil 500ms; circuit hung = 2000ms. Lama 120ms
+        // selamanya = glue+diag penuh 8,33x/dtk saat diam.
+        let mut stable_streak: u32 = 0;
+        loop {
+        let hung_circuit = {
+            #[cfg(target_os = "windows")]
+            {
+                hung_circuit_open(
+                    RIBBON_HUNG_STREAK.load(std::sync::atomic::Ordering::SeqCst),
+                )
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                false
+            }
+        };
+        std::thread::sleep(std::time::Duration::from_millis(monitor_sleep_ms(
+            stable_streak >= 20,
+            hung_circuit,
+        )));
         // v0.3.7 B1: monitor_tick holds the state lock across
         // glue and is generation-stamped; a hide/resize either
         // runs wholly before a tick (tick then sees the new
@@ -1629,6 +1830,20 @@ fn embed_monitor(app: AppHandle, excel_hwnd: isize) {
             TickOutcome::Running => {
                 #[cfg(target_os = "windows")]
                 ribbon_watchdog_tick(excel_hwnd);
+                let stable = {
+                    let guard = embed_state().lock().unwrap();
+                    guard.as_ref().map(|st| {
+                        !st.visible
+                            || st.diag.contains("persis pane")
+                            || st.diag.contains("retry berkala backoff")
+                            || st.diag.contains("NOT RESPONDING")
+                    }).unwrap_or(false)
+                };
+                if stable {
+                    stable_streak = stable_streak.saturating_add(1);
+                } else {
+                    stable_streak = 0;
+                }
             }
             TickOutcome::Gone => return,
             TickOutcome::Closed(path) => {
@@ -1636,6 +1851,7 @@ fn embed_monitor(app: AppHandle, excel_hwnd: isize) {
                 let _ = app.emit("xl-excel-embed-closed", path);
                 return;
             }
+        }
         }
     });
 }
@@ -1670,23 +1886,31 @@ function Restore-LokanaRibbon($excel, $childH) {
   # Id display-options v0.3.11 DIBUANG: tidak terverifikasi
   # ada di Excel asli (kemungkinan karangan yang selalu
   # throw), dan restore tidak boleh bergantung id tebakan.
-  try { $excel.DisplayFullScreen = $false } catch { $errs += "fsSet:$($_.Exception.Message)" }
-  $showRet = try { $excel.ExecuteExcel4Macro('SHOW.TOOLBAR("Ribbon",True)') } catch { $errs += "showToolbar:$($_.Exception.Message)"; '?' }
-  try { $excel.CommandBars.Item('Ribbon').Visible = $true } catch { $errs += "visibleSet:$($_.Exception.Message)" }
+  # Set hanya bila probed salah (veto: tanpa set unconditional
+  # yang memicu layout Excel tiap reassert). SHOW.TOOLBAR
+  # jalan bila child terukur 0 / belum terukur / Height<40 /
+  # Visible bukan True — kasus Height nominal + child 0 tetap
+  # ter-restore, ribbon sehat tidak disentuh.
+  if ($f0 -eq $true) { try { $excel.DisplayFullScreen = $false } catch { $errs += "fsSet:$($_.Exception.Message)" } }
+  $showRet = 'skip-sehat'
+  if ($childH -le 0 -or $v0 -ne $true -or ($h0 -is [int] -and $h0 -lt 40)) {
+    $showRet = try { $excel.ExecuteExcel4Macro('SHOW.TOOLBAR("Ribbon",True)') } catch { $errs += "showToolbar:$($_.Exception.Message)"; '?' }
+  }
+  if ($v0 -ne $true) { try { $excel.CommandBars.Item('Ribbon').Visible = $true } catch { $errs += "visibleSet:$($_.Exception.Message)" } }
   # HideRibbon HANYA di-toggle bila child MsoCommandBar
   # terukur h=0: ExecuteMso adalah toggle, toggle buta saat
   # child sehat/belum terukur bisa justru menyembunyikan
   # ribbon. $childH -1 = belum terukur (sebelum glue).
   if ($hide0 -eq $true -and $childH -eq 0) { try { $excel.CommandBars.ExecuteMso('HideRibbon') } catch { $errs += "hideRibbonToggle:$($_.Exception.Message)" } }
   if ($m0 -eq $true) { try { $excel.CommandBars.ExecuteMso('MinimizeRibbon') } catch { $errs += "unminimize:$($_.Exception.Message)" } }
-  Start-Sleep -Milliseconds 400
+  # Tanpa sleep settle (veto): re-probe langsung.
   $h1 = try { [int]$excel.CommandBars.Item('Ribbon').Height } catch { $errs += "height1:$($_.Exception.Message)"; '?' }
   $v1 = try { [bool]$excel.CommandBars.Item('Ribbon').Visible } catch { $errs += "visible1:$($_.Exception.Message)"; '?' }
   $m1 = try { [bool]$excel.CommandBars.GetPressedMso('MinimizeRibbon') } catch { $errs += "min1:$($_.Exception.Message)"; '?' }
   $hide1 = try { [bool]$excel.CommandBars.GetPressedMso('HideRibbon') } catch { $errs += "hideRibbon1:$($_.Exception.Message)"; '?' }
   $f1 = try { [bool]$excel.DisplayFullScreen } catch { $errs += "fs1:$($_.Exception.Message)"; '?' }
   $errText = (($errs -join '; ') -replace '[|\r\n]', ' ')
-  return ("ribbonHeight={0}->{1} ribbonVisible={2}->{3} ribbonMinimized={4}->{5} hideRibbon={6}->{7} hideRibbonGateChildH={8} fullscreen={9}->{10} showToolbarRet={11} settleMs=400 ribbonErr=[{12}]" -f $h0, $h1, $v0, $v1, $m0, $m1, $hide0, $hide1, $childH, $f0, $f1, $showRet, $errText)
+  return ("ribbonHeight={0}->{1} ribbonVisible={2}->{3} ribbonMinimized={4}->{5} hideRibbon={6}->{7} hideRibbonGateChildH={8} fullscreen={9}->{10} showToolbarRet={11} settleMs=0 ribbonErr=[{12}]" -f $h0, $h1, $v0, $v1, $m0, $m1, $hide0, $hide1, $childH, $f0, $f1, $showRet, $errText)
 }
 function Get-LokanaWorkbookDiag($excel, $wb) {
   # Diag workbook TARGET, bukan ActiveWorkbook: workbook
@@ -1781,8 +2005,8 @@ try {
 }
 # v0.3.6: APPLICATION window xlNormal (SetWindowPos must stick),
 # WORKBOOK window xlMaximized so it fills the Excel frame.
-try { $excel.WindowState = -4143 } catch {}
-try { $wb.Windows.Item(1).WindowState = -4137 } catch {}
+try { if ($excel.WindowState -ne -4143) { $excel.WindowState = -4143 } } catch {}
+try { if ($wb.Windows.Item(1).WindowState -ne -4137) { $wb.Windows.Item(1).WindowState = -4137 } } catch {}
 # Ribbon restore UNGATED (veto v0.3.11), childH=-1 belum
 # terukur sebelum glue: HideRibbon tidak di-toggle di sini,
 # reassert pasca-glue yang mengukur child h=0 yang boleh.
@@ -1833,7 +2057,14 @@ $attach = 'gagal'; $excel = $null; $win = $null; $attachErr = ''
 $excel7 = [IntPtr][int64]$env:LOKANA_XL_EXCEL7
 if ($excel7 -ne [IntPtr]::Zero) {
   try {
-    Add-Type -TypeDefinition @'
+    # Add-Type compile SEKALI ke DLL cache TEMP (veto: tanpa
+    # compile C# tiap spawn reassert); spawn berikut load DLL.
+    if (-not ('LokanaOleacc' -as [type])) {
+      $oleDll = Join-Path $env:TEMP 'LokanaOleacc-v1.dll'
+      if (Test-Path -LiteralPath $oleDll) {
+        Add-Type -Path $oleDll
+      } else {
+        Add-Type -OutputAssembly $oleDll -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class LokanaOleacc {
@@ -1841,6 +2072,9 @@ public static class LokanaOleacc {
   public static extern int AccessibleObjectFromWindow(IntPtr hwnd, uint dwObjectID, ref Guid riid, [MarshalAs(UnmanagedType.IDispatch)] out object ppvObject);
 }
 '@
+        Add-Type -Path $oleDll
+      }
+    }
     $iid = [Guid]'{00020400-0000-0000-C000-000000000046}'
     $obj = $null
     $hr = [LokanaOleacc]::AccessibleObjectFromWindow($excel7, [uint32]4294967280, [ref]$iid, [ref]$obj)
@@ -1877,8 +2111,8 @@ foreach ($cand in $excel.Workbooks) {
 $stateErrs = @()
 $appState0 = try { [int]$excel.WindowState } catch { $stateErrs += "appState0:$($_.Exception.Message)"; '?' }
 $wbState0 = if ($null -ne $wb) { try { [int]$wb.Windows.Item(1).WindowState } catch { $stateErrs += "wbState0:$($_.Exception.Message)"; '?' } } else { 'target-tidak-ditemukan' }
-try { $excel.WindowState = -4143 } catch { $stateErrs += "appXlNormal:$($_.Exception.Message)" }
-if ($null -ne $wb) { try { $wb.Windows.Item(1).WindowState = -4137 } catch { $stateErrs += "wbXlMaximized:$($_.Exception.Message)" } }
+try { if ($appState0 -ne -4143) { $excel.WindowState = -4143 } } catch { $stateErrs += "appXlNormal:$($_.Exception.Message)" }
+if ($null -ne $wb) { try { if ($wbState0 -ne -4137) { $wb.Windows.Item(1).WindowState = -4137 } } catch { $stateErrs += "wbXlMaximized:$($_.Exception.Message)" } }
 $appState1 = try { [int]$excel.WindowState } catch { $stateErrs += "appState1:$($_.Exception.Message)"; '?' }
 $wbState1 = if ($null -ne $wb) { try { [int]$wb.Windows.Item(1).WindowState } catch { $stateErrs += "wbState1:$($_.Exception.Message)"; '?' } } else { 'target-tidak-ditemukan' }
 $stateErrText = (($stateErrs -join '; ') -replace '[|\r\n]', ' ')
@@ -1893,7 +2127,10 @@ $wbDiag = Get-LokanaWorkbookDiag $excel $wb
 Write-Output ("attach={0} hwndCOM={1} hwndTertempel={2} excel7={3} activate={4} activateErr=[{5}] appWindowState={6}->{7} wbWindowState={8}->{9} windowStateErr=[{10}] {11} {12} attachErr=[{13}]" -f $attach, $hwndCOM, $env:LOKANA_XL_HWND, $env:LOKANA_XL_EXCEL7, $env:LOKANA_XL_ACTIVATE, $actErr, $appState0, $appState1, $wbState0, $wbState1, $stateErrText, $ribbonDiag, $wbDiag, $attachErr)
 "#;
     let script = format!("{}\n{}", RIBBON_PS, body);
-    match excel_com_powershell(
+    // Watchdog/open reassert: timeout lebih pendek (8s)
+    // supaya Excel hung tidak menggantung inflight lama;
+    // open pertama tetap 20s lewat excel_com_open.
+    match excel_com_powershell_timeout(
         &script,
         &[
             ("LOKANA_XL_HWND", expect_hwnd.to_string()),
@@ -1902,6 +2139,7 @@ Write-Output ("attach={0} hwndCOM={1} hwndTertempel={2} excel7={3} activate={4} 
             ("LOKANA_XL_CHILD_H", child_h.to_string()),
             ("LOKANA_XL_ACTIVATE", if activate { "1".into() } else { "0".into() }),
         ],
+        COM_WATCHDOG_TIMEOUT_MS,
     ) {
         Ok(out) => out.trim().to_string(),
         Err(e) => format!("reassert pasca-glue gagal: {e}"),
@@ -1909,7 +2147,7 @@ Write-Output ("attach={0} hwndCOM={1} hwndTertempel={2} excel7={3} activate={4} 
 }
 
 #[tauri::command]
-pub fn xl_excel_embed_open(
+pub async fn xl_excel_embed_open(
     app: AppHandle, id: String, rel: String, rect: EmbedRect,
 ) -> Result<ExcelEmbedStatus, String> {
     let ws = get_workspace(&app, &id, "read")?;
@@ -2146,7 +2384,12 @@ pub fn xl_excel_embed_open(
         // Height pasca-glue next to the measured rects.
         // Reopen sudah reassert+aktivasi di atas; reassert
         // pasca-glue hanya Fresh (aktivasi Excel sekali).
-        if focus_hwnd != 0 && matches!(plan, Plan::Fresh(_)) {
+        if focus_hwnd != 0 && matches!(plan, Plan::Fresh(_))
+            && embed_win::ribbon_health_of(focus_hwnd).0 != RibbonHealth::Full
+        {
+            // Reassert pasca-glue hanya bila ribbon belum
+            // penuh (veto: fresh open sehat = 1 PowerShell,
+            // bukan 2). Watchdog jadi cadangan berikutnya.
             let reassert = excel_com_ribbon_reassert(focus_hwnd, &target_s, true);
             let mut guard = embed_state().lock().unwrap();
             if let Some(st) = guard.as_mut() {
@@ -2232,13 +2475,13 @@ pub fn xl_excel_embed_open(
 }
 
 #[tauri::command]
-pub fn xl_excel_embed_resize(rect: EmbedRect, visible: bool) -> ExcelEmbedStatus {
+pub async fn xl_excel_embed_resize(rect: EmbedRect, visible: bool) -> ExcelEmbedStatus {
     apply_resize(embed_state(), rect, visible);
     embed_status_of(&embed_state().lock().unwrap().clone())
 }
 
 #[tauri::command]
-pub fn xl_excel_embed_hide() -> ExcelEmbedStatus {
+pub async fn xl_excel_embed_hide() -> ExcelEmbedStatus {
     apply_hide(embed_state());
     embed_status_of(&embed_state().lock().unwrap().clone())
 }
@@ -2247,7 +2490,7 @@ pub fn xl_excel_embed_hide() -> ExcelEmbedStatus {
 /// During a COM open this records cancel=detach on the
 /// placeholder; completion leaves the new window normal.
 #[tauri::command]
-pub fn xl_excel_embed_detach(app: AppHandle) -> ExcelEmbedStatus {
+pub async fn xl_excel_embed_detach(app: AppHandle) -> ExcelEmbedStatus {
     let mut guard = embed_state().lock().unwrap();
     if let Some(st) = guard.as_mut() {
         if st.opening {
@@ -2273,7 +2516,7 @@ pub fn xl_excel_embed_detach(app: AppHandle) -> ExcelEmbedStatus {
 /// WM_CLOSEs the new window (save dialog on a normal frame if
 /// it was never glued, on the glued frame otherwise).
 #[tauri::command]
-pub fn xl_excel_embed_close(app: AppHandle) -> ExcelEmbedStatus {
+pub async fn xl_excel_embed_close(app: AppHandle) -> ExcelEmbedStatus {
     let mut guard = embed_state().lock().unwrap();
     if let Some(st) = guard.as_mut() {
         if st.opening {
@@ -2295,7 +2538,7 @@ pub fn xl_excel_embed_close(app: AppHandle) -> ExcelEmbedStatus {
 }
 
 #[tauri::command]
-pub fn xl_excel_embed_status() -> ExcelEmbedStatus {
+pub async fn xl_excel_embed_status() -> ExcelEmbedStatus {
     #[cfg(target_os = "windows")]
     {
         let mut guard = embed_state().lock().unwrap();
@@ -2310,8 +2553,14 @@ pub fn xl_excel_embed_status() -> ExcelEmbedStatus {
 
 /// Screenshot-able rect diagnostics for Detail teknis (v0.3.6, inset/attempts v0.3.7).
 #[tauri::command]
-pub fn xl_excel_embed_diag() -> String {
+pub async fn xl_excel_embed_diag() -> String {
     let guard = embed_state().lock().unwrap();
+    #[cfg(target_os = "windows")]
+    if let Some(st) = &*guard {
+        if !st.diag.is_empty() {
+            return format!("{}\n{}", st.diag, ribbon_watchdog_diag(st.excel_hwnd));
+        }
+    }
     match &*guard {
         Some(st) if !st.diag.is_empty() => st.diag.clone(),
         Some(st) if st.opening => format!("Lokana v{} Excel diag seq={} visible={} (membuka Excel via COM…)", env!("CARGO_PKG_VERSION"), st.gen, st.visible),
