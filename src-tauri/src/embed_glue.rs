@@ -1230,6 +1230,13 @@ pub mod embed_win {
                     env!("CARGO_PKG_VERSION"), seq, now_ms, show,
                 );
             }
+            let (mut style_changes, ex_changes, mut owner_changes, corner_applied) =
+                fight_counts(excel);
+            let (mut swp_count, mut frame_count, mut show_count, churn_secs) =
+                churn_counts(excel);
+            let churn_created = glue_memory().lock().unwrap()
+                .get(&excel).map(|m| m.created)
+                .unwrap_or_else(std::time::Instant::now);
             // Iterasi 2: no ShowWindow(SW_RESTORE) for a maximized
             // Excel — SW_RESTORE activates and can steal focus /
             // churn z-order. Hide it first, then the style strip
@@ -1247,13 +1254,6 @@ pub mod embed_win {
             // ex-style (APPWINDOW) tidak disentuh lagi —
             // deviasi belum A/B terhadap ribbon host h=0.
             // Fight inventory tetap dicatat.
-            let (mut style_changes, ex_changes, mut owner_changes, corner_applied) =
-                fight_counts(excel);
-            let (mut swp_count, mut frame_count, mut show_count, churn_secs) =
-                churn_counts(excel);
-            let churn_created = glue_memory().lock().unwrap()
-                .get(&excel).map(|m| m.created)
-                .unwrap_or_else(std::time::Instant::now);
             let cur = get_long(excel, GWL_STYLE);
             let style_before = cur;
             let want = super::glued_style_ab(cur, orig_of(excel).0, no_owner_ab());
