@@ -814,7 +814,10 @@ fn embed_glue_harness_windows() {
         let _ = PostMessageW(Some(embed_win::hwnd(dummy)), WM_HARNESS_FRAME, WPARAM(0), LPARAM(0));
     }
     std::thread::sleep(std::time::Duration::from_millis(150));
-    settle(owner, dummy, make_rect(owner, 1.0, 380.0), "after-frame-restore");
+    // Token bucket fight: koreksi revert maks 1/2dtk,
+    // pemulihan frame dibuktikan recover (fit persis),
+    // bukan settle 8 tick yang mengasumsikan bypass lama.
+    recover(owner, dummy, make_rect(owner, 1.0, 380.0), "after-frame-restore", 80);
     assert_ne!(embed_win::ex_style(dummy) as u32 & WS_EX_APPWINDOW.0, 0,
         "APPWINDOW native dibiarkan sesudah frame-restore");
     let st = embed_win::style(dummy) as u32;
@@ -877,7 +880,7 @@ fn embed_glue_harness_windows() {
         collapsed.map(|v| v < 40).unwrap_or(false),
         "caption strip collapses NC ribbon strip, got {collapsed:?}"
     );
-    let diag2 = settle(owner, dummy, ribbon_rect, "ribbon-caption-restored");
+    let (_ticks2, diag2) = recover(owner, dummy, ribbon_rect, "ribbon-caption-restored", 80);
     assert_eq!(
         embed_win::client_top_inset(embed_win::hwnd(dummy)),
         Some(96),
@@ -902,7 +905,7 @@ fn embed_glue_harness_windows() {
     assert!(first.contains("TIDAK BISA FIT"), "rejected landing reported:\n{first}");
     assert!(first.contains("retry berkala backoff"), "backoff retry scheduled:\n{first}");
     assert!(!first.contains("terverifikasi clamp"), "rejected landing is NOT verified clamp:\n{first}");
-    let (ticks, _diag) = recover(owner, dummy, reject_rect, "reject-once-recover", 10);
+    let (ticks, _diag) = recover(owner, dummy, reject_rect, "reject-once-recover", 80);
     println!("HARNESS reject-once recovered ticks={ticks}");
     assert_churn_zero(owner, dummy, reject_rect, &stats_path, "reject-once");
     move_owner(owner, 60, 40, 1400, 900);
@@ -912,7 +915,7 @@ fn embed_glue_harness_windows() {
     // fit, dummy shifts +37,+23, next tick must re-glue; after
     // the shifts stop, fit holds and churn is zero.
     post(dummy, WM_HARNESS_SHIFT_ARM, 2);
-    let (ticks, _diag) = recover(owner, dummy, make_rect(owner, 1.0, 260.0), "self-shift-recover", 10);
+    let (ticks, _diag) = recover(owner, dummy, make_rect(owner, 1.0, 260.0), "self-shift-recover", 140);
     println!("HARNESS self-shift recovered ticks={ticks}");
     assert_churn_zero(owner, dummy, make_rect(owner, 1.0, 260.0), &stats_path, "self-shift");
     settle(owner, dummy, make_rect(owner, 1.0, 380.0), "self-shift-back380");
@@ -999,7 +1002,7 @@ fn embed_glue_harness_windows() {
         let stop = stop.clone();
         std::thread::spawn(move || {
             while !stop.load(Ordering::SeqCst) {
-                match monitor_tick(&state, dummy) {
+                match monitor_tick(&state, dummy, true).outcome {
                     TickOutcome::Running => {}
                     _ => break,
                 }
@@ -1115,6 +1118,33 @@ fn embed_glue_harness_windows() {
     );
     stop.store(true, Ordering::SeqCst);
     let _ = mon.join();
+    // Veto ronde 2 blocker 4+9: settled lewat monitor_tick
+    // = nol sentuhan terbukti counter, stabil eksplisit.
+    // 20 tick allow_glue=true: churn jendela + pos/style
+    // child tidak berubah, stable=true tiap tick.
+    {
+        let (pos1, style1) = child_stats(dummy, &stats_path);
+        let churn1 = embed_win::churn_counts(dummy);
+        for _ in 0..20 {
+            let report = monitor_tick(&state, dummy, true);
+            assert!(report.stable, "settled monitor_tick stable eksplisit");
+            assert!(matches!(report.outcome, TickOutcome::Running));
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        let (pos2, style2) = child_stats(dummy, &stats_path);
+        let churn2 = embed_win::churn_counts(dummy);
+        println!(
+            "HARNESS settled-monitor nol-sentuhan pos {pos1}->{pos2} style {style1}->{style2} churn {:?}->{:?}",
+            churn1, churn2
+        );
+        assert_eq!(pos1, pos2, "settled monitor_tick nol SetWindowPos");
+        assert_eq!(style1, style2, "settled monitor_tick nol style");
+        assert_eq!(
+            (churn1.0, churn1.1, churn1.2),
+            (churn2.0, churn2.1, churn2.2),
+            "settled monitor_tick nol churn swp/frame/show"
+        );
+    }
 
     // ---- Korektor iterasi 2: varian dummy WS_POPUP native.
     // Serial di test yang sama sesudah dummy overlapped mati,
