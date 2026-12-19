@@ -9343,12 +9343,18 @@ function xlEmbedEnqueue(job) {
 }
 async function xlEmbedHideInvoke() {
   // Hide pertama selalu invoke (Excel tidak boleh tembus);
-  // hide berulang saat sudah hidden tidak invoke lagi
-  // (audit hang: dulu 2,22x/dtk selama di layanan lain).
-  xlEmbedLastSent = null;
+  // hide berulang saat sudah hidden tidak invoke lagi.
+  // Veto ronde 2: tandai terkirim HANYA sesudah invoke
+  // sukses; gagal = keadaan tidak nyangkut, sync berikut
+  // mencoba lagi.
   if (xlEmbedHiddenSent) return;
-  xlEmbedHiddenSent = true;
-  try { await invoke("xl_excel_embed_hide"); } catch (_) { xlEmbedHiddenSent = false; }
+  try {
+    await invoke("xl_excel_embed_hide");
+    xlEmbedHiddenSent = true;
+    xlEmbedLastSent = null;
+  } catch (_) {
+    xlEmbedHiddenSent = false;
+  }
 }
 function xlEmbedHideNow() {
   return xlEmbedEnqueue(xlEmbedHideInvoke);
@@ -9378,17 +9384,48 @@ function xlEmbedSync(forceHide) {
       if (!window.__xlEmbedded) return;
       const rect = xlEmbedRect();
       if (!xlEmbedRectChanged(xlEmbedLastSent, rect)) return; // diam: tanpa invoke
+      await invoke("xl_excel_embed_resize", { rect, visible });
+      // Veto ronde 2: lastSent hanya sesudah sukses. Lama
+      // ditandai sebelum invoke, invoke gagal = rect sama
+      // tidak pernah dicoba lagi (nyangkut).
       xlEmbedLastSent = rect;
       xlEmbedHiddenSent = false;
-      await invoke("xl_excel_embed_resize", { rect, visible });
     } catch (_) {
-      // Backend unreachable this tick; the 450ms interval retries
-      // with the then-current rect (no dedupe state to poison).
+      xlEmbedLastSent = null;
     } finally {
       queued.resolve();
     }
   });
   return queued.promise;
+}
+// Drag panel throttle (veto ronde 2): pointermove bisa
+// 60-120/dtk; sync di-throttle rAF + interval minimum
+// 50ms dengan trailing call, rect akhir selalu terkirim.
+let xlDragRaf = 0;
+let xlDragLastMs = 0;
+let xlDragTrailing = false;
+function xlEmbedDragSync() {
+  const now = Date.now();
+  const wait = 50 - (now - xlDragLastMs);
+  if (wait > 0) {
+    if (!xlDragTrailing) {
+      xlDragTrailing = true;
+      setTimeout(() => {
+        xlDragTrailing = false;
+        xlEmbedDragSync();
+      }, wait);
+    }
+    return;
+  }
+  if (xlDragRaf) return;
+  xlDragRaf = requestAnimationFrame(() => {
+    xlDragRaf = 0;
+    xlDragLastMs = Date.now();
+    xlEmbedSync(false);
+    if (window.__museLoginOpen) {
+      invoke("muse_login_resize", { rect: museLoginRect() }).catch(() => {});
+    }
+  });
 }
 async function xlEmbedOpen(manual) {
   if (!xlState.wsId || !xlState.rel || xlEmbedBusy) return;
@@ -9467,13 +9504,53 @@ if (window.ResizeObserver) {
 // event — ResizeObserver, window resize, drag panel, dan
 // perubahan DOM modal/popup (MutationObserver, coalesce rAF,
 // dedupe geometry di xlEmbedSync membuat invoke diam = 0).
-if (window.MutationObserver) {
+// Observer modal dipersempit (veto ronde 2): hanya elemen
+// modal dikenal (.picker, #scrim, #xlFilePopup) dengan
+// hidden/class/style + childList langsung, bukan subtree
+// seluruh body yang spam tiap mutasi DOM. Body hanya
+// childList anak langsung untuk menangkap modal baru yang
+// ditambahkan dinamis, lalu elemen barunya diobserve.
+// Sync hanya bila keadaan modal benar-benar berubah.
+function xlEmbedObserveModals() {
+  if (!window.MutationObserver) return null;
   let xlModalRaf = 0;
-  new MutationObserver(() => {
+  let xlModalSig = null;
+  const observed = new WeakSet();
+  const schedule = () => {
     if (xlModalRaf) return;
-    xlModalRaf = requestAnimationFrame(() => { xlModalRaf = 0; xlEmbedSync(false); });
-  }).observe(document.body, { attributes: true, attributeFilter: ["hidden", "class"], subtree: true });
+    xlModalRaf = requestAnimationFrame(() => {
+      xlModalRaf = 0;
+      const sig = xlEmbedModalOpen() ? "modal" : "bebas";
+      if (sig === xlModalSig) return;
+      xlModalSig = sig;
+      xlEmbedSync(false);
+    });
+  };
+  const observer = new MutationObserver((mutations) => {
+    for (const m of mutations) {
+      if (m.type === "childList") observeKnown();
+    }
+    schedule();
+  });
+  function observeKnown() {
+    document.querySelectorAll(".picker, #scrim, #xlFilePopup").forEach((n) => {
+      if (observed.has(n)) return;
+      observed.add(n);
+      observer.observe(n, {
+        attributes: true,
+        attributeFilter: ["hidden", "class", "style"],
+        childList: true,
+        subtree: false,
+      });
+    });
+  }
+  observeKnown();
+  if (document.body) {
+    observer.observe(document.body, { childList: true, subtree: false });
+  }
+  return observer;
 }
+xlEmbedObserveModals();
 try {
   window.__TAURI__.event.listen("xl-excel-embed-closed", () => {
     window.__xlEmbedded = false;
@@ -9501,7 +9578,7 @@ try {
   try{ const w=Number(localStorage.getItem("lokana.agentW")); if(w>=260) panel.style.width=xlPanelClamp(w)+"px"; }catch(_){}
   let drag=null;
   handle.addEventListener("pointerdown",e=>{drag={x:e.clientX,w:panel.getBoundingClientRect().width};handle.setPointerCapture(e.pointerId);e.preventDefault();});
-  handle.addEventListener("pointermove",e=>{if(!drag)return;panel.style.width=xlPanelClamp(drag.w-(e.clientX-drag.x))+"px";if(typeof xlEmbedSync==="function")xlEmbedSync(false);if(window.__museLoginOpen)invoke("muse_login_resize",{rect:museLoginRect()}).catch(()=>{});});
+  handle.addEventListener("pointermove",e=>{if(!drag)return;panel.style.width=xlPanelClamp(drag.w-(e.clientX-drag.x))+"px";if(typeof xlEmbedDragSync==="function")xlEmbedDragSync();});
   handle.addEventListener("pointerup",()=>{if(!drag)return;drag=null;try{localStorage.setItem("lokana.agentW",String(Math.round(panel.getBoundingClientRect().width)));}catch(_){} if(typeof xlEmbedSync==="function")xlEmbedSync(false);});
   window.addEventListener("resize",()=>{const w=panel.getBoundingClientRect().width;if(w>xlPanelMaxW())panel.style.width=xlPanelClamp(w)+"px";if(typeof xlEmbedSync==="function")xlEmbedSync(false);});
 })();

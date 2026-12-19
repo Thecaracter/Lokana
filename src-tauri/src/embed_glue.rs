@@ -428,18 +428,249 @@ pub fn embed_rect_changed(prev: &EmbedRect, next: &EmbedRect) -> bool {
         || (prev.drawer_w - next.drawer_w).abs() > 1.0
 }
 
-/// Interval monitor adaptif (murni): 120ms saat belum stabil
-/// (open/resize/recovery), 500ms sesudah geometri stabil,
-/// 2000ms saat circuit hung terbuka (jangan ganggu Excel).
+/// Interval monitor adaptif (murni, veto ronde 2): 120ms saat
+/// belum stabil (open/resize/recovery), 1000ms sesudah stabil
+/// eksplisit (settled teramati, bukan substring diag; 500ms
+/// lama = 2/dtk dan melanggar maks 1/dtk), 2000ms saat
+/// circuit hung terbuka (jangan ganggu Excel).
 pub fn monitor_sleep_ms(stable: bool, hung_circuit: bool) -> u64 {
     if hung_circuit {
         2000
     } else if stable {
-        500
+        1000
     } else {
         120
     }
 }
+
+/// Diag penuh (EnumChildWindows + EnumWindows dialog + DPI)
+/// maks 1/dtk (veto ronde 2): tick glue lebih rapat memakai
+/// diag murah dari bacaan rect/style saja, tanpa enumerasi.
+pub fn full_diag_due(last_full_ms: Option<u64>, now_ms: u64) -> bool {
+    last_full_ms.map(|t| now_ms.saturating_sub(t) >= 1000).unwrap_or(true)
+}
+
+/// Satu monitor per hwnd (veto ronde 2): hwnd yang sudah
+/// punya monitor tidak di-spawn lagi; hwnd dipakai ulang
+/// Excel baru dilayani monitor lama yang membaca state
+/// terbaru, bukan dua monitor balapan glue/diag.
+pub fn monitor_spawn_decision(already_registered: bool) -> bool {
+    !already_registered
+}
+
+/// Lock poison-recovery (veto ronde 2): thread yang panic
+/// sambil memegang lock tidak boleh membuat semua lock
+/// berikutnya panic selamanya (unwrap). Ambil isi mutex
+/// dari PoisonError; data counter/state tetap dipakai.
+pub fn lock_recover<'a, T>(
+    m: &'a std::sync::Mutex<T>,
+) -> std::sync::MutexGuard<'a, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Guard RAII untuk flag inflight (veto ronde 2): Drop
+/// selalu melepas flag, termasuk saat thread panic
+/// (unwind), jadi inflight tidak nyangkut permanen.
+pub struct BoolGuard<'a>(pub &'a std::sync::atomic::AtomicBool);
+impl Drop for BoolGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Churn jendela geser 60 detik (veto ronde 2): laju per
+/// menit = jumlah event dalam 60dtk terakhir, BUKAN total
+/// kumulatif dibagi umur (yang menyembunyikan churn baru
+/// sesudah idle lama dan melebihkan churn lama).
+pub fn churn_window_count(events_ms: &[u64], now_ms: u64) -> u32 {
+    events_ms
+        .iter()
+        .filter(|&&t| now_ms.saturating_sub(t) < 60_000)
+        .count() as u32
+}
+
+/// Fight gate (veto ronde 2 blocker 1): SEMUA sentuhan
+/// koreksi target sama — rect, style, owner, zoomed,
+/// visibility — masuk token bucket yang sama. Lama style/
+/// owner/vis berubah membuat skip gugur sehingga Excel yang
+/// mengembalikan max/min/owner tiap tick diglue 8,3->2/dtk
+/// selamanya dan fails reset tiap landed_fit sehingga
+/// circuit tidak pernah engage. Sekarang: revert terdeteksi
+/// (keadaan benar teramati -> salah lagi pada target/show
+/// sama) dihitung episode; koreksi revert pertama jalan,
+/// berikutnya maks 1 per 2dtk; revert ke-3 beruntun =
+/// circuit 30dtk berhenti menyentuh + diag "Excel melawan".
+/// Geometri/show transisi baru (resize/drag user, hide/show
+/// layanan) bukan retry dan jalan segera, KECUALI circuit
+/// fight sedang terbuka (berhenti menyentuh mutlak, hide
+/// transisi tetap boleh supaya modal tidak tembus).
+/// Reverts hanya reset sesudah stabil teramati >=5dtk
+/// (fight_reset_due), bukan oleh landed_fit sesaat.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FightDecision {
+    Settled,
+    Allow,
+    SkipBackoff { wait_ms: u64 },
+    SkipCircuit { wait_ms: u64 },
+}
+#[derive(Clone, Copy, Debug)]
+pub struct FightInput {
+    pub has_memory: bool,
+    pub same_target: bool,
+    pub same_show: bool,
+    pub needs_touch: bool,
+    pub hide_transition: bool,
+    /// Sisa tunggu recheck clamp terverifikasi (ms), bila ada.
+    pub verified_clamp_wait_ms: Option<u64>,
+    pub last_observed_ok: bool,
+    pub reverts: u32,
+    pub now_ms: u64,
+    pub next_retry_ms: u64,
+    pub circuit_until_ms: u64,
+}
+pub const FIGHT_CIRCUIT_MS: u64 = 30_000;
+pub const FIGHT_REVERT_LIMIT: u32 = 3;
+pub fn fight_gate(i: &FightInput) -> (FightDecision, u32, u64) {
+    if !i.needs_touch {
+        return (FightDecision::Settled, i.reverts, i.circuit_until_ms);
+    }
+    if i.hide_transition {
+        return (FightDecision::Allow, i.reverts, i.circuit_until_ms);
+    }
+    if let Some(wait) = i.verified_clamp_wait_ms {
+        if wait > 0 {
+            return (FightDecision::SkipBackoff { wait_ms: wait }, i.reverts, i.circuit_until_ms);
+        }
+    }
+    let episode = i.has_memory && i.same_target && i.same_show && i.last_observed_ok;
+    let reverts = i.reverts + episode as u32;
+    if episode && reverts >= FIGHT_REVERT_LIMIT {
+        return (
+            FightDecision::SkipCircuit { wait_ms: FIGHT_CIRCUIT_MS },
+            reverts,
+            i.now_ms + FIGHT_CIRCUIT_MS,
+        );
+    }
+    if i.circuit_until_ms > i.now_ms {
+        return (
+            FightDecision::SkipCircuit { wait_ms: i.circuit_until_ms - i.now_ms },
+            reverts,
+            i.circuit_until_ms,
+        );
+    }
+    if !i.has_memory || !i.same_target || !i.same_show {
+        return (FightDecision::Allow, reverts, 0);
+    }
+    if i.now_ms < i.next_retry_ms {
+        return (
+            FightDecision::SkipBackoff { wait_ms: i.next_retry_ms - i.now_ms },
+            reverts,
+            0,
+        );
+    }
+    (FightDecision::Allow, reverts, 0)
+}
+/// Reverts/fails fight hanya reset sesudah keadaan settled
+/// teramati terus-menerus >=5dtk. Settled sesaat sesudah
+/// koreksi (Excel belum sempat revert) tidak mereset.
+pub fn fight_reset_due(settled_since_ms: Option<u64>, now_ms: u64) -> bool {
+    settled_since_ms
+        .map(|t| now_ms.saturating_sub(t) >= 5_000)
+        .unwrap_or(false)
+}
+
+/// Recovery watchdog hung (veto ronde 2 blocker 8): hung
+/// circuit bukan BERHENTI permanen. Sesudah cooldown, bila
+/// Excel responsif lagi watchdog hidup lagi TANPA reset
+/// budget attempts (show/open tetap satu-satunya reset
+/// budget); bila masih hung, cooldown diperpanjang.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum HungRecovery {
+    NotStopped,
+    WaitCooldown,
+    Recovered,
+    ExtendCooldown,
+}
+pub const HUNG_RECOVERY_COOLDOWN_MS: u64 = 30_000;
+pub fn hung_recovery_decision(
+    hung_stopped: bool,
+    recover_after_ms: u64,
+    now_ms: u64,
+    is_hung_now: bool,
+) -> HungRecovery {
+    if !hung_stopped {
+        return HungRecovery::NotStopped;
+    }
+    if now_ms < recover_after_ms {
+        return HungRecovery::WaitCooldown;
+    }
+    if is_hung_now {
+        HungRecovery::ExtendCooldown
+    } else {
+        HungRecovery::Recovered
+    }
+}
+
+/// RPC rejected (veto ronde 2 blocker 8): Excel menolak
+/// panggilan COM (modal/dialog/sibuk, RPC_E_CALL_REJECTED
+/// 0x80010001 = -2147418111). Attempt berikutnya menembak
+/// COM yang sama hanya memperparah; watchdog berhenti/
+/// backoff panjang + diag jujur.
+pub fn com_rpc_rejected(result: &str) -> bool {
+    result.contains("0x80010001")
+        || result.contains("-2147418111")
+        || result.contains("RPC_E_CALL_REJECTED")
+        || result.to_lowercase().contains("call was rejected by callee")
+        || result.to_lowercase().contains("panggilan ditolak")
+}
+
+/// Alasan watchdog berhenti spawn (murni): timeout, RPC
+/// rejected, atau COM sehat tapi child tetap 0.
+pub fn watchdog_stop_reason(
+    result: &str,
+    health: RibbonHealth,
+) -> Option<&'static str> {
+    if result.contains("COM Excel timeout") {
+        Some("COM timeout (Excel hung/dialog)")
+    } else if com_rpc_rejected(result) {
+        Some("RPC_E_CALL_REJECTED (Excel menolak panggilan COM)")
+    } else if watchdog_should_stop(result, health) {
+        Some("COM ribbon sehat tapi child MsoCommandBar tetap h=0")
+    } else {
+        None
+    }
+}
+
+/// Cache DLL Oleacc (veto ronde 2 blocker 6): nama file
+/// membawa hash konten sumber, compile ke file temp unik
+/// lalu rename, load gagal = hapus + compile ulang SEKALI.
+/// DLL parsial/stale/pre-plant dengan nama prediktabel lama
+/// tidak pernah dimuat buta.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DllCacheAction {
+    Load,
+    CompileTempRenameThenLoad,
+    DeleteRecompileOnceThenLoad,
+    GiveUpFallback,
+}
+pub fn dll_cache_decision(
+    exists: bool,
+    load_ok: Option<bool>,
+    already_recompiled: bool,
+) -> DllCacheAction {
+    match (exists, load_ok, already_recompiled) {
+        (false, _, _) => DllCacheAction::CompileTempRenameThenLoad,
+        (true, None, _) => DllCacheAction::Load,
+        (true, Some(true), _) => DllCacheAction::Load,
+        (true, Some(false), false) => DllCacheAction::DeleteRecompileOnceThenLoad,
+        (true, Some(false), true) => DllCacheAction::GiveUpFallback,
+    }
+}
+pub fn oleacc_dll_name(content_hash_hex: &str) -> String {
+    let short: String = content_hash_hex.chars().take(16).collect();
+    format!("LokanaOleacc-{short}.dll")
+}
+
 
 /// Token bucket retry glue target sama (murni, veto
 /// korektor): retry SetWindowPos untuk target yang sama
@@ -846,10 +1077,10 @@ pub mod embed_win {
         ORIG.get_or_init(|| Mutex::new(HashMap::new()))
     }
     pub fn set_orig(raw: isize, orig_style: isize, orig_ex: isize) {
-        orig_map().lock().unwrap().insert(raw, (orig_style, orig_ex));
+        orig_map().lock().unwrap_or_else(|e| e.into_inner()).insert(raw, (orig_style, orig_ex));
     }
     pub fn orig_of(raw: isize) -> (isize, isize) {
-        orig_map().lock().unwrap().get(&raw).copied().unwrap_or((0, 0))
+        orig_map().lock().unwrap_or_else(|e| e.into_inner()).get(&raw).copied().unwrap_or((0, 0))
     }
 
     /// PID proses pemilik jendela Excel tertempel (diag:
@@ -906,7 +1137,7 @@ pub mod embed_win {
         let cache = CACHE.get_or_init(|| {
             Mutex::new((std::time::Instant::now() - std::time::Duration::from_secs(10), 0))
         });
-        let mut guard = cache.lock().unwrap();
+        let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
         if guard.0.elapsed() >= std::time::Duration::from_secs(2) {
             *guard = (std::time::Instant::now(), count_now());
         }
@@ -958,7 +1189,7 @@ pub mod embed_win {
     /// rechecked every CLAMP_RECHECK_MS in case the minimum
     /// clears while the target is unchanged. A window that moved
     /// away from the remembered rect always retries immediately.
-    #[derive(Clone, Copy)]
+    #[derive(Clone)]
     struct GlueMemory {
         target: (i32, i32, i32, i32),
         win: (i32, i32, i32, i32),
@@ -979,7 +1210,59 @@ pub mod embed_win {
         swp_count: u32,
         frame_count: u32,
         show_count: u32,
+        hide_count: u32,
         created: std::time::Instant,
+        // Veto ronde 2: fight gate + churn jendela geser +
+        // throttle diag penuh. events = (waktu, jenis) jenis
+        // 0 style 1 owner 2 swp 3 frame 4 show/hide; diprune
+        // >60dtk tiap sentuhan/diag.
+        reverts: u32,
+        last_observed_ok: bool,
+        circuit_until: Option<std::time::Instant>,
+        settled_since: Option<std::time::Instant>,
+        events: Vec<(std::time::Instant, u8)>,
+        last_full_diag: Option<std::time::Instant>,
+        last_health: Option<(super::RibbonHealth, Option<(i32, i32, bool)>)>,
+        diag_full_current: bool,
+    }
+    impl GlueMemory {
+        fn fresh(target: (i32, i32, i32, i32), win: (i32, i32, i32, i32), show: bool) -> Self {
+            GlueMemory {
+                target, win, show, verified: false, fails: 0,
+                next_retry: std::time::Instant::now(),
+                style_changes: 0, ex_changes: 0, owner_changes: 0,
+                corner_applied: false, swp_count: 0, frame_count: 0,
+                show_count: 0, hide_count: 0,
+                created: std::time::Instant::now(),
+                reverts: 0, last_observed_ok: false, circuit_until: None,
+                settled_since: None, events: Vec::new(),
+                last_full_diag: None, last_health: None, diag_full_current: false,
+            }
+        }
+        fn record(&mut self, kind: u8) {
+            let now = std::time::Instant::now();
+            self.events.retain(|(t, _)| now.duration_since(*t).as_secs() < 60);
+            self.events.push((now, kind));
+        }
+        fn window_count(&self, kind: u8) -> u32 {
+            let now = std::time::Instant::now();
+            self.events.iter()
+                .filter(|(t, k)| *k == kind && now.duration_since(*t).as_millis() < 60_000)
+                .count() as u32
+        }
+    }
+    /// Serializer glue tunggal (veto ronde 2 blocker 2):
+    /// semua sentuhan Win32 cross-process ke Excel (glue,
+    /// show, restore, close) serial lewat mutex khusus ini,
+    /// di LUAR lock state. Dua glue konkuren tidak lagi
+    /// balapan SetWindowPos/style/owner dan counter
+    /// read-modify-write tidak hilang. Poison-recovery.
+    pub fn glue_serializer() -> &'static Mutex<()> {
+        static SER: OnceLock<Mutex<()>> = OnceLock::new();
+        SER.get_or_init(|| Mutex::new(()))
+    }
+    pub fn lock_serializer() -> std::sync::MutexGuard<'static, ()> {
+        super::lock_recover(glue_serializer())
     }
     const CLAMP_RECHECK_MS: u64 = 5000;
     fn backoff_ms(fails: u32) -> u64 {
@@ -1032,6 +1315,26 @@ pub mod embed_win {
                 &rect, origin.x, origin.y,
                 client.right - client.left, client.bottom - client.top,
             );
+            // Veto ronde 2: clamp minimum terverifikasi =
+            // settled selama masa recheck (rect tidak akan
+            // pernah persis pane; lama monitor glue+diag
+            // selamanya karena clamp tak pernah settled).
+            let clamp_settled = {
+                let mem = super::lock_recover(glue_memory());
+                match (mem.get(&excel), window_rect(ex)) {
+                    (Some(m), Some(win)) => {
+                        m.verified
+                            && m.target == (target.x, target.y, target.w, target.h)
+                            && m.win == rect_tuple(&win)
+                            && m.show == show
+                            && std::time::Instant::now() < m.next_retry
+                    }
+                    _ => false,
+                }
+            };
+            if clamp_settled {
+                return true;
+            }
             match visible_bounds(ex) {
                 Some((b, _)) => {
                     b.left == target.x && b.top == target.y
@@ -1088,21 +1391,57 @@ pub mod embed_win {
         MEM.get_or_init(|| Mutex::new(HashMap::new()))
     }
     pub fn forget(raw: isize) {
-        glue_memory().lock().unwrap().remove(&raw);
-        orig_map().lock().unwrap().remove(&raw);
+        glue_memory().lock().unwrap_or_else(|e| e.into_inner()).remove(&raw);
+        orig_map().lock().unwrap_or_else(|e| e.into_inner()).remove(&raw);
     }
+    /// (swp, frame, show+hide) dalam jendela geser 60dtk
+    /// terakhir + umur memory detik (veto ronde 2 blocker 7).
     pub fn churn_counts(raw: isize) -> (u32, u32, u32, u64) {
-        glue_memory()
-            .lock()
-            .unwrap()
+        super::lock_recover(glue_memory())
             .get(&raw)
-            .map(|m| (m.swp_count, m.frame_count, m.show_count, m.created.elapsed().as_secs()))
+            .map(|m| (m.window_count(2), m.window_count(3), m.window_count(4), m.created.elapsed().as_secs()))
             .unwrap_or((0, 0, 0, 0))
     }
+    /// Catat settled teramati (monitor): settled_since
+    /// berjalan; reverts/fails/circuit reset hanya sesudah
+    /// stabil >=5dtk (fight_reset_due). Serializer diambil
+    /// supaya tidak balapan update memory glue konkuren.
+    pub fn note_settled(raw: isize) {
+        let _ser = lock_serializer();
+        let now = std::time::Instant::now();
+        let mut mem = super::lock_recover(glue_memory());
+        if let Some(m) = mem.get_mut(&raw) {
+            if m.settled_since.is_none() {
+                m.settled_since = Some(now);
+            }
+            m.last_observed_ok = true;
+            let since_ms = m.settled_since
+                .map(|t| now.duration_since(t).as_millis() as u64);
+            // fight_reset_due memakai selisih; settled_since
+            // sebagai epoch relatif: due bila durasi >=5dtk.
+            if since_ms.map(|d| d >= 5_000).unwrap_or(false) {
+                m.reverts = 0;
+                m.fails = 0;
+                m.circuit_until = None;
+            }
+        }
+    }
+    /// Diag penuh terakhir sudah basi? Monitor settled
+    /// me-refresh diag penuh maks 1/dtk supaya Detail teknis
+    /// tetap lengkap tanpa EnumChild tiap tick.
+    pub fn diag_refresh_due(raw: isize) -> bool {
+        // Sekali sesudah diag murah, bukan tiap detik idle:
+        // diag penuh yang sudah current tidak di-refresh.
+        super::lock_recover(glue_memory())
+            .get(&raw)
+            .map(|m| !m.diag_full_current
+                && m.last_full_diag
+                    .map(|t| t.elapsed().as_millis() >= 1000)
+                    .unwrap_or(true))
+            .unwrap_or(false)
+    }
     pub fn fight_counts(raw: isize) -> (u32, u32, u32, bool) {
-        glue_memory()
-            .lock()
-            .unwrap()
+        glue_memory().lock().unwrap_or_else(|e| e.into_inner())
             .get(&raw)
             .map(|m| (m.style_changes, m.ex_changes, m.owner_changes, m.corner_applied))
             .unwrap_or((0, 0, 0, false))
@@ -1184,25 +1523,17 @@ pub mod embed_win {
         seq: u64,
         force: bool,
     ) -> String {
+        // Serializer tunggal (veto ronde 2 blocker 2): seluruh
+        // glue serial, di luar lock state pemanggil. Counter
+        // memory tidak balapan read-modify-write.
+        let _serializer = lock_serializer();
         unsafe {
             let ex = hwnd(excel);
-            // Focus guard (iterasi 2): glue must never steal
-            // focus. Un-maximizing via style strip + SetWindowPos
-            // activated Excel in the CI harness even with
-            // SWP_NOACTIVATE, so remember the foreground window
-            // and hand focus back if glue took it. Explicit
-            // focus() after open/reopen is unaffected (it runs
-            // after glue), and a user click on Excel lands
-            // before a tick, so fg_before is Excel then.
             let fg_before = GetForegroundWindow().0 as isize;
             let now_ms = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_millis())
+                .map(|d| d.as_millis() as u64)
                 .unwrap_or(0);
-            // B4: never guess the mapping. A failed client rect /
-            // origin or a missing JS viewport is a visible error
-            // in Detail teknis, not a devicePixelRatio fallback
-            // (which already lied once at 125%).
             let mut origin = POINT { x: 0, y: 0 };
             let origin_ok = ClientToScreen(hwnd(owner), &mut origin).as_bool();
             let mut client = RECT::default();
@@ -1215,311 +1546,336 @@ pub mod embed_win {
                     env!("CARGO_PKG_VERSION"), seq, now_ms, show, origin_ok, have_client, rect.vw, rect.vh,
                 );
             }
-            // Circuit breaker hung (audit v0.3.12): Excel Not
-            // Responding tidak boleh disentuh glue sama sekali
-            // — SetWindowPos/SetWindowLong mengirim pesan
-            // sinkron (WM_WINDOWPOSCHANGING/WM_STYLECHANGING)
-            // ke thread Excel yang hung dan memblokir thread
-            // ini sambil memegang lock embed_state, sehingga
-            // hide/resize/diag ikut macet (Lokana berat).
-            // Hide (show=false) tetap jalan: menyembunyikan
-            // Excel hung saat modal/pindah layanan wajib bisa.
             if show && is_hung(excel) {
                 return format!(
                     "Lokana v{} Excel diag seq={} t={} visible={}\nExcel NOT RESPONDING (IsHungAppWindow=1): glue BERHENTI menyentuh Excel (tanpa SetWindowPos/style/COM) sampai Excel responsif lagi. Tunggu Excel selesai, atau tutup Excel dari Task Manager bila macet total; kirim screenshot Detail teknis ini.\nfit: TIDAK TERVERIFIKASI (Excel hung, rect tidak disentuh)",
                     env!("CARGO_PKG_VERSION"), seq, now_ms, show,
                 );
             }
-            let (mut style_changes, ex_changes, mut owner_changes, corner_applied) =
-                fight_counts(excel);
-            let (mut swp_count, mut frame_count, mut show_count, churn_secs) =
-                churn_counts(excel);
-            let churn_created = glue_memory().lock().unwrap()
-                .get(&excel).map(|m| m.created)
-                .unwrap_or_else(std::time::Instant::now);
-            // Iterasi 2: no ShowWindow(SW_RESTORE) for a maximized
-            // Excel — SW_RESTORE activates and can steal focus /
-            // churn z-order. Hide it first, then the style strip
-            // removes WS_MAXIMIZE and the SWP_NOACTIVATE show to
-            // the pane un-maximizes it; stripping a VISIBLE
-            // maximized window activated it in the harness even
-            // with SWP_NOACTIVATE (flaky focus steal). The focus
-            // guard at the end is the second line of defence.
-            if show && IsZoomed(ex).as_bool() {
-                let _ = ShowWindow(ex, SW_HIDE);
-                show_count += 1;
-            }
-            // Style native persis (lihat header): hanya
-            // maximize/minimize dicabut, WS_POPUP/caption/
-            // ex-style (APPWINDOW) tidak disentuh lagi —
-            // deviasi belum A/B terhadap ribbon host h=0.
-            // Fight inventory tetap dicatat.
-            let cur = get_long(excel, GWL_STYLE);
-            let style_before = cur;
-            let want = super::glued_style_ab(cur, orig_of(excel).0, no_owner_ab());
-            let style_changed = want != cur;
-            if style_changed {
-                set_long(excel, GWL_STYLE, want);
-                style_changes += 1;
-            }
-            let ex_changed = false;
-            // B6: set owner only when it changes; re-setting
-            // GWLP_HWNDPARENT every 120ms churns z-order.
-            // A/B no-owner: jangan transfer ownership sama
-            // sekali (default tetap owner Lokana).
-            let owner_changed = !no_owner_ab()
-                && get_long(excel, GWLP_HWNDPARENT) != owner;
-            if owner_changed {
-                set_long(excel, GWLP_HWNDPARENT, owner);
-                owner_changes += 1;
-            }
+            // --- Baca keadaan SEBELUM menyentuh apa pun ---
+            // (veto ronde 2 blocker 1: lama style/owner/zoom
+            // disentuh dulu, baru skip rect dinilai, sehingga
+            // fight style/owner/vis melewati token bucket).
             let client_w = client.right - client.left;
             let client_h = client.bottom - client.top;
-            // Authoritative pane: exactly the WA service pane
-            // (lib.rs service_bounds: x=SIDEBAR_W 76, y=TOPBAR_H
-            // 44, to window right/bottom) minus the occupied
-            // drawer strip. JS panel.left/top/w/h never decide.
+            // Authoritative pane: WA service pane minus drawer strip.
             let target = pane_target(&rect, origin.x, origin.y, client_w, client_h);
             let (x, y, w, h) = (target.x, target.y, target.w, target.h);
+            let cur_style = get_long(excel, GWL_STYLE);
+            let style_before = cur_style;
+            let want_style = super::glued_style_ab(cur_style, orig_of(excel).0, no_owner_ab());
+            let style_changed = want_style != cur_style;
+            let owner_changed = !no_owner_ab()
+                && get_long(excel, GWLP_HWNDPARENT) != owner;
+            let vis_now = IsWindowVisible(ex).as_bool();
+            let vis_changed = vis_now != show;
+            let zoomed = show && IsZoomed(ex).as_bool();
             let vis0 = visible_bounds(ex);
             let fits = |b: &RECT| {
                 b.left == x && b.top == y && b.right - b.left == w && b.bottom - b.top == h
             };
             let same_rect = vis0.map(|(b, _)| fits(&b)).unwrap_or(false);
             let win0 = window_rect(ex);
-            // Measured insets for diagnostics even on a skipped
-            // tick — never report a fake inset=0 (iterasi 2).
             let measured_insets = match (win0, vis0) {
                 (Some(win), Some((vis, _))) => frame_insets(rect_tuple(&win), rect_tuple(&vis)),
                 _ => None,
             };
-            let mem = glue_memory().lock().unwrap().get(&excel).copied();
-            let mem_matches = match (mem, win0) {
-                (Some(m), Some(win)) => {
-                    m.target == (x, y, w, h) && m.win == rect_tuple(&win) && m.show == show
-                }
+            let mem: Option<GlueMemory> =
+                super::lock_recover(glue_memory()).get(&excel).cloned();
+            let same_target = mem.as_ref()
+                .map(|m| m.target == (x, y, w, h)).unwrap_or(false);
+            let same_show = mem.as_ref().map(|m| m.show == show).unwrap_or(false);
+            let mem_matches_win = match (&mem, win0) {
+                (Some(m), Some(win)) => m.win == rect_tuple(&win),
                 _ => false,
             };
-            // Verified landing (fit or verified clamp): suppress
-            // re-glue. A verified clamp still rechecks slowly.
-            let verified_settled = mem_matches
-                && mem.map(|m| m.verified).unwrap_or(false)
-                && (same_rect
-                    || std::time::Instant::now()
-                        < mem.map(|m| m.next_retry).unwrap_or_else(std::time::Instant::now));
-            // Unverified miss: backoff, unless forced, the target
-            // changed, or the window moved away from where glue
-            // left it (Excel shifted itself -> retry now).
-            let backoff_wait_ms = match mem {
-                Some(m)
-                    if mem_matches
-                        && !m.verified
-                        && !force
-                        && std::time::Instant::now() < m.next_retry =>
+            let now = std::time::Instant::now();
+            let remaining_ms = |t: std::time::Instant| -> u64 {
+                t.saturating_duration_since(now).as_millis() as u64
+            };
+            let verified_clamp_wait = match &mem {
+                Some(m) if m.verified && same_target && same_show
+                    && mem_matches_win && !same_rect && show
+                    && now < m.next_retry =>
                 {
-                    Some(
-                        m.next_retry
-                            .saturating_duration_since(std::time::Instant::now())
-                            .as_millis() as u64,
-                    )
+                    Some(remaining_ms(m.next_retry))
                 }
                 _ => None,
             };
-            let vis_changed = IsWindowVisible(ex).as_bool() != show;
+            let needs_touch = if show {
+                style_changed || owner_changed || vis_changed || zoomed || !same_rect
+            } else {
+                vis_changed
+            };
+            let hide_transition = !show && vis_changed
+                && mem.as_ref().map(|m| m.show).unwrap_or(true);
+            let (decision, new_reverts, new_circuit_until_ms) = super::fight_gate(
+                &super::FightInput {
+                    has_memory: mem.is_some(),
+                    same_target,
+                    same_show,
+                    needs_touch,
+                    hide_transition,
+                    verified_clamp_wait_ms: verified_clamp_wait,
+                    last_observed_ok: mem.as_ref()
+                        .map(|m| m.last_observed_ok).unwrap_or(false),
+                    reverts: mem.as_ref().map(|m| m.reverts).unwrap_or(0),
+                    now_ms,
+                    next_retry_ms: mem.as_ref()
+                        .map(|m| now_ms + remaining_ms(m.next_retry))
+                        .unwrap_or(0),
+                    circuit_until_ms: mem.as_ref()
+                        .and_then(|m| m.circuit_until)
+                        .map(|t| now_ms + remaining_ms(t))
+                        .unwrap_or(0),
+                },
+            );
+            // Memory kerja: clone lama atau fresh; semua update
+            // counter/fight ditulis balik sekali di bawah.
+            let mut m = mem.clone().unwrap_or_else(|| {
+                GlueMemory::fresh(
+                    (x, y, w, h),
+                    win0.map(|r| rect_tuple(&r)).unwrap_or((0, 0, 0, 0)),
+                    show,
+                )
+            });
             let mut attempts = 0u32;
             let mut insets_used = measured_insets.unwrap_or((0, 0, 0, 0));
-            let mut verified_clamp = false;
+            let mut verified_clamp = verified_clamp_wait.is_some();
             let mut retry_note = String::new();
-            if let Some(wait) = backoff_wait_ms {
-                if !style_changed && !ex_changed && !vis_changed {
-                    retry_note = format!(
-                        "retry berkala backoff: percobaan berikutnya ~{}ms lagi (gagal ke-{}), tidak dikunci permanen",
-                        wait,
-                        mem.map(|m| m.fails).unwrap_or(0)
-                    );
+            let mut touched = false;
+            match decision {
+                super::FightDecision::Settled => {
+                    // Nol sentuhan. Stabil >=5dtk mereset fight.
+                    if m.settled_since.is_none() {
+                        m.settled_since = Some(now);
+                    }
+                    let stable_ms = m.settled_since
+                        .map(|t| now.duration_since(t).as_millis() as u64)
+                        .unwrap_or(0);
+                    if stable_ms >= 5_000 {
+                        m.reverts = 0;
+                        m.fails = 0;
+                        m.circuit_until = None;
+                    }
+                    m.target = (x, y, w, h);
+                    if let Some(win) = win0 { m.win = rect_tuple(&win); }
+                    m.show = show;
+                    m.verified = same_rect || verified_clamp;
+                    m.last_observed_ok = true;
                 }
-            }
-            let skip = (same_rect || verified_settled || !retry_note.is_empty())
-                && !style_changed
-                && !ex_changed
-                && !owner_changed
-                && !vis_changed;
-            if !skip {
-                // SWP_NOACTIVATE always. Z-order: only a show
-                // transition raises Excel (HWND_TOP) — a hidden
-                // owned window can sit below its owner after the
-                // owner was activated, and NOZORDER show left it
-                // there in the harness. Style-only transitions
-                // (un-maximize) keep SWP_NOZORDER: HWND_TOP there
-                // helped activate Excel and steal focus (B6).
-                let raise = vis_changed && show;
-                let mut flags = SWP_NOACTIVATE
-                    | if raise {
-                        SET_WINDOW_POS_FLAGS(0)
-                    } else {
-                        SWP_NOZORDER
+                super::FightDecision::SkipBackoff { wait_ms }
+                | super::FightDecision::SkipCircuit { wait_ms } => {
+                    // Token bucket / circuit: TIDAK menyentuh
+                    // style/owner/zoom/vis/rect sama sekali.
+                    let circuit = matches!(
+                        decision, super::FightDecision::SkipCircuit { .. });
+                    m.reverts = new_reverts;
+                    if new_circuit_until_ms > now_ms {
+                        m.circuit_until = Some(
+                            now + std::time::Duration::from_millis(
+                                new_circuit_until_ms - now_ms));
                     }
-                    | if show {
-                        SWP_SHOWWINDOW
-                    } else {
-                        SWP_HIDEWINDOW
-                    };
-                if style_changed {
-                    flags |= SWP_FRAMECHANGED;
-                    // DWM corner preference TIDAK disentuh lagi
-                    // (deviasi donotround belum A/B; sudut
-                    // membulat native lebih jujur daripada
-                    // variabel tambahan di host ribbon).
-                }
-                // Insets from the SETTLED pre-move bounds. After a
-                // style strip the frame recalculates on the first
-                // SetWindowPos, so a retry with fresh insets
-                // follows if visible bounds still miss and the
-                // re-measured insets are plausible (not stale DWM).
-                let mut insets = measured_insets.unwrap_or((0, 0, 0, 0));
-                // Miss fully explained by a minimum tracking size:
-                // position applied exactly, size clamped UP in
-                // exactly the dimensions that miss, the other
-                // dimension fits. Anything else (shifted origin,
-                // smaller than target, rejected move) is NOT a
-                // verified clamp and must retry on backoff.
-                let clamp_explained = |b: &RECT| {
-                    b.left == x
-                        && b.top == y
-                        && b.right - b.left >= w
-                        && b.bottom - b.top >= h
-                        && (b.right - b.left > w || b.bottom - b.top > h)
-                };
-                let mut prev_win: Option<(i32, i32, i32, i32)> = None;
-                let mut landed_fit = false;
-                // Maks 2 SetWindowPos per glue (audit hang:
-                // loop 4x + FRAMECHANGED tiap attempt membanjiri
-                // thread Excel; koreksi inset/konfirmasi clamp
-                // cukup 1 retry, sisanya tick backoff berikut).
-                for attempt in 0..2 {
-                    attempts = attempt + 1;
-                    insets_used = insets;
-                    let (wx, wy, ww, wh) = compensated_window_rect(&target, insets);
-                    let insert_after = if raise { Some(HWND_TOP) } else { None };
-                    let _ = SetWindowPos(ex, insert_after, wx, wy, ww, wh, flags);
-                    swp_count += 1;
-                    if flags & SWP_FRAMECHANGED != SET_WINDOW_POS_FLAGS(0) {
-                        frame_count += 1;
-                    }
-                    if vis_changed {
-                        show_count += 1;
-                    }
-                    // FRAMECHANGED hanya bila style berubah
-                    // (sudah di flags awal); retry koreksi inset
-                    // TIDAK menambah FRAMECHANGED berulang.
-                    let Some((after, _)) = visible_bounds(ex) else {
-                        break;
-                    };
-                    if fits(&after) {
-                        landed_fit = true;
-                        break;
-                    }
-                    let Some(win) = window_rect(ex) else { break };
-                    let win_t = rect_tuple(&win);
-                    if clamp_explained(&after) {
-                        if prev_win == Some(win_t) {
-                            // Same clamped rect twice: verified.
-                            verified_clamp = true;
-                            break;
-                        }
-                        // One confirming repeat of the identical
-                        // request proves the clamp is stable.
-                        prev_win = Some(win_t);
-                        continue;
-                    }
-                    match frame_insets(win_t, rect_tuple(&after)) {
-                        Some(fresh) if fresh != insets => insets = fresh,
-                        _ => break,
-                    }
-                }
-                if let Some(win) = window_rect(ex) {
-                    let now = std::time::Instant::now();
-                    let (verified, fails, next_retry) = if landed_fit {
-                        (true, 0, now)
+                    m.last_observed_ok = false;
+                    m.settled_since = None;
+                    retry_note = if circuit {
+                        format!(
+                            "Excel melawan: revert ke-{} beruntun, circuit breaker {}ms lagi — Lokana BERHENTI menyentuh Excel (tanpa SetWindowPos/style/owner/show) sampai circuit habis; kirim screenshot Detail teknis ini",
+                            m.reverts, wait_ms)
                     } else if verified_clamp {
-                        (
-                            true,
-                            0,
-                            now + std::time::Duration::from_millis(CLAMP_RECHECK_MS),
-                        )
+                        format!(
+                            "retry berkala backoff: clamp terverifikasi, recheck ~{}ms lagi, tidak dikunci permanen",
+                            wait_ms)
                     } else {
-                        let fails = mem.map(|m| m.fails).unwrap_or(0) + 1;
-                        retry_note = format!(
-                            "retry berkala backoff: percobaan berikutnya ~{}ms lagi (gagal ke-{}), tidak dikunci permanen",
-                            backoff_ms(fails),
-                            fails
-                        );
-                        (
-                            false,
-                            fails,
-                            now + std::time::Duration::from_millis(backoff_ms(fails)),
-                        )
+                        format!(
+                            "retry berkala backoff: percobaan berikutnya ~{}ms lagi (revert ke-{}, gagal ke-{}), tidak dikunci permanen",
+                            wait_ms, m.reverts, m.fails)
                     };
-                    glue_memory().lock().unwrap().insert(
-                        excel,
-                        GlueMemory {
-                            target: (x, y, w, h),
-                            win: rect_tuple(&win),
-                            show,
-                            verified,
-                            fails,
-                            next_retry,
-                            style_changes,
-                            ex_changes,
-                            owner_changes,
-                            corner_applied,
-                            swp_count,
-                            frame_count,
-                            show_count,
-                            created: churn_created,
-                        },
-                    );
                 }
-            } else if same_rect {
-                // Fit already proven by measurement this tick:
-                // refresh verified memory so a later external
-                // shift is detected against a known-good rect.
-                if let Some(win) = win0 {
-                    glue_memory().lock().unwrap().insert(
-                        excel,
-                        GlueMemory {
-                            target: (x, y, w, h),
-                            win: rect_tuple(&win),
-                            show,
-                            verified: true,
-                            fails: 0,
-                            next_retry: std::time::Instant::now(),
-                            style_changes,
-                            ex_changes,
-                            owner_changes,
-                            corner_applied,
-                            swp_count,
-                            frame_count,
-                            show_count,
-                            created: churn_created,
-                        },
-                    );
+                super::FightDecision::Allow => {
+                    touched = true;
+                    m.reverts = new_reverts;
+                    m.circuit_until = None;
+                    m.settled_since = None;
+                    // Zoomed: hide dulu (tanpa SW_RESTORE),
+                    // style strip + SWP show meng-unmaximize.
+                    let mut show_counted = false;
+                    if zoomed {
+                        let _ = ShowWindow(ex, SW_HIDE);
+                        m.hide_count += 1;
+                        m.record(4);
+                    }
+                    if style_changed {
+                        set_long(excel, GWL_STYLE, want_style);
+                        m.style_changes += 1;
+                        m.record(0);
+                    }
+                    if owner_changed {
+                        set_long(excel, GWLP_HWNDPARENT, owner);
+                        m.owner_changes += 1;
+                        m.record(1);
+                    }
+                    let need_swp = vis_changed || zoomed || style_changed
+                        || (show && !same_rect);
+                    let mut landed_fit = same_rect;
+                    verified_clamp = false;
+                    if need_swp {
+                        // Show/hide dihitung SEKALI per transisi
+                        // nyata (veto ronde 2 blocker 7: lama
+                        // dihitung tiap attempt SWP = dobel, dan
+                        // hide tidak konsisten terhitung).
+                        if vis_changed || zoomed {
+                            if show { m.show_count += 1; } else { m.hide_count += 1; }
+                            m.record(4);
+                            show_counted = true;
+                        }
+                        let _ = show_counted;
+                        let raise = vis_changed && show;
+                        let mut flags = SWP_NOACTIVATE
+                            | if raise { SET_WINDOW_POS_FLAGS(0) } else { SWP_NOZORDER }
+                            | if show { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
+                        if style_changed {
+                            flags |= SWP_FRAMECHANGED;
+                        }
+                        let mut insets = measured_insets.unwrap_or((0, 0, 0, 0));
+                        let clamp_explained = |b: &RECT| {
+                            b.left == x && b.top == y
+                                && b.right - b.left >= w
+                                && b.bottom - b.top >= h
+                                && (b.right - b.left > w || b.bottom - b.top > h)
+                        };
+                        let mut prev_win: Option<(i32, i32, i32, i32)> = None;
+                        landed_fit = false;
+                        // Maks 2 SetWindowPos per glue.
+                        for attempt in 0..2 {
+                            attempts = attempt + 1;
+                            insets_used = insets;
+                            let (wx, wy, ww, wh) =
+                                compensated_window_rect(&target, insets);
+                            let insert_after = if raise { Some(HWND_TOP) } else { None };
+                            let _ = SetWindowPos(ex, insert_after, wx, wy, ww, wh, flags);
+                            m.swp_count += 1;
+                            m.record(2);
+                            if flags & SWP_FRAMECHANGED != SET_WINDOW_POS_FLAGS(0) {
+                                m.frame_count += 1;
+                                m.record(3);
+                            }
+                            let Some((after, _)) = visible_bounds(ex) else { break };
+                            if fits(&after) {
+                                landed_fit = true;
+                                break;
+                            }
+                            let Some(win) = window_rect(ex) else { break };
+                            let win_t = rect_tuple(&win);
+                            if clamp_explained(&after) {
+                                if prev_win == Some(win_t) {
+                                    verified_clamp = true;
+                                    break;
+                                }
+                                prev_win = Some(win_t);
+                                continue;
+                            }
+                            match frame_insets(win_t, rect_tuple(&after)) {
+                                Some(fresh) if fresh != insets => insets = fresh,
+                                _ => break,
+                            }
+                        }
+                    }
+                    // Verifikasi pasca-sentuh: rect + style +
+                    // owner + vis + zoomed. landed_fit saja
+                    // TIDAK mereset reverts (blocker 1).
+                    let after_b = visible_bounds(ex);
+                    let post_rect_ok = after_b.map(|(b, _)| fits(&b)).unwrap_or(false);
+                    let post_style_ok = super::glued_style_ab(
+                        get_long(excel, GWL_STYLE), orig_of(excel).0, no_owner_ab())
+                        == get_long(excel, GWL_STYLE);
+                    let post_owner_ok = no_owner_ab()
+                        || get_long(excel, GWLP_HWNDPARENT) == owner;
+                    let post_vis_ok = IsWindowVisible(ex).as_bool() == show;
+                    let post_ok = if show {
+                        post_rect_ok && post_style_ok && post_owner_ok
+                            && post_vis_ok && !IsZoomed(ex).as_bool()
+                    } else {
+                        post_vis_ok
+                    };
+                    let base_fails = if same_target && same_show {
+                        mem.as_ref().map(|mm| mm.fails).unwrap_or(0)
+                    } else { 0 };
+                    m.target = (x, y, w, h);
+                    if let Some(win) = window_rect(ex) {
+                        m.win = rect_tuple(&win);
+                    }
+                    m.show = show;
+                    if verified_clamp {
+                        m.verified = true;
+                        m.fails = 0;
+                        m.next_retry = now
+                            + std::time::Duration::from_millis(CLAMP_RECHECK_MS);
+                        m.last_observed_ok = false;
+                    } else if post_ok {
+                        m.verified = true;
+                        m.fails = 0;
+                        m.last_observed_ok = true;
+                        m.settled_since = Some(now);
+                        // Token bucket koreksi revert: koreksi
+                        // berikutnya maks 1 per 2dtk. Sentuhan
+                        // awal/geometri baru sukses tidak
+                        // menunda koreksi revert pertama.
+                        m.next_retry = if m.reverts > 0 && same_target && same_show {
+                            now + std::time::Duration::from_millis(2_000)
+                        } else {
+                            now
+                        };
+                    } else {
+                        m.verified = false;
+                        m.fails = base_fails + 1;
+                        m.last_observed_ok = false;
+                        let wait = super::glue_retry_wait_ms(m.fails);
+                        m.next_retry = now + std::time::Duration::from_millis(wait);
+                        if m.fails >= 3 {
+                            m.circuit_until = Some(
+                                now + std::time::Duration::from_millis(
+                                    super::FIGHT_CIRCUIT_MS));
+                            retry_note = format!(
+                                "Excel melawan: gagal ke-{} beruntun, circuit breaker {}ms — Lokana BERHENTI menyentuh Excel sampai circuit habis",
+                                m.fails, super::FIGHT_CIRCUIT_MS);
+                        } else {
+                            retry_note = format!(
+                                "retry berkala backoff: percobaan berikutnya ~{}ms lagi (gagal ke-{}), tidak dikunci permanen",
+                                wait, m.fails);
+                        }
+                    }
+                    let _ = landed_fit;
                 }
             }
-            // Tanpa AttachThreadInput (veto: fight fokus):
-            // kembalikan foreground sekali bila glue mencurinya.
-            let focus_restored = fg_before != 0
+            // Fokus: kembalikan sekali bila glue mencurinya.
+            let focus_restored = touched
+                && fg_before != 0
                 && fg_before != excel
                 && GetForegroundWindow().0 as isize == excel
                 && SetForegroundWindow(hwnd(fg_before)).as_bool()
                 && GetForegroundWindow().0 as isize == fg_before;
+            // Diag penuh maks 1/dtk (EnumChild/EnumWindows/DPI);
+            // diag murah dari bacaan rect/style saja.
+            let full_diag = super::full_diag_due(
+                m.last_full_diag.map(|t| {
+                    now_ms.saturating_sub(t.elapsed().as_millis() as u64)
+                }),
+                now_ms,
+            );
+            let (health, top_mso) = if full_diag {
+                let h = ribbon_health_of(excel);
+                m.last_health = Some(h);
+                m.last_full_diag = Some(now);
+                h
+            } else {
+                m.last_health.unwrap_or((super::RibbonHealth::Hilang, None))
+            };
+            m.diag_full_current = full_diag;
+            // Tulis memory sekali (serializer memegang urutan).
+            super::lock_recover(glue_memory()).insert(excel, m.clone());
             let after = visible_bounds(ex);
             let win_rect = window_rect(ex).unwrap_or_default();
-            // v0.3.10 diag: client rect in screen coords (Name
-            // Box top-left) + decoded style flags + ribbon
-            // verdict, so one screenshot separates "ribbon
-            // collapsed" (strip ~0, caption hilang) from
-            // "ribbon minimized" (strip ~60) from healthy.
             let (client_screen, top_inset) = {
                 let mut o = POINT { x: 0, y: 0 };
                 let mut cr = RECT::default();
@@ -1527,13 +1883,8 @@ pub mod embed_win {
                     && GetClientRect(ex, &mut cr).is_ok()
                 {
                     (
-                        format!(
-                            "({},{})-({},{})",
-                            o.x,
-                            o.y,
-                            o.x + (cr.right - cr.left),
-                            o.y + (cr.bottom - cr.top)
-                        ),
+                        format!("({},{})-({},{})", o.x, o.y,
+                            o.x + (cr.right - cr.left), o.y + (cr.bottom - cr.top)),
                         Some(o.y - win_rect.top),
                     )
                 } else {
@@ -1544,15 +1895,9 @@ pub mod embed_win {
             let flag = |bit: u32| if style_now & bit != 0 { 1 } else { 0 };
             let style_flags = format!(
                 "caption={} thickframe={} sysmenu={} minbox={} maxbox={} popup={} child={} maximize={} minimize={}",
-                flag(WS_CAPTION.0),
-                flag(WS_THICKFRAME.0),
-                flag(WS_SYSMENU.0),
-                flag(WS_MINIMIZEBOX.0),
-                flag(WS_MAXIMIZEBOX.0),
-                flag(WS_POPUP.0),
-                flag(WS_CHILD.0),
-                flag(WS_MAXIMIZE.0),
-                flag(WS_MINIMIZE.0),
+                flag(WS_CAPTION.0), flag(WS_THICKFRAME.0), flag(WS_SYSMENU.0),
+                flag(WS_MINIMIZEBOX.0), flag(WS_MAXIMIZEBOX.0), flag(WS_POPUP.0),
+                flag(WS_CHILD.0), flag(WS_MAXIMIZE.0), flag(WS_MINIMIZE.0),
             );
             let ribbon_line =
                 super::ribbon_verdict(top_inset, style_now & WS_CAPTION.0 != 0);
@@ -1563,26 +1908,20 @@ pub mod embed_win {
                 (before_u & WS_POPUP.0 != 0) as u8,
                 (before_u & WS_MAXIMIZE.0 != 0) as u8,
             );
-            // Veto B8: frame_insets rejects >64px silently; show
-            // the raw measured insets when that happens.
             let raw_insets = match (window_rect(ex), visible_bounds(ex)) {
                 (Some(win), Some((vis, _))) => format!(
                     "l={} t={} r={} b={}",
-                    vis.left - win.left,
-                    vis.top - win.top,
-                    win.right - vis.right,
-                    win.bottom - vis.bottom
+                    vis.left - win.left, vis.top - win.top,
+                    win.right - vis.right, win.bottom - vis.bottom
                 ),
                 _ => "?".to_string(),
             };
-            let child_line = child_diag(ex);
-            // v0.3.11 verdict from TOP MsoCommandBar rect
-            // (veto); client_top_inset below is diag only.
-            let (health, top_mso) = ribbon_health_of(excel);
+            let child_line = if full_diag {
+                child_diag(ex)
+            } else {
+                "child Excel: diag penuh maks 1/dtk (throttle, bukan enumerasi tiap tick)".to_string()
+            };
             let health_line = super::ribbon_health_line(health, top_mso);
-            // orig_style native bit-per-bit + deviation
-            // inventory vs native (veto): every bit glue
-            // deviates from Excel's own frame, named.
             let (orig_style, orig_ex) = orig_of(excel);
             let decode = |v: isize| {
                 let u = v as u32;
@@ -1605,9 +1944,7 @@ pub mod embed_win {
             } else {
                 format!(
                     "orig_style native: {:#x} [{}] orig_exstyle: {:#x} appwindow={} windowedge={} clientedge={}",
-                    orig_style,
-                    decode(orig_style),
-                    orig_ex,
+                    orig_style, decode(orig_style), orig_ex,
                     ((orig_ex as u32) & WS_EX_APPWINDOW.0 != 0) as u8,
                     ((orig_ex as u32) & WS_EX_WINDOWEDGE.0 != 0) as u8,
                     ((orig_ex as u32) & WS_EX_CLIENTEDGE.0 != 0) as u8,
@@ -1622,45 +1959,29 @@ pub mod embed_win {
                 if style_now & WS_MINIMIZEBOX.0 != 0 { "ADA" } else { "dicabut" },
                 if (get_long(excel, GWL_EXSTYLE) as u32) & WS_EX_APPWINDOW.0 != 0 {
                     "ADA"
-                } else {
-                    "tidak-ada"
-                },
+                } else { "tidak-ada" },
                 if get_long(excel, GWLP_HWNDPARENT) == owner {
                     "Lokana"
-                } else {
-                    "BUKAN-Lokana"
-                },
-                if style_changed { "tick-ini" } else { "tidak" },
+                } else { "BUKAN-Lokana" },
+                if style_changed && touched { "tick-ini" } else { "tidak" },
             );
-            let per_min = |n: u32| -> f64 {
-                if churn_secs >= 10 {
-                    n as f64 * 60.0 / churn_secs as f64
-                } else {
-                    0.0
-                }
-            };
-            let dialogs = excel_dialogs(excel);
+            // Churn jendela geser 60dtk (blocker 7), bukan
+            // kumulatif/umur.
             let fight_line = format!(
-                "glueFight: styleChanges={} exChanges={} ownerChanges={} setWindowPos={} frameChanged={} showWindow={} churnPerMenit[style={:.1} owner={:.1} swp={:.1} frame={:.1} show={:.1}] selama={}dtk (steady idle wajib 0/menit)\nexcelPid={} jumlahEXCEL.EXE={} hwndExcel={} hwndOwner={} hung={} dialogModalExcel={} abNoOwner={} (A/B: env LOKANA_EXCEL_NO_OWNER=1 = tanpa transfer owner + tanpa strip max/min box)",
-                style_changes,
-                ex_changes,
-                owner_changes,
-                swp_count,
-                frame_count,
-                show_count,
-                per_min(style_changes),
-                per_min(owner_changes),
-                per_min(swp_count),
-                per_min(frame_count),
-                per_min(show_count),
-                churn_secs,
-                excel_pid(excel),
-                count_excel_processes(),
-                excel,
-                owner,
+                "glueFight: styleChanges={} exChanges={} ownerChanges={} setWindowPos={} frameChanged={} showWindow={} hideWindow={} reverts={} fails={} churnPerMenit[style={} owner={} swp={} frame={} show={}] jendela60dtk selama={}dtk (steady idle wajib 0/menit)\nexcelPid={} jumlahEXCEL.EXE={} hwndExcel={} hwndOwner={} hung={} dialogModalExcel={} abNoOwner={} (A/B: env LOKANA_EXCEL_NO_OWNER=1 = tanpa transfer owner + tanpa strip max/min box; env dibaca sekali saat start, mengubahnya WAJIB restart Lokana) force={} touched={} diagPenuh={}",
+                m.style_changes, m.ex_changes, m.owner_changes,
+                m.swp_count, m.frame_count, m.show_count, m.hide_count,
+                m.reverts, m.fails,
+                m.window_count(0), m.window_count(1), m.window_count(2),
+                m.window_count(3), m.window_count(4),
+                m.created.elapsed().as_secs(),
+                excel_pid(excel), count_excel_processes(), excel, owner,
                 is_hung(excel) as u8,
-                if dialogs.is_empty() { "tidak-ada".to_string() } else { dialogs.join(";") },
-                no_owner_ab() as u8
+                if full_diag {
+                    let dialogs = excel_dialogs(excel);
+                    if dialogs.is_empty() { "tidak-ada".to_string() } else { dialogs.join(";") }
+                } else { "diag-penuh-throttle".to_string() },
+                no_owner_ab() as u8, force as u8, touched as u8, full_diag as u8
             );
             let inset_line = match measured_insets {
                 Some((l, t, r, b)) if attempts == 0 => {
@@ -1680,31 +2001,19 @@ pub mod embed_win {
                 ),
             };
             let fit = match after {
-                // v0.3.11 veto: rect persis pane + ribbon 0 is
-                // NOT verified fit.
                 Some((b, _)) if fits(&b) => format!(
-                    "{}; {}",
+                    "{}; {}{}",
                     super::fit_verdict(true, health),
-                    &health_line
+                    &health_line,
+                    if retry_note.is_empty() { String::new() }
+                    else { format!("; {}", retry_note) }
                 ),
                 Some((b, _)) => format!(
                     "fit: TIDAK BISA FIT{} target {}x{} sesudah {}x{} (Excel menolak ukuran/posisi, atau minimum jendela Excel > pane){}; {}",
-                    if verified_clamp
-                        || (verified_settled && !same_rect)
-                    {
-                        " terverifikasi clamp"
-                    } else {
-                        ""
-                    },
-                    w,
-                    h,
-                    b.right - b.left,
-                    b.bottom - b.top,
-                    if retry_note.is_empty() {
-                        String::new()
-                    } else {
-                        format!("; {}", retry_note)
-                    },
+                    if verified_clamp { " terverifikasi clamp" } else { "" },
+                    w, h, b.right - b.left, b.bottom - b.top,
+                    if retry_note.is_empty() { String::new() }
+                    else { format!("; {}", retry_note) },
                     &ribbon_line
                 ),
                 None => "fit: tidak terbaca".to_string(),
@@ -1737,7 +2046,8 @@ pub mod embed_win {
                 fit,
                 get_long(excel, GWL_STYLE), get_long(excel, GWL_EXSTYLE),
                 IsZoomed(ex).as_bool(), IsWindowVisible(ex).as_bool(), focus_restored,
-                dpi_diag(owner, excel, target.sx),
+                if full_diag { dpi_diag(owner, excel, target.sx) }
+                else { "DPI: diag penuh maks 1/dtk (throttle)".to_string() },
             )
         }
     }
@@ -1745,7 +2055,11 @@ pub mod embed_win {
         alive(raw) && unsafe { IsWindowVisible(hwnd(raw)).as_bool() }
     }
     pub fn show(raw: isize, visible: bool) {
-        if !alive(raw) {
+        // Serializer sama dengan glue (blocker 2); hanya
+        // transisi nyata yang menyentuh + terhitung churn
+        // (blocker 7: hide terhitung, show/hide dobel tidak).
+        let _serializer = lock_serializer();
+        if !alive(raw) || is_visible(raw) == visible {
             return;
         }
         unsafe {
@@ -1756,6 +2070,14 @@ pub mod embed_win {
                 if visible { SW_SHOWNOACTIVATE } else { SW_HIDE },
             );
         }
+        let mut mem = super::lock_recover(glue_memory());
+        if let Some(m) = mem.get_mut(&raw) {
+            if visible { m.show_count += 1; } else { m.hide_count += 1; }
+            m.record(4);
+            m.show = visible;
+            m.last_observed_ok = false;
+            m.settled_since = None;
+        }
     }
     pub fn focus(raw: isize) {
         unsafe {
@@ -1763,6 +2085,7 @@ pub mod embed_win {
         }
     }
     pub fn restore(raw: isize, orig_style: isize, orig_ex: isize) {
+        let _serializer = lock_serializer();
         forget(raw);
         unsafe {
             let ex = hwnd(raw);
@@ -1790,6 +2113,7 @@ pub mod embed_win {
         }
     }
     pub fn close(raw: isize) {
+        let _serializer = lock_serializer();
         forget(raw);
         unsafe {
             let _ = PostMessageW(Some(hwnd(raw)), WM_CLOSE, WPARAM(0), LPARAM(0));
@@ -1832,6 +2156,13 @@ pub enum TickOutcome {
     Running,
     Closed(String),
     Gone,
+}
+/// Laporan tick monitor (veto ronde 2 blocker 4): stabil
+/// EKSPLISIT dari settled teramati / hidden, bukan substring
+/// diag. Monitor memakai ini untuk sleep 1000ms.
+pub struct TickReport {
+    pub outcome: TickOutcome,
+    pub stable: bool,
 }
 
 fn append_com(st: &mut EmbedState) {
@@ -1876,15 +2207,13 @@ pub fn apply_resize(
     rect: EmbedRect,
     visible: bool,
 ) {
-    // (excel, owner, rect, gen, show) untuk glue di luar lock;
-    // hwnd untuk hide di luar lock.
-    let mut glue_job: Option<(isize, isize, EmbedRect, u64)> = None;
-    let mut hide_hwnd: isize = 0;
-    {
-        let mut guard = state.lock().unwrap();
+    // Veto ronde 2 blocker 2: lock state hanya untuk mutasi/
+    // snapshot; SEMUA Win32 cross-process (owner_usable,
+    // glue, show) di luar lock, intent terakhir dicek lagi
+    // sesudah glue.
+    let (excel, owner, gen, opening) = {
+        let mut guard = lock_recover(state);
         let Some(st) = guard.as_mut() else { return };
-        // Dedupe geometry: resize identik/<=1px saat sudah
-        // visible bukan perintah baru.
         if visible
             && st.visible
             && !st.opening
@@ -1896,68 +2225,73 @@ pub fn apply_resize(
         st.gen += 1;
         st.rect = rect;
         st.visible = visible;
-        #[cfg(target_os = "windows")]
-        {
-            if st.opening && st.excel_hwnd == 0 {
-                if !visible {
-                    diag_hidden(st, "resize visible=false selama Excel dibuka (COM)");
-                }
-            } else if visible && embed_win::owner_usable(st.owner_hwnd) {
-                glue_job = Some((st.excel_hwnd, st.owner_hwnd, st.rect, st.gen));
-            } else {
-                hide_hwnd = st.excel_hwnd;
-                diag_hidden(
-                    st,
-                    if visible {
-                        "owner minimize/tidak terlihat"
-                    } else {
-                        "resize visible=false"
-                    },
-                );
-            }
+        if st.opening && st.excel_hwnd == 0 && !visible {
+            diag_hidden(st, "resize visible=false selama Excel dibuka (COM)");
         }
         #[cfg(not(target_os = "windows"))]
-        {
-            if !visible {
-                diag_hidden(st, "resize visible=false");
-            }
+        if !visible {
+            diag_hidden(st, "resize visible=false");
         }
-    }
+        (st.excel_hwnd, st.owner_hwnd, st.gen, st.opening)
+    };
     #[cfg(target_os = "windows")]
     {
-        if hide_hwnd != 0 && embed_win::is_visible(hide_hwnd) {
-            embed_win::show(hide_hwnd, false);
+        if opening && excel == 0 {
+            return;
         }
-        if let Some((excel, owner, rect, gen)) = glue_job {
+        if visible && embed_win::owner_usable(owner) {
             let diag = embed_win::glue(excel, owner, rect, true, gen, true);
-            let mut guard = state.lock().unwrap();
+            let mut hide_hwnd = 0;
+            {
+                let mut guard = lock_recover(state);
+                if let Some(st) = guard.as_mut() {
+                    if st.gen == gen && st.excel_hwnd == excel && st.visible {
+                        st.diag = diag;
+                        st.diag_hidden = false;
+                        append_com(st);
+                    } else if !st.visible {
+                        // Hide mendarat selama glue: intent
+                        // terakhir menang, sembunyikan ulang
+                        // di luar lock.
+                        hide_hwnd = st.excel_hwnd;
+                    }
+                }
+            }
+            if hide_hwnd != 0 {
+                embed_win::show(hide_hwnd, false);
+            }
+        } else {
+            embed_win::show(excel, false);
+            let mut guard = lock_recover(state);
             if let Some(st) = guard.as_mut() {
-                if st.gen == gen && st.excel_hwnd == excel && st.visible {
-                    st.diag = diag;
-                    st.diag_hidden = false;
-                    append_com(st);
-                } else if !st.visible && embed_win::is_visible(st.excel_hwnd) {
-                    // Hide mendarat selama glue: jangan bangkitkan.
-                    embed_win::show(st.excel_hwnd, false);
+                if st.gen == gen && !st.diag_hidden {
+                    diag_hidden(
+                        st,
+                        if visible {
+                            "owner minimize/tidak terlihat"
+                        } else {
+                            "resize visible=false"
+                        },
+                    );
                 }
             }
         }
     }
+    #[cfg(not(target_os = "windows"))]
+    let _ = (excel, owner, gen, opening);
 }
 
 /// Hide request: state dicatat di bawah lock, ShowWindow di
-/// luar lock, hanya bila Excel memang masih visible.
+/// luar lock, hanya transisi nyata yang menyentuh.
 pub fn apply_hide(state: &std::sync::Mutex<Option<EmbedState>>) {
-    let mut hide_hwnd: isize = 0;
-    {
-        let mut guard = state.lock().unwrap();
+    let hide_hwnd = {
+        let mut guard = lock_recover(state);
         let Some(st) = guard.as_mut() else { return };
         if !st.visible && st.diag_hidden && !st.opening {
             return;
         }
         st.gen += 1;
         st.visible = false;
-        hide_hwnd = st.excel_hwnd;
         diag_hidden(
             st,
             if st.opening {
@@ -1966,53 +2300,81 @@ pub fn apply_hide(state: &std::sync::Mutex<Option<EmbedState>>) {
                 "hide"
             },
         );
-    }
+        st.excel_hwnd
+    };
     #[cfg(target_os = "windows")]
-    if hide_hwnd != 0 && embed_win::is_visible(hide_hwnd) {
+    if hide_hwnd != 0 {
         embed_win::show(hide_hwnd, false);
     }
 }
 
-/// One monitor tick (veto: lock tidak dipegang selama glue;
-/// steady-state settled = nol SetWindowPos/ShowWindow/
-/// style/owner/COM, hanya baca rect/style/hung).
+/// One monitor tick (veto ronde 2 blocker 2+4): lock tidak
+/// dipegang selama Win32 apa pun; settled = nol sentuhan;
+/// glue monitor maks 1/dtk (allow_glue dari loop monitor,
+/// diag/Enum tidak 8,3/dtk); stabil eksplisit di TickReport.
 pub fn monitor_tick(
     state: &std::sync::Mutex<Option<EmbedState>>,
     excel_hwnd: isize,
-) -> TickOutcome {
+    allow_glue: bool,
+) -> TickReport {
     let snapshot = {
-        let mut guard = state.lock().unwrap();
-        let Some(st) = guard.as_mut() else {
-            return TickOutcome::Gone;
-        };
-        if st.excel_hwnd != excel_hwnd {
-            return TickOutcome::Gone;
+        let guard = lock_recover(state);
+        match guard.as_ref() {
+            Some(st) if st.excel_hwnd == excel_hwnd => st.clone(),
+            _ => return TickReport { outcome: TickOutcome::Gone, stable: false },
         }
-        #[cfg(target_os = "windows")]
-        {
-            if st.opening {
-                return TickOutcome::Running;
-            }
-            if !embed_win::alive(st.excel_hwnd) {
-                embed_win::forget(st.excel_hwnd);
-                let path = st.path.clone();
-                *guard = None;
-                return TickOutcome::Closed(path);
-            }
-        }
-        st.clone()
     };
     #[cfg(target_os = "windows")]
     {
+        if snapshot.opening {
+            return TickReport { outcome: TickOutcome::Running, stable: false };
+        }
+        if !embed_win::alive(snapshot.excel_hwnd) {
+            embed_win::forget(snapshot.excel_hwnd);
+            let mut guard = lock_recover(state);
+            if let Some(st) = guard.as_ref() {
+                if st.excel_hwnd == excel_hwnd && st.open_id == snapshot.open_id {
+                    let path = st.path.clone();
+                    *guard = None;
+                    return TickReport {
+                        outcome: TickOutcome::Closed(path),
+                        stable: false,
+                    };
+                }
+            }
+            return TickReport { outcome: TickOutcome::Gone, stable: false };
+        }
         if snapshot.visible && embed_win::owner_usable(snapshot.owner_hwnd) {
-            // Settled: jangan sentuh Excel sama sekali.
             if embed_win::settled(
                 snapshot.excel_hwnd,
                 snapshot.owner_hwnd,
                 snapshot.rect,
                 true,
             ) {
-                return TickOutcome::Running;
+                // Settled: jangan sentuh Excel sama sekali.
+                embed_win::note_settled(snapshot.excel_hwnd);
+                if allow_glue && embed_win::diag_refresh_due(snapshot.excel_hwnd) {
+                    // Refresh diag penuh sekali (gate settled,
+                    // tetap nol sentuhan) maks 1/dtk.
+                    let diag = embed_win::glue(
+                        snapshot.excel_hwnd, snapshot.owner_hwnd,
+                        snapshot.rect, true, snapshot.gen, false,
+                    );
+                    let mut guard = lock_recover(state);
+                    if let Some(st) = guard.as_mut() {
+                        if st.gen == snapshot.gen
+                            && st.excel_hwnd == excel_hwnd && st.visible
+                        {
+                            st.diag = diag;
+                            st.diag_hidden = false;
+                            append_com(st);
+                        }
+                    }
+                }
+                return TickReport { outcome: TickOutcome::Running, stable: true };
+            }
+            if !allow_glue {
+                return TickReport { outcome: TickOutcome::Running, stable: false };
             }
             let diag = embed_win::glue(
                 snapshot.excel_hwnd,
@@ -2022,41 +2384,57 @@ pub fn monitor_tick(
                 snapshot.gen,
                 false,
             );
-            let mut guard = state.lock().unwrap();
-            if let Some(st) = guard.as_mut() {
-                if st.gen == snapshot.gen
-                    && st.excel_hwnd == excel_hwnd
-                    && st.visible
-                {
-                    st.diag = diag;
-                    st.diag_hidden = false;
-                    append_com(st);
-                } else if !st.visible && embed_win::is_visible(st.excel_hwnd) {
-                    embed_win::show(st.excel_hwnd, false);
+            let mut hide_hwnd = 0;
+            {
+                let mut guard = lock_recover(state);
+                if let Some(st) = guard.as_mut() {
+                    if st.gen == snapshot.gen
+                        && st.excel_hwnd == excel_hwnd
+                        && st.visible
+                    {
+                        st.diag = diag;
+                        st.diag_hidden = false;
+                        append_com(st);
+                    } else if !st.visible {
+                        hide_hwnd = st.excel_hwnd;
+                    }
                 }
             }
-        } else {
-            if embed_win::is_visible(snapshot.excel_hwnd) {
-                embed_win::show(snapshot.excel_hwnd, false);
+            if hide_hwnd != 0 {
+                embed_win::show(hide_hwnd, false);
             }
-            let mut guard = state.lock().unwrap();
-            if let Some(st) = guard.as_mut() {
-                if st.gen == snapshot.gen && !st.diag_hidden {
-                    diag_hidden(
-                        st,
-                        if st.visible {
-                            "owner minimize/tidak terlihat"
-                        } else {
-                            "hide"
-                        },
-                    );
-                }
+            // Stabil eksplisit: settled teramati sesudah glue
+            // (termasuk clamp terverifikasi), bukan substring.
+            let stable = embed_win::settled(
+                snapshot.excel_hwnd, snapshot.owner_hwnd, snapshot.rect, true);
+            if stable {
+                embed_win::note_settled(snapshot.excel_hwnd);
+            }
+            return TickReport { outcome: TickOutcome::Running, stable };
+        }
+        // Hidden / owner minimize: sembunyikan bila perlu,
+        // stabil eksplisit.
+        embed_win::show(snapshot.excel_hwnd, false);
+        let mut guard = lock_recover(state);
+        if let Some(st) = guard.as_mut() {
+            if st.gen == snapshot.gen && !st.diag_hidden {
+                diag_hidden(
+                    st,
+                    if st.visible {
+                        "owner minimize/tidak terlihat"
+                    } else {
+                        "hide"
+                    },
+                );
             }
         }
+        return TickReport { outcome: TickOutcome::Running, stable: true };
     }
     #[cfg(not(target_os = "windows"))]
-    let _ = snapshot;
-    TickOutcome::Running
+    {
+        let _ = (snapshot, allow_glue);
+        TickReport { outcome: TickOutcome::Running, stable: true }
+    }
 }
 
 /// True when the JS-derived physical scale disagrees with the
@@ -2441,7 +2819,7 @@ mod tests {
     fn monitor_sleep_adaptive() {
         use super::monitor_sleep_ms;
         assert_eq!(monitor_sleep_ms(false, false), 120, "recovery cepat");
-        assert_eq!(monitor_sleep_ms(true, false), 500, "stabil melambat");
+        assert_eq!(monitor_sleep_ms(true, false), 1000, "stabil maks 1/dtk");
         assert_eq!(monitor_sleep_ms(true, true), 2000, "hung circuit diam");
         assert_eq!(monitor_sleep_ms(false, true), 2000);
     }
@@ -2479,6 +2857,172 @@ mod tests {
         let t = pane_target(&rect(1280.0, 720.0, 0.0), 0, 0, 1600, 900);
         assert!(!scale_vs_dpi_suspicious(t.sx, 120));
         assert!(!scale_vs_dpi_suspicious(1.25, 0));
+    }
+
+
+    #[test]
+    fn fight_style_owner_vis_stops_after_three_reverts() {
+        // Perilaku blocker 1: Excel mengembalikan style/
+        // owner/vis tiap tick sesudah koreksi. Sentuhan:
+        // awal + koreksi revert1 segera + koreksi revert2
+        // sesudah token 2dtk, lalu revert3 = circuit 30dtk
+        // nol sentuhan, probe sesudah circuit.
+        use super::{fight_gate, FightDecision, FightInput};
+        let base = FightInput {
+            has_memory: true, same_target: true, same_show: true,
+            needs_touch: true, hide_transition: false,
+            verified_clamp_wait_ms: None, last_observed_ok: true,
+            reverts: 0, now_ms: 0, next_retry_ms: 0, circuit_until_ms: 0,
+        };
+        // Revert1 terdeteksi 120ms sesudah landing awal.
+        let (d, reverts, _) = fight_gate(&FightInput { now_ms: 120, ..base });
+        assert_eq!(d, FightDecision::Allow);
+        assert_eq!(reverts, 1);
+        // Koreksi revert1 memasang token sampai 2120.
+        // Revert2 terdeteksi 240: skip, tanpa sentuhan.
+        let (d, reverts, _) = fight_gate(&FightInput {
+            now_ms: 240, next_retry_ms: 2120, reverts, ..base });
+        assert_eq!(d, FightDecision::SkipBackoff { wait_ms: 1880 });
+        assert_eq!(reverts, 2);
+        // Tick berikutnya keadaan masih salah tapi episode
+        // sama (last_observed_ok=false): tidak dihitung lagi.
+        let (d, reverts2, _) = fight_gate(&FightInput {
+            now_ms: 360, next_retry_ms: 2120, reverts,
+            last_observed_ok: false, ..base });
+        assert!(matches!(d, FightDecision::SkipBackoff { .. }));
+        assert_eq!(reverts2, 2, "episode sama tidak dobel hitung");
+        // Token habis: koreksi revert2 jalan.
+        let (d, reverts, _) = fight_gate(&FightInput {
+            now_ms: 2120, next_retry_ms: 2120, reverts,
+            last_observed_ok: false, ..base });
+        assert_eq!(d, FightDecision::Allow);
+        assert_eq!(reverts, 2);
+        // Revert3: circuit 30dtk, berhenti menyentuh.
+        let (d, reverts, circuit_until) = fight_gate(&FightInput {
+            now_ms: 2240, next_retry_ms: 4120, reverts, ..base });
+        assert_eq!(d, FightDecision::SkipCircuit { wait_ms: 30_000 });
+        assert_eq!(reverts, 3);
+        assert_eq!(circuit_until, 32_240);
+        // Selama circuit: geometri baru pun tidak disentuh,
+        // hide transisi tetap boleh (modal tidak tembus).
+        let (d, _, _) = fight_gate(&FightInput {
+            now_ms: 10_000, reverts, circuit_until_ms: circuit_until,
+            same_target: false, last_observed_ok: false, ..base });
+        assert!(matches!(d, FightDecision::SkipCircuit { .. }),
+            "circuit berhenti menyentuh mutlak");
+        let (d, _, _) = fight_gate(&FightInput {
+            now_ms: 10_000, reverts, circuit_until_ms: circuit_until,
+            hide_transition: true, ..base });
+        assert_eq!(d, FightDecision::Allow, "hide transisi tetap boleh");
+        // Sesudah circuit: satu probe koreksi boleh.
+        let (d, _, _) = fight_gate(&FightInput {
+            now_ms: 32_240, reverts, circuit_until_ms: circuit_until,
+            last_observed_ok: false, ..base });
+        assert_eq!(d, FightDecision::Allow, "probe sesudah circuit");
+        // Geometri baru tanpa circuit: jalan segera (drag).
+        let (d, _, _) = fight_gate(&FightInput {
+            now_ms: 500, same_target: false, next_retry_ms: 9_999, ..base });
+        assert_eq!(d, FightDecision::Allow);
+        // Settled: nol sentuhan; reset fight hanya >=5dtk.
+        let (d, _, _) = fight_gate(&FightInput {
+            needs_touch: false, ..base });
+        assert_eq!(d, FightDecision::Settled);
+        assert!(!super::fight_reset_due(Some(0), 4_999));
+        assert!(super::fight_reset_due(Some(0), 5_000));
+        assert!(!super::fight_reset_due(None, 99_999));
+    }
+
+    #[test]
+    fn churn_window_is_sliding_sixty_seconds() {
+        use super::churn_window_count;
+        // Event lama di luar jendela tidak mengencerkan/
+        // melebihkan laju sekarang (blocker 7).
+        let events = [0, 1_000, 59_000, 60_000, 119_000];
+        assert_eq!(churn_window_count(&events, 60_000), 3,
+            "hanya event <60dtk terakhir");
+        assert_eq!(churn_window_count(&events, 120_000), 1);
+        assert_eq!(churn_window_count(&[], 120_000), 0);
+        assert_eq!(churn_window_count(&[120_000], 120_000), 1);
+    }
+
+    #[test]
+    fn diag_full_throttle_and_monitor_single() {
+        assert!(super::full_diag_due(None, 0));
+        assert!(!super::full_diag_due(Some(0), 999));
+        assert!(super::full_diag_due(Some(0), 1000));
+        assert!(super::monitor_spawn_decision(false));
+        assert!(!super::monitor_spawn_decision(true),
+            "satu monitor per hwnd");
+    }
+
+    #[test]
+    fn hung_watchdog_recovers_after_cooldown_without_budget_reset() {
+        use super::{hung_recovery_decision, HungRecovery};
+        assert_eq!(hung_recovery_decision(false, 0, 0, true),
+            HungRecovery::NotStopped);
+        assert_eq!(hung_recovery_decision(true, 30_000, 29_999, false),
+            HungRecovery::WaitCooldown);
+        assert_eq!(hung_recovery_decision(true, 30_000, 30_000, false),
+            HungRecovery::Recovered,
+            "responsif lagi = hidup lagi, bukan BERHENTI permanen");
+        assert_eq!(hung_recovery_decision(true, 30_000, 30_000, true),
+            HungRecovery::ExtendCooldown);
+    }
+
+    #[test]
+    fn rpc_rejected_stops_watchdog() {
+        use super::{com_rpc_rejected, watchdog_stop_reason, RibbonHealth};
+        for r in [
+            "attachErr=[nativeOM:0x80010001]",
+            "Exception calling: -2147418111",
+            "RPC_E_CALL_REJECTED",
+            "Call was rejected by callee",
+        ] {
+            assert!(com_rpc_rejected(r), "{r}");
+            assert!(watchdog_stop_reason(r, RibbonHealth::Hilang).is_some());
+        }
+        assert!(!com_rpc_rejected("attach=nativeOM ribbonHeight=0->0"));
+        assert!(watchdog_stop_reason(
+            "COM Excel timeout 8000ms", RibbonHealth::Hilang).is_some());
+    }
+
+    #[test]
+    fn dll_cache_corrupt_recompile_once_then_fallback() {
+        use super::{dll_cache_decision, oleacc_dll_name, DllCacheAction};
+        assert_eq!(dll_cache_decision(false, None, false),
+            DllCacheAction::CompileTempRenameThenLoad);
+        assert_eq!(dll_cache_decision(true, None, false),
+            DllCacheAction::Load);
+        assert_eq!(dll_cache_decision(true, Some(true), false),
+            DllCacheAction::Load);
+        // Korup/parsial/pre-plant: hapus + compile ulang sekali.
+        assert_eq!(dll_cache_decision(true, Some(false), false),
+            DllCacheAction::DeleteRecompileOnceThenLoad);
+        assert_eq!(dll_cache_decision(true, Some(false), true),
+            DllCacheAction::GiveUpFallback);
+        assert_eq!(oleacc_dll_name("abcdef0123456789deadbeef"),
+            "LokanaOleacc-abcdef0123456789.dll",
+            "nama membawa hash konten, bukan prediktabel v1");
+    }
+
+    #[test]
+    fn inflight_guard_releases_on_panic_and_lock_recovers_poison() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let flag = AtomicBool::new(true);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = super::BoolGuard(&flag);
+            panic!("simulasi panic watchdog");
+        }));
+        assert!(result.is_err());
+        assert!(!flag.load(Ordering::SeqCst),
+            "inflight lepas walau panic, tidak nyangkut");
+        let m = std::sync::Mutex::new(41);
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _g = m.lock().unwrap();
+            panic!("poison");
+        }));
+        assert_eq!(*super::lock_recover(&m), 41,
+            "lock poison pulih, tidak panic selamanya");
     }
 
     #[test]

@@ -82,3 +82,42 @@ Tidak ada klaim sembuh sebelum acceptance PC di bawah lulus.
 - [ ] Tidak ada jendela CMD berkedip
 - [ ] Bila masih hang: screenshot Detail teknis (watchdog +
       churnPerMenit + dialogModal + hung) untuk A/B no-owner
+
+## Ronde 2: veto korektor PR #25 (9 blocker)
+
+Belum terbukti di PC Papah; CI tidak punya Excel berlisensi.
+Versi tetap 0.3.12, tidak merge/tag/release dari ronde ini.
+
+1. Fight style/owner/zoomed/visibility masuk token bucket
+   yang sama dengan rect; 3 revert beruntun = circuit 30dtk
+   + diag "Excel melawan", berhenti menyentuh. Reverts
+   tidak reset oleh landed_fit, hanya stabil >=5dtk.
+2. Satu glue-serializer mutex; semua Win32 cross-process di
+   luar lock state; intent terakhir dicek sesudah glue.
+3. Command COM/Excel spawn_blocking; antrean single-flight
+   berdeadline; timeout kill tree proses; reader pipe
+   berbatas; try_wait Err kill tree; cleanup DisplayAlerts
+   + orphan WM_CLOSE dari marker sebisa mungkin + diag.
+4. Monitor settled sleep 1000ms, glue/diag monitor maks
+   1/dtk, diag penuh Enum maks 1/dtk, stabil eksplisit
+   (bukan substring), clamp terverifikasi = settled, satu
+   monitor per hwnd.
+5. Frontend: lastSent/hidden hanya sesudah invoke sukses,
+   drag throttle rAF + 50ms trailing, MutationObserver
+   hanya modal dikenal (.picker/#scrim/#xlFilePopup)
+   hidden/class/style + childList tanpa subtree.
+6. DLL Oleacc nama hash konten SHA-256, compile temp unik
+   + rename, load gagal hapus + compile ulang sekali.
+7. churnPerMenit jendela geser 60dtk; show/hide dihitung
+   sekali per transisi nyata, hide terhitung.
+8. Watchdog hung pulih sesudah cooldown 30dtk tanpa reset
+   budget; RPC rejected berhenti; inflight guard RAII +
+   catch_unwind, diag jujur.
+9. Test perilaku: fight berhenti, settled nol sentuhan
+   lewat monitor_tick (harness), churn jendela, dedupe
+   gagal frontend, observer/drag, DLL korup, kill/join/
+   antrean logic murni.
+
+Counter idle settled: monitor baca rect 1/dtk, sentuhan
+Excel 0, EnumChild/EnumWindows 0 (diag penuh hanya sekali
+sesudah diag murah), frontend invoke 0.

@@ -999,7 +999,7 @@ fn embed_glue_harness_windows() {
         let stop = stop.clone();
         std::thread::spawn(move || {
             while !stop.load(Ordering::SeqCst) {
-                match monitor_tick(&state, dummy) {
+                match monitor_tick(&state, dummy, true).outcome {
                     TickOutcome::Running => {}
                     _ => break,
                 }
@@ -1115,6 +1115,33 @@ fn embed_glue_harness_windows() {
     );
     stop.store(true, Ordering::SeqCst);
     let _ = mon.join();
+    // Veto ronde 2 blocker 4+9: settled lewat monitor_tick
+    // = nol sentuhan terbukti counter, stabil eksplisit.
+    // 20 tick allow_glue=true: churn jendela + pos/style
+    // child tidak berubah, stable=true tiap tick.
+    {
+        let (pos1, style1) = child_stats(dummy, &stats_path);
+        let churn1 = embed_win::churn_counts(dummy);
+        for _ in 0..20 {
+            let report = monitor_tick(&state, dummy, true);
+            assert!(report.stable, "settled monitor_tick stable eksplisit");
+            assert!(matches!(report.outcome, TickOutcome::Running));
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        let (pos2, style2) = child_stats(dummy, &stats_path);
+        let churn2 = embed_win::churn_counts(dummy);
+        println!(
+            "HARNESS settled-monitor nol-sentuhan pos {pos1}->{pos2} style {style1}->{style2} churn {:?}->{:?}",
+            churn1, churn2
+        );
+        assert_eq!(pos1, pos2, "settled monitor_tick nol SetWindowPos");
+        assert_eq!(style1, style2, "settled monitor_tick nol style");
+        assert_eq!(
+            (churn1.0, churn1.1, churn1.2),
+            (churn2.0, churn2.1, churn2.2),
+            "settled monitor_tick nol churn swp/frame/show"
+        );
+    }
 
     // ---- Korektor iterasi 2: varian dummy WS_POPUP native.
     // Serial di test yang sama sesudah dummy overlapped mati,

@@ -20,9 +20,11 @@ use std::path::{Component, Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
 use crate::embed_glue::{
-    apply_hide, apply_resize, hide_ribbon_gate_child_h, hung_circuit_open, monitor_sleep_ms,
-    monitor_tick, ribbon_backoff_ms, ribbon_reassert_due, watchdog_should_stop,
-    watchdog_tick_decision, EmbedRect, EmbedState, RibbonHealth, TickOutcome, WatchdogTick,
+    apply_hide, apply_resize, com_rpc_rejected, hide_ribbon_gate_child_h, hung_circuit_open,
+    hung_recovery_decision, lock_recover, monitor_sleep_ms, monitor_spawn_decision, monitor_tick,
+    oleacc_dll_name, ribbon_backoff_ms, ribbon_reassert_due, watchdog_should_stop,
+    watchdog_stop_reason, watchdog_tick_decision, BoolGuard, EmbedRect, EmbedState, HungRecovery,
+    RibbonHealth, TickOutcome, WatchdogTick, HUNG_RECOVERY_COOLDOWN_MS,
 };
 #[cfg(target_os = "windows")]
 use crate::embed_glue::embed_win;
@@ -81,7 +83,7 @@ fn excel_cache_key(path: &Path, kind: &str, detail: &str) -> Option<String> {
 }
 
 fn excel_cache_put(key: String, value: CachedExcel) {
-    let mut cache = excel_cache().lock().unwrap();
+    let mut cache = excel_cache().lock().unwrap_or_else(|e| e.into_inner());
     if !cache.entries.contains_key(&key) {
         cache.order.push(key.clone());
     }
@@ -95,13 +97,13 @@ fn excel_cache_put(key: String, value: CachedExcel) {
 pub fn invalidate_excel_cache(path: &Path) {
     let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let prefix = format!("{}|", canonical.display());
-    let mut cache = excel_cache().lock().unwrap();
+    let mut cache = excel_cache().lock().unwrap_or_else(|e| e.into_inner());
     cache.entries.retain(|k, _| !k.starts_with(&prefix));
     cache.order.retain(|k| !k.starts_with(&prefix));
 }
 
 pub fn excel_cache_stats() -> (usize, usize, usize) {
-    let cache = excel_cache().lock().unwrap();
+    let cache = excel_cache().lock().unwrap_or_else(|e| e.into_inner());
     (cache.hits, cache.misses, cache.entries.len())
 }
 
@@ -112,7 +114,7 @@ pub fn preview_workbook_cached(
 ) -> Result<SheetPreview, String> {
     let detail = format!("{}|{}", sheet_name.unwrap_or(""), search.unwrap_or(""));
     if let Some(key) = excel_cache_key(path, "preview", &detail) {
-        let mut cache = excel_cache().lock().unwrap();
+        let mut cache = excel_cache().lock().unwrap_or_else(|e| e.into_inner());
         let cached = match cache.entries.get(&key) {
             Some(CachedExcel::Preview(preview)) => Some(preview.clone()),
             _ => None,
@@ -132,7 +134,7 @@ pub fn preview_workbook_cached(
 
 pub fn summarize_workbook_cached(path: &Path) -> Result<WorkbookSummary, String> {
     if let Some(key) = excel_cache_key(path, "summary", "") {
-        let mut cache = excel_cache().lock().unwrap();
+        let mut cache = excel_cache().lock().unwrap_or_else(|e| e.into_inner());
         let cached = match cache.entries.get(&key) {
             Some(CachedExcel::Summary(summary)) => Some(summary.clone()),
             _ => None,
@@ -1198,6 +1200,22 @@ pub async fn xl_excel_com_edit(
     cell: String,
     value: String,
 ) -> Result<ApplyResult, String> {
+    // Veto ronde 2 blocker 3: COM/Win32 sinkron di thread
+    // blocking khusus (spawn_blocking), bukan thread async.
+    tauri::async_runtime::spawn_blocking(move || {
+        xl_excel_com_edit_sync(app, id, rel, sheet, cell, value)
+    })
+    .await
+    .unwrap_or_else(|e| Err(format!("Thread COM Excel gagal: {e}")))
+}
+fn xl_excel_com_edit_sync(
+    app: AppHandle,
+    id: String,
+    rel: String,
+    sheet: String,
+    cell: String,
+    value: String,
+) -> Result<ApplyResult, String> {
     let ws = get_workspace(&app, &id, "edit")?;
     let target = resolve_in_root(Path::new(&ws.path), &rel)?;
     let (col, row) = parse_cell_ref(&cell)?;
@@ -1221,6 +1239,7 @@ $ErrorActionPreference = 'Stop'
 $excel = $null; $wb = $null; $alerts0 = $true
 try {
   $excel = New-Object -ComObject Excel.Application
+try { Set-Content -LiteralPath $env:LOKANA_COM_MARKER -Value ([string]$excel.Hwnd) } catch {}
   $excel.Visible = $true
   $alerts0 = $excel.DisplayAlerts
   $excel.DisplayAlerts = $false
@@ -1266,94 +1285,484 @@ pub struct ExcelComStatus {
     pub detail: String,
 }
 
-/// Timeout COM (audit hang v0.3.12): output tanpa timeout lama
-/// tanpa timeout — Excel hung/dialog menunggu membuat
-/// PowerShell COM menggantung selamanya, thread watchdog/
-/// command ikut macet dan inflight tidak pernah lepas.
-/// Sekarang: spawn + baca stdout/stderr di thread pembaca
-/// (anti deadlock pipe penuh), poll try_wait, kill
-/// PowerShell sesudah timeout, error menyebut timeout-nya.
-/// Excel-nya sendiri tidak dibunuh (workbook user aman).
+/// Timeout COM (audit hang v0.3.12 + veto ronde 2 blocker 3):
+/// async command tidak lagi menjalankan COM sinkron di
+/// thread async (spawn_blocking di command), antrean
+/// single-flight punya deadline, timeout membunuh TREE
+/// proses (cucu yang mewarisi pipe ikut mati), join reader
+/// berbatas waktu, try_wait Err tidak leak, dan kill saat
+/// open/edit/action membersihkan DisplayAlerts + orphan
+/// sebisa mungkin dengan diag jujur.
 pub const COM_TIMEOUT_MS: u64 = 20_000;
 pub const COM_WATCHDOG_TIMEOUT_MS: u64 = 8_000;
-/// Single-flight COM global (veto): semua PowerShell COM
-/// Excel (open/reassert/edit/action/status) serial lewat
-/// satu mutex, tidak pernah dua COM bersamaan ke Excel.
-fn com_single_flight() -> &'static Mutex<()> {
-    static COM_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    COM_LOCK.get_or_init(|| Mutex::new(()))
+pub const COM_READER_DEADLINE_MS: u64 = 1_500;
+/// Deadline antrean single-flight (murni): menunggu giliran
+/// COM tidak boleh tanpa batas; separuh timeout eksekusi,
+/// dijepit 1-10dtk. Lewat deadline = tidak spawn, error
+/// menyebut antrean, bukan menggantung command selamanya.
+pub fn com_queue_deadline_ms(timeout_ms: u64) -> u64 {
+    (timeout_ms / 2).clamp(1_000, 10_000)
 }
+/// Keturunan proses dari pasangan (pid, ppid) (murni):
+/// BFS dari root, urutan bunuh = terbalik BFS (cucu dulu).
+pub fn descendants_of(pairs: &[(u32, u32)], root: u32) -> Vec<u32> {
+    let mut out: Vec<u32> = Vec::new();
+    let mut frontier = vec![root];
+    while let Some(parent) = frontier.pop() {
+        for &(pid, ppid) in pairs {
+            if ppid == parent && pid != root && !out.contains(&pid) {
+                out.push(pid);
+                frontier.push(pid);
+            }
+        }
+    }
+    out.reverse();
+    out
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ComWaitDecision {
+    Running,
+    TimedOutKillTree,
+    WaitErrorKillTree,
+}
+pub fn com_wait_decision(
+    try_wait: Result<Option<i32>, ()>,
+    elapsed_ms: u64,
+    timeout_ms: u64,
+) -> ComWaitDecision {
+    match try_wait {
+        Err(()) => ComWaitDecision::WaitErrorKillTree,
+        Ok(Some(_)) => ComWaitDecision::Running,
+        Ok(None) if elapsed_ms >= timeout_ms => ComWaitDecision::TimedOutKillTree,
+        Ok(None) => ComWaitDecision::Running,
+    }
+}
+/// Reader pipe berbatas (murni): sesudah deadline, reader
+/// ditinggal (detach) — join tanpa batas lama membuat
+/// single-flight mati permanen bila cucu mewarisi pipe.
+pub fn reader_collect_expired(elapsed_ms: u64) -> bool {
+    elapsed_ms >= COM_READER_DEADLINE_MS
+}
+
+/// Single-flight COM global dengan antrean berdeadline +
+/// guard RAII + poison-recovery (veto ronde 2 blocker 3).
+/// Semua PowerShell COM Excel serial; yang menunggu lewat
+/// deadline gagal cepat, tidak menumpuk tanpa batas.
+struct ComGate {
+    state: Mutex<ComGateState>,
+    cv: std::sync::Condvar,
+}
+struct ComGateState {
+    busy: bool,
+    queue: std::collections::VecDeque<u64>,
+    next: u64,
+}
+struct ComGateGuard;
+impl Drop for ComGateGuard {
+    fn drop(&mut self) {
+        let gate = com_gate();
+        let mut st = crate::embed_glue::lock_recover(&gate.state);
+        st.busy = false;
+        gate.cv.notify_all();
+    }
+}
+fn com_gate() -> &'static ComGate {
+    static GATE: OnceLock<ComGate> = OnceLock::new();
+    GATE.get_or_init(|| ComGate {
+        state: Mutex::new(ComGateState {
+            busy: false,
+            queue: std::collections::VecDeque::new(),
+            next: 1,
+        }),
+        cv: std::sync::Condvar::new(),
+    })
+}
+fn com_gate_acquire(deadline_ms: u64) -> Option<ComGateGuard> {
+    let gate = com_gate();
+    let start = std::time::Instant::now();
+    let mut st = crate::embed_glue::lock_recover(&gate.state);
+    let ticket = st.next;
+    st.next += 1;
+    st.queue.push_back(ticket);
+    loop {
+        if !st.busy && st.queue.front() == Some(&ticket) {
+            st.queue.pop_front();
+            st.busy = true;
+            return Some(ComGateGuard);
+        }
+        let elapsed = start.elapsed().as_millis() as u64;
+        if elapsed >= deadline_ms {
+            st.queue.retain(|t| *t != ticket);
+            gate.cv.notify_all();
+            return None;
+        }
+        let wait = std::time::Duration::from_millis(deadline_ms - elapsed);
+        let (guard, _timeout) = gate
+            .cv
+            .wait_timeout(st, wait)
+            .unwrap_or_else(|e| e.into_inner());
+        st = guard;
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ComCleanup {
+    close_orphan: bool,
+    restore_alerts: bool,
+}
+struct ComRunError {
+    msg: String,
+    killed: bool,
+}
+
 fn excel_com_powershell(script: &str, envs: &[(&str, String)]) -> Result<String, String> {
-    excel_com_powershell_timeout(script, envs, COM_TIMEOUT_MS)
+    // Open/edit/action/status membuat instance sendiri:
+    // kill di tengah wajib cleanup alerts + orphan.
+    excel_com_powershell_cleanup(
+        script, envs, COM_TIMEOUT_MS,
+        ComCleanup { close_orphan: true, restore_alerts: true },
+    )
 }
 fn excel_com_powershell_timeout(
     script: &str,
     envs: &[(&str, String)],
     timeout_ms: u64,
 ) -> Result<String, String> {
+    // Reassert menempel instance tertempel, tidak mengubah
+    // DisplayAlerts dan tidak membuat orphan: tanpa cleanup
+    // yang bisa menutup Excel user.
+    excel_com_powershell_cleanup(
+        script, envs, timeout_ms,
+        ComCleanup { close_orphan: false, restore_alerts: false },
+    )
+}
+fn excel_com_powershell_cleanup(
+    script: &str,
+    envs: &[(&str, String)],
+    timeout_ms: u64,
+    cleanup: ComCleanup,
+) -> Result<String, String> {
     #[cfg(target_os = "windows")]
     {
-        use std::io::Read;
-        let _com_guard = com_single_flight().lock().unwrap();
-        let mut cmd = crate::hidden_cmd::hidden_command("powershell");
-        cmd.args(["-NoProfile", "-NonInteractive", "-Command", script])
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped());
-        for (k, v) in envs { cmd.env(k, v); }
-        let mut child = cmd.spawn()
-            .map_err(|e| format!("Gagal menjalankan COM Automation Excel: {e}"))?;
-        let mut out_pipe = child.stdout.take();
-        let mut err_pipe = child.stderr.take();
-        let out_thread = std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            if let Some(pipe) = out_pipe.as_mut() { let _ = pipe.read_to_end(&mut buf); }
-            buf
-        });
-        let err_thread = std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            if let Some(pipe) = err_pipe.as_mut() { let _ = pipe.read_to_end(&mut buf); }
-            buf
-        });
-        let start = std::time::Instant::now();
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) => {
-                    if start.elapsed().as_millis() as u64 >= timeout_ms {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        let _ = out_thread.join();
-                        let _ = err_thread.join();
-                        return Err(format!(
-                            "COM Excel timeout {timeout_ms}ms: Excel tidak merespons (Not Responding/dialog menunggu?). PowerShell COM dihentikan, Excel tidak dibunuh."
-                        ));
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(50));
-                }
-                Err(e) => return Err(format!("Gagal menunggu COM Automation Excel: {e}")),
+        let queue_deadline = com_queue_deadline_ms(timeout_ms);
+        let Some(_gate) = com_gate_acquire(queue_deadline) else {
+            return Err(format!(
+                "COM Excel antrean penuh: menunggu giliran single-flight lewat deadline {queue_deadline}ms, PowerShell tidak di-spawn. Coba lagi sebentar."
+            ));
+        };
+        // Marker hwnd instance yang dibuat skrip (ditulis
+        // skrip sesudah New-Object) untuk cleanup orphan.
+        static MARKER_SEQ: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(0);
+        let seq = MARKER_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let marker = std::env::temp_dir().join(format!(
+            "lokana-com-marker-{}-{}-{}.txt",
+            std::process::id(), now_ms(), seq
+        ));
+        let mut all_envs: Vec<(&str, String)> = envs.to_vec();
+        all_envs.push((
+            "LOKANA_COM_MARKER",
+            marker.to_string_lossy().to_string(),
+        ));
+        let result = run_powershell_raw(script, &all_envs, timeout_ms);
+        let out = match result {
+            Ok(v) => Ok(v),
+            Err(e) => {
+                let note = if e.killed
+                    && (cleanup.close_orphan || cleanup.restore_alerts)
+                {
+                    com_cleanup_after_kill(&marker, cleanup)
+                } else {
+                    String::new()
+                };
+                Err(format!("{}{}", e.msg, note))
             }
         };
-        let stdout = out_thread.join().unwrap_or_default();
-        let stderr = err_thread.join().unwrap_or_default();
-        if !status.success() {
-            return Err(format!("Excel asli/COM gagal: {}", String::from_utf8_lossy(&stderr).trim()));
-        }
-        Ok(String::from_utf8_lossy(&stdout).trim().to_string())
+        let _ = std::fs::remove_file(&marker);
+        out
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (script, envs, timeout_ms);
+        let _ = (script, envs, timeout_ms, cleanup);
         Err("Microsoft Excel asli lewat COM hanya tersedia di Windows dengan Excel terpasang.".into())
+    }
+}
+
+/// Cleanup sesudah kill (veto ronde 2 blocker 3): finally
+/// PowerShell tidak jalan saat dibunuh, jadi DisplayAlerts
+/// bisa tertinggal false dan instance orphan memegang lock
+/// read-only. Sebisa mungkin: WM_CLOSE orphan dari marker
+/// (bukan hwnd tertempel), pulihkan DisplayAlerts lewat
+/// instance ROT, semua hasil disebut di diag error.
+#[cfg(target_os = "windows")]
+fn com_cleanup_after_kill(marker: &std::path::Path, cleanup: ComCleanup) -> String {
+    let mut notes: Vec<String> = Vec::new();
+    if cleanup.close_orphan {
+        let marker_hwnd: isize = std::fs::read_to_string(marker)
+            .ok()
+            .and_then(|t| t.trim().parse().ok())
+            .unwrap_or(0);
+        let glued = crate::embed_glue::lock_recover(embed_state())
+            .as_ref()
+            .map(|st| st.excel_hwnd)
+            .unwrap_or(0);
+        if marker_hwnd != 0 && marker_hwnd != glued && embed_win::alive(marker_hwnd) {
+            embed_win::close(marker_hwnd);
+            notes.push(format!(
+                "orphan Excel hwnd={marker_hwnd} dikirim WM_CLOSE (dialog simpan mungkin muncul di jendela Excel itu)"
+            ));
+        } else {
+            notes.push(format!(
+                "orphan tidak ditutup paksa (markerHwnd={marker_hwnd} hwndTertempel={glued}); bila file terkunci read-only, tutup instance Excel yatim dari Task Manager"
+            ));
+        }
+    }
+    if cleanup.restore_alerts {
+        let script = r#"
+try {
+  $excel = [Runtime.InteropServices.Marshal]::GetActiveObject('Excel.Application')
+  $excel.DisplayAlerts = $true
+  Write-Output ("displayAlertsDipulihkan=1 hwnd=" + $excel.Hwnd)
+} catch { Write-Output ("displayAlertsDipulihkan=0 err=" + $_.Exception.Message) }
+"#;
+        match run_powershell_raw(script, &[], 3_000) {
+            Ok(out) => notes.push(out.trim().to_string()),
+            Err(e) => notes.push(format!("cleanup DisplayAlerts gagal: {}", e.msg)),
+        }
+    }
+    if notes.is_empty() {
+        String::new()
+    } else {
+        format!(" Cleanup sesudah kill: {}.", notes.join("; "))
+    }
+}
+
+/// Bunuh tree proses PowerShell COM (veto ronde 2): cucu
+/// yang mewarisi pipe stdout/stderr ikut mati, reader tidak
+/// menggantung. Excel COM server BUKAN anak PowerShell,
+/// jadi workbook user tidak ikut dibunuh di sini.
+#[cfg(target_os = "windows")]
+fn kill_process_tree(root_pid: u32) {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW,
+        PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::System::Threading::{
+        OpenProcess, TerminateProcess, PROCESS_TERMINATE,
+    };
+    let mut pairs: Vec<(u32, u32)> = Vec::new();
+    unsafe {
+        if let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+            let mut entry = PROCESSENTRY32W {
+                dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+                ..Default::default()
+            };
+            if Process32FirstW(snap, &mut entry).is_ok() {
+                loop {
+                    pairs.push((entry.th32ProcessID, entry.th32ParentProcessID));
+                    if Process32NextW(snap, &mut entry).is_err() {
+                        break;
+                    }
+                }
+            }
+            let _ = CloseHandle(snap);
+        }
+    }
+    let mut victims = descendants_of(&pairs, root_pid);
+    victims.push(root_pid);
+    for pid in victims {
+        unsafe {
+            if let Ok(handle) = OpenProcess(PROCESS_TERMINATE, false, pid) {
+                let _ = TerminateProcess(handle, 1);
+                let _ = CloseHandle(handle);
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn run_powershell_raw(
+    script: &str,
+    envs: &[(&str, String)],
+    timeout_ms: u64,
+) -> Result<String, ComRunError> {
+    use std::io::Read;
+    let mut cmd = crate::hidden_cmd::hidden_command("powershell");
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    for (k, v) in envs { cmd.env(k, v); }
+    let mut child = cmd.spawn().map_err(|e| ComRunError {
+        msg: format!("Gagal menjalankan COM Automation Excel: {e}"),
+        killed: false,
+    })?;
+    let root_pid = child.id();
+    let (out_tx, out_rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    let (err_tx, err_rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    let mut out_pipe = child.stdout.take();
+    let mut err_pipe = child.stderr.take();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(pipe) = out_pipe.as_mut() { let _ = pipe.read_to_end(&mut buf); }
+        let _ = out_tx.send(buf);
+    });
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(pipe) = err_pipe.as_mut() { let _ = pipe.read_to_end(&mut buf); }
+        let _ = err_tx.send(buf);
+    });
+    // Kumpulkan reader berbatas: timeout pertama -> bunuh
+    // tree (cucu pemegang pipe) -> tunggu sekali lagi ->
+    // detach, jangan join tanpa batas.
+    let collect = |rx: &std::sync::mpsc::Receiver<Vec<u8>>| -> (Vec<u8>, bool) {
+        let deadline = std::time::Duration::from_millis(COM_READER_DEADLINE_MS);
+        match rx.recv_timeout(deadline) {
+            Ok(buf) => (buf, false),
+            Err(_) => {
+                kill_process_tree(root_pid);
+                match rx.recv_timeout(deadline) {
+                    Ok(buf) => (buf, false),
+                    Err(_) => (Vec::new(), true),
+                }
+            }
+        }
+    };
+    let start = std::time::Instant::now();
+    let status = loop {
+        let elapsed = start.elapsed().as_millis() as u64;
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if com_wait_decision(Ok(None), elapsed, timeout_ms)
+                    == ComWaitDecision::TimedOutKillTree
+                {
+                    kill_process_tree(root_pid);
+                    let _ = child.kill();
+                    // Tunggu berbatas, bukan wait() tanpa batas.
+                    for _ in 0..40 {
+                        match child.try_wait() {
+                            Ok(Some(_)) | Err(_) => break,
+                            Ok(None) => std::thread::sleep(
+                                std::time::Duration::from_millis(50)),
+                        }
+                    }
+                    let (_o, out_detached) = collect(&out_rx);
+                    let (_e, err_detached) = collect(&err_rx);
+                    return Err(ComRunError {
+                        msg: format!(
+                            "COM Excel timeout {timeout_ms}ms: Excel tidak merespons (Not Responding/dialog menunggu?). Tree PowerShell COM dihentikan (readerDetach stdout={} stderr={}), Excel tidak dibunuh.",
+                            out_detached as u8, err_detached as u8
+                        ),
+                        killed: true,
+                    });
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Err(e) => {
+                // try_wait Err tidak boleh leak child/reader.
+                kill_process_tree(root_pid);
+                let _ = child.kill();
+                for _ in 0..40 {
+                    match child.try_wait() {
+                        Ok(Some(_)) | Err(_) => break,
+                        Ok(None) => std::thread::sleep(
+                            std::time::Duration::from_millis(50)),
+                    }
+                }
+                let (_o, _) = collect(&out_rx);
+                let (_e, _) = collect(&err_rx);
+                return Err(ComRunError {
+                    msg: format!(
+                        "Gagal menunggu COM Automation Excel: {e}. Tree PowerShell dihentikan supaya tidak leak."
+                    ),
+                    killed: true,
+                });
+            }
+        }
+    };
+    let (stdout, out_detached) = collect(&out_rx);
+    let (stderr, err_detached) = collect(&err_rx);
+    let reader_note = if out_detached || err_detached {
+        format!(
+            " readerDetach stdout={} stderr={} (pipe dipegang proses cucu, reader ditinggal sesudah deadline {}ms)",
+            out_detached as u8, err_detached as u8, COM_READER_DEADLINE_MS
+        )
+    } else {
+        String::new()
+    };
+    if !status.success() {
+        return Err(ComRunError {
+            msg: format!(
+                "Excel asli/COM gagal: {}{}",
+                String::from_utf8_lossy(&stderr).trim(), reader_note
+            ),
+            killed: false,
+        });
+    }
+    Ok(format!(
+        "{}{}",
+        String::from_utf8_lossy(&stdout).trim(), reader_note
+    ))
+}
+
+#[cfg(test)]
+mod com_logic_tests {
+    use super::*;
+    #[test]
+    fn com_queue_deadline_bounded() {
+        assert_eq!(com_queue_deadline_ms(20_000), 10_000);
+        assert_eq!(com_queue_deadline_ms(8_000), 4_000);
+        assert_eq!(com_queue_deadline_ms(100), 1_000);
+        assert_eq!(com_queue_deadline_ms(999_999), 10_000);
+    }
+    #[test]
+    fn kill_tree_descendants_deepest_first() {
+        // 100 PowerShell -> 101 cucu -> 102 cicit pemegang
+        // pipe; 200 proses lain tidak disentuh.
+        let pairs = [(100, 1), (101, 100), (102, 101), (200, 1), (103, 100)];
+        let victims = descendants_of(&pairs, 100);
+        assert!(victims.contains(&101) && victims.contains(&102)
+            && victims.contains(&103));
+        assert!(!victims.contains(&200) && !victims.contains(&100));
+        assert!(victims.iter().position(|p| *p == 102)
+            < victims.iter().position(|p| *p == 101),
+            "cicit dibunuh sebelum cucu: {victims:?}");
+        assert!(descendants_of(&pairs, 999).is_empty());
+    }
+    #[test]
+    fn com_wait_and_reader_deadline_logic() {
+        assert_eq!(com_wait_decision(Ok(None), 100, 8_000),
+            ComWaitDecision::Running);
+        assert_eq!(com_wait_decision(Ok(None), 8_000, 8_000),
+            ComWaitDecision::TimedOutKillTree);
+        assert_eq!(com_wait_decision(Err(()), 0, 8_000),
+            ComWaitDecision::WaitErrorKillTree,
+            "try_wait Err = kill tree, bukan leak");
+        assert!(!reader_collect_expired(COM_READER_DEADLINE_MS - 1));
+        assert!(reader_collect_expired(COM_READER_DEADLINE_MS));
     }
 }
 
 #[tauri::command]
 pub async fn xl_excel_status() -> ExcelComStatus {
+    // Veto ronde 2 blocker 3: COM/Win32 sinkron di thread
+    // blocking khusus (spawn_blocking), bukan thread async.
+    tauri::async_runtime::spawn_blocking(xl_excel_status_sync)
+        .await
+        .unwrap_or_else(|e| ExcelComStatus {
+            installed: false,
+            version: String::new(),
+            detail: format!("Thread COM Excel gagal: {e}"),
+        })
+}
+fn xl_excel_status_sync() -> ExcelComStatus {
     let script = format!("{}\n{}", COM_FINALLY_PS, r#"
 $ErrorActionPreference = 'Stop'
 $excel = $null
 try {
   $excel = New-Object -ComObject Excel.Application
+try { Set-Content -LiteralPath $env:LOKANA_COM_MARKER -Value ([string]$excel.Hwnd) } catch {}
   Write-Output $excel.Version
 } finally { Close-LokanaExcel $excel $null $true }
 "#);
@@ -1367,6 +1776,23 @@ try {
 
 #[tauri::command]
 pub async fn xl_excel_com_action(
+    app: AppHandle,
+    id: String,
+    rel: String,
+    sheet: String,
+    range: String,
+    action: String,
+    value: String,
+) -> Result<String, String> {
+    // Veto ronde 2 blocker 3: COM/Win32 sinkron di thread
+    // blocking khusus (spawn_blocking), bukan thread async.
+    tauri::async_runtime::spawn_blocking(move || {
+        xl_excel_com_action_sync(app, id, rel, sheet, range, action, value)
+    })
+    .await
+    .unwrap_or_else(|e| Err(format!("Thread COM Excel gagal: {e}")))
+}
+fn xl_excel_com_action_sync(
     app: AppHandle,
     id: String,
     rel: String,
@@ -1402,6 +1828,7 @@ $ErrorActionPreference = 'Stop'
 $excel = $null; $wb = $null; $alerts0 = $true
 try {
   $excel = New-Object -ComObject Excel.Application
+try { Set-Content -LiteralPath $env:LOKANA_COM_MARKER -Value ([string]$excel.Hwnd) } catch {}
   $excel.Visible = $true
   $alerts0 = $excel.DisplayAlerts
   $excel.DisplayAlerts = $false
@@ -1557,6 +1984,16 @@ static RIBBON_HUNG_STREAK: std::sync::atomic::AtomicU32 =
 #[cfg(target_os = "windows")]
 static RIBBON_LAST_FULL_MS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
+/// Hung-stop TERPISAH dari RIBBON_STOPPED (veto ronde 2
+/// blocker 8): hung bukan BERHENTI permanen; sesudah
+/// cooldown 30dtk dan Excel responsif, watchdog pulih
+/// tanpa reset budget attempts.
+#[cfg(target_os = "windows")]
+static RIBBON_HUNG_STOPPED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+#[cfg(target_os = "windows")]
+static RIBBON_HUNG_RECOVER_AFTER_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
 #[cfg(target_os = "windows")]
 fn ribbon_last_error() -> &'static Mutex<String> {
     static LAST: OnceLock<Mutex<String>> = OnceLock::new();
@@ -1565,9 +2002,22 @@ fn ribbon_last_error() -> &'static Mutex<String> {
 #[cfg(target_os = "windows")]
 fn ribbon_watchdog_diag(excel_hwnd: isize) -> String {
     use std::sync::atomic::Ordering;
-    format!(
+    // Cache maks 1/dtk (veto ronde 2 blocker 4): diag ini
+    // EnumWindows dialog; panggilan rapat memakai cache.
+    static CACHE: OnceLock<Mutex<(u64, isize, String)>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new((0, 0, String::new())));
+    {
+        let guard = lock_recover(cache);
+        if guard.1 == excel_hwnd && now_ms().saturating_sub(guard.0) < 1000
+            && !guard.2.is_empty()
+        {
+            return guard.2.clone();
+        }
+    }
+    let text = format!(
         "watchdog: state={} attempts={}/{} inflight={} hungStreak={} hung={} circuitOpen={} lastError=[{}]",
         if RIBBON_STOPPED.load(Ordering::SeqCst) { "BERHENTI" }
+        else if RIBBON_HUNG_STOPPED.load(Ordering::SeqCst) { "BERHENTI-hung-cooldown" }
         else if RIBBON_INFLIGHT.load(Ordering::SeqCst) { "COM-berjalan" }
         else { "siaga" },
         RIBBON_ATTEMPTS.load(Ordering::SeqCst),
@@ -1576,15 +2026,18 @@ fn ribbon_watchdog_diag(excel_hwnd: isize) -> String {
         RIBBON_HUNG_STREAK.load(Ordering::SeqCst),
         embed_win::is_hung(excel_hwnd) as u8,
         hung_circuit_open(RIBBON_HUNG_STREAK.load(Ordering::SeqCst)) as u8,
-        ribbon_last_error().lock().unwrap().clone(),
+        ribbon_last_error().lock().unwrap_or_else(|e| e.into_inner()).clone(),
     ) + &format!(
-        " excelPid={} dialogModal={}",
+        " excelPid={} dialogModal={} hungRecoverAfterMs={}",
         embed_win::excel_pid(excel_hwnd),
         {
             let d = embed_win::excel_dialogs(excel_hwnd);
             if d.is_empty() { "tidak-ada".to_string() } else { d.join(";") }
-        }
-    )
+        },
+        RIBBON_HUNG_RECOVER_AFTER_MS.load(Ordering::SeqCst),
+    );
+    *lock_recover(cache) = (now_ms(), excel_hwnd, text.clone());
+    text
 }
 
 #[cfg(target_os = "windows")]
@@ -1594,16 +2047,18 @@ fn ribbon_watchdog_reset() {
     RIBBON_LAST_MS.store(now_ms(), Ordering::SeqCst);
     RIBBON_WAS_VISIBLE.store(true, Ordering::SeqCst);
     RIBBON_STOPPED.store(false, Ordering::SeqCst);
+    RIBBON_HUNG_STOPPED.store(false, Ordering::SeqCst);
+    RIBBON_HUNG_RECOVER_AFTER_MS.store(0, Ordering::SeqCst);
     RIBBON_HUNG_STREAK.store(0, Ordering::SeqCst);
     RIBBON_LAST_FULL_MS.store(0, Ordering::SeqCst);
-    *ribbon_last_error().lock().unwrap() = String::new();
+    *lock_recover(ribbon_last_error()) = String::new();
 }
 
 #[cfg(target_os = "windows")]
 fn ribbon_watchdog_tick(excel_hwnd: isize) {
     use std::sync::atomic::Ordering;
     let (visible, opening, open_id, path) = {
-        let guard = embed_state().lock().unwrap();
+        let guard = embed_state().lock().unwrap_or_else(|e| e.into_inner());
         match guard.as_ref() {
             Some(st) if st.excel_hwnd == excel_hwnd => {
                 (st.visible, st.opening, st.open_id, st.path.clone())
@@ -1644,23 +2099,54 @@ fn ribbon_watchdog_tick(excel_hwnd: isize) {
     if RIBBON_INFLIGHT.load(Ordering::SeqCst) {
         return;
     }
-    // Circuit breaker hung: Excel Not Responding tidak
-    // boleh di-probe COM / di-restore. 2 deteksi beruntun
-    // = berhenti + diag; streak bersih saat responsif lagi
-    // (tick berikut boleh menilai ulang, budget tetap).
+    // Recovery hung (veto ronde 2 blocker 8): sesudah
+    // cooldown, Excel responsif = watchdog hidup lagi
+    // TANPA reset budget attempts; masih hung = cooldown
+    // diperpanjang. Bukan BERHENTI permanen.
+    if RIBBON_HUNG_STOPPED.load(Ordering::SeqCst) {
+        match hung_recovery_decision(
+            true,
+            RIBBON_HUNG_RECOVER_AFTER_MS.load(Ordering::SeqCst),
+            now_ms(),
+            embed_win::is_hung(excel_hwnd),
+        ) {
+            HungRecovery::WaitCooldown | HungRecovery::NotStopped => return,
+            HungRecovery::ExtendCooldown => {
+                RIBBON_HUNG_RECOVER_AFTER_MS.store(
+                    now_ms() + HUNG_RECOVERY_COOLDOWN_MS, Ordering::SeqCst);
+                *lock_recover(ribbon_last_error()) =
+                    "Excel masih NOT RESPONDING: cooldown watchdog diperpanjang 30dtk".into();
+                return;
+            }
+            HungRecovery::Recovered => {
+                RIBBON_HUNG_STOPPED.store(false, Ordering::SeqCst);
+                RIBBON_HUNG_STREAK.store(0, Ordering::SeqCst);
+                // Backoff sebelum COM berikut; attempts tetap.
+                RIBBON_LAST_MS.store(now_ms(), Ordering::SeqCst);
+                *lock_recover(ribbon_last_error()) =
+                    "Excel responsif lagi: watchdog pulih sesudah cooldown hung (budget attempts tidak direset)".into();
+            }
+        }
+    }
+    // Circuit breaker hung: 2 deteksi beruntun = hung-stop
+    // cooldown + diag (diag dihitung di LUAR lock state).
     if embed_win::is_hung(excel_hwnd) {
-        let streak = RIBBON_HUNG_STREAK.fetch_add(1, Ordering::SeqCst) + 1;
-        if hung_circuit_open(streak) && !RIBBON_STOPPED.swap(true, Ordering::SeqCst) {
-            *ribbon_last_error().lock().unwrap() =
-                "Excel NOT RESPONDING: watchdog BERHENTI spawn COM sampai open/transisi visible berikut".into();
-            let mut guard = embed_state().lock().unwrap();
+        let streak = RIBBON_HUNG_STREAK.load(Ordering::SeqCst);
+        let streak = if streak < 2 {
+            RIBBON_HUNG_STREAK.fetch_add(1, Ordering::SeqCst) + 1
+        } else { streak };
+        if hung_circuit_open(streak)
+            && !RIBBON_HUNG_STOPPED.swap(true, Ordering::SeqCst)
+        {
+            RIBBON_HUNG_RECOVER_AFTER_MS.store(
+                now_ms() + HUNG_RECOVERY_COOLDOWN_MS, Ordering::SeqCst);
+            *lock_recover(ribbon_last_error()) =
+                "Excel NOT RESPONDING: watchdog berhenti spawn COM, cooldown 30dtk lalu menilai ulang (bukan permanen)".into();
+            let watchdog_diag = ribbon_watchdog_diag(excel_hwnd);
+            let mut guard = lock_recover(embed_state());
             if let Some(st) = guard.as_mut() {
                 if st.excel_hwnd == excel_hwnd && st.open_id == open_id {
-                    st.com_diag = format!(
-                        "{} | {}",
-                        st.com_diag,
-                        ribbon_watchdog_diag(excel_hwnd)
-                    );
+                    st.com_diag = format!("{} | {}", st.com_diag, watchdog_diag);
                     st.diag = format!("{}\nCOM: {}", st.diag, st.com_diag);
                 }
             }
@@ -1704,7 +2190,7 @@ fn ribbon_watchdog_tick(excel_hwnd: isize) {
     // dialog; jangan spawn, catat di diag watchdog.
     let dialogs = embed_win::excel_dialogs(excel_hwnd);
     if !dialogs.is_empty() {
-        *ribbon_last_error().lock().unwrap() =
+        *ribbon_last_error().lock().unwrap_or_else(|e| e.into_inner()) =
             format!("dialog modal Excel {}: watchdog tidak spawn COM", dialogs.join(";"));
         return;
     }
@@ -1712,6 +2198,11 @@ fn ribbon_watchdog_tick(excel_hwnd: isize) {
     RIBBON_ATTEMPTS.store(attempts + 1, Ordering::SeqCst);
     RIBBON_LAST_MS.store(now_ms(), Ordering::SeqCst);
     std::thread::spawn(move || {
+        // Inflight guard RAII (veto ronde 2 blocker 8):
+        // panic pun melepas inflight; catch_unwind mencatat
+        // panic ke diag, bukan nyangkut permanen.
+        let _inflight = BoolGuard(&RIBBON_INFLIGHT);
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         // Watchdog tidak aktivasi (aktivasi sekali saat open).
         let result = excel_com_ribbon_reassert(excel_hwnd, &path, false);
         // COM sehat tapi child tetap 0: restore berikutnya
@@ -1724,26 +2215,29 @@ fn ribbon_watchdog_tick(excel_hwnd: isize) {
         // STOPPED sesudah reset Reopen — itu menghidupkan
         // lagi watchdog-mati-permanen lewat pintu belakang.
         let still_current = {
-            let guard = embed_state().lock().unwrap();
+            let guard = embed_state().lock().unwrap_or_else(|e| e.into_inner());
             matches!(guard.as_ref(), Some(st)
                 if st.excel_hwnd == excel_hwnd
                     && st.open_id == open_id
                     && !st.opening)
         };
-        // COM timeout = Excel hung/dialog: berhenti, jangan
-        // attempt kedua menembak COM ke Excel yang sama.
+        // Timeout / RPC rejected / COM sehat child 0 =
+        // berhenti spawn (veto ronde 2 blocker 8: RPC
+        // rejected lama tidak menghentikan watchdog).
         let timed_out = result.contains("COM Excel timeout");
-        if timed_out || result.contains("gagal") {
-            *ribbon_last_error().lock().unwrap() = result.clone();
+        if timed_out || com_rpc_rejected(&result) || result.contains("gagal") {
+            *lock_recover(ribbon_last_error()) = result.clone();
         }
-        let stop = still_current
-            && (watchdog_should_stop(&result, health_after) || timed_out);
+        let stop_reason = watchdog_stop_reason(&result, health_after);
+        let _ = watchdog_should_stop(&result, health_after);
+        let stop = still_current && stop_reason.is_some();
         if stop {
             RIBBON_STOPPED.store(true, Ordering::SeqCst);
         }
         let result = if stop {
             format!(
-                "{result} | watchdog BERHENTI spawn: COM ribbon sehat tapi child MsoCommandBar tetap h=0, restore COM tidak akan mengubahnya; kirim screenshot Detail teknis"
+                "{result} | watchdog BERHENTI spawn: {}; kirim screenshot Detail teknis",
+                stop_reason.unwrap_or("berhenti")
             )
         } else {
             result
@@ -1751,7 +2245,7 @@ fn ribbon_watchdog_tick(excel_hwnd: isize) {
         // Snapshot di bawah lock, glue di LUAR lock (veto),
         // diag diterapkan hanya bila gen/open masih sama.
         let snapshot = {
-            let guard = embed_state().lock().unwrap();
+            let guard = embed_state().lock().unwrap_or_else(|e| e.into_inner());
             guard.as_ref()
                 .filter(|st| st.excel_hwnd == excel_hwnd && st.open_id == open_id)
                 .cloned()
@@ -1767,93 +2261,120 @@ fn ribbon_watchdog_tick(excel_hwnd: isize) {
                     snap.excel_hwnd, snap.owner_hwnd, snap.rect, show, snap.gen, false,
                 ))
             };
-            let mut guard = embed_state().lock().unwrap();
-            if let Some(st) = guard.as_mut() {
-                if st.excel_hwnd == excel_hwnd
-                    && st.open_id == open_id
-                    && st.gen == snap.gen
-                {
-                    st.com_diag = format!(
-                        "{} | watchdog#{} {} | {}",
-                        st.com_diag,
-                        attempts + 1,
-                        result,
-                        ribbon_watchdog_diag(excel_hwnd)
-                    );
-                    if let Some(diag) = diag {
-                        st.diag = diag;
-                        st.diag_hidden = !show;
+            // Diag watchdog (EnumWindows) + hide di LUAR
+            // lock state (veto ronde 2 blocker 2).
+            let watchdog_diag = ribbon_watchdog_diag(excel_hwnd);
+            let mut hide_hwnd = 0;
+            {
+                let mut guard = lock_recover(embed_state());
+                if let Some(st) = guard.as_mut() {
+                    if st.excel_hwnd == excel_hwnd
+                        && st.open_id == open_id
+                        && st.gen == snap.gen
+                    {
+                        st.com_diag = format!(
+                            "{} | watchdog#{} {} | {}",
+                            st.com_diag, attempts + 1, result, watchdog_diag
+                        );
+                        if let Some(diag) = diag {
+                            st.diag = diag;
+                            st.diag_hidden = !show;
+                        }
+                        if !st.com_diag.is_empty()
+                            && !st.diag.contains(&st.com_diag)
+                        {
+                            st.diag = format!("{}\nCOM: {}", st.diag, st.com_diag);
+                        }
+                    } else if !st.visible {
+                        hide_hwnd = st.excel_hwnd;
                     }
-                    if !st.com_diag.is_empty() && !st.diag.contains(&st.com_diag) {
-                        st.diag = format!("{}\nCOM: {}", st.diag, st.com_diag);
-                    }
-                } else if !st.visible && embed_win::is_visible(st.excel_hwnd) {
-                    embed_win::show(st.excel_hwnd, false);
                 }
             }
+            if hide_hwnd != 0 {
+                embed_win::show(hide_hwnd, false);
+            }
         }
-        RIBBON_INFLIGHT.store(false, Ordering::SeqCst);
+        }));
+        if run.is_err() {
+            *lock_recover(ribbon_last_error()) =
+                "watchdog panic tertangkap: inflight dilepas guard RAII, watchdog tidak nyangkut; kirim screenshot Detail teknis".into();
+        }
     });
 }
 
 fn embed_monitor(app: AppHandle, excel_hwnd: isize) {
+    // Satu monitor per hwnd (veto ronde 2 blocker 4): hwnd
+    // dipakai ulang Excel baru dilayani monitor lama yang
+    // membaca state terbaru; spawn kedua ditolak registry.
+    #[cfg(target_os = "windows")]
+    {
+        let mut guard = lock_recover(monitor_registry());
+        if !monitor_spawn_decision(guard.contains(&excel_hwnd)) {
+            return;
+        }
+        guard.insert(excel_hwnd);
+    }
     std::thread::spawn(move || {
-        // Monitor adaptif (audit hang): 120ms hanya saat
-        // belum stabil; geometri persis pane / backoff retry
-        // = stabil 500ms; circuit hung = 2000ms. Lama 120ms
-        // selamanya = glue+diag penuh 8,33x/dtk saat diam.
-        let mut stable_streak: u32 = 0;
+        // Monitor adaptif (veto ronde 2 blocker 4): stabil
+        // EKSPLISIT (TickReport.stable dari settled/hidden,
+        // bukan substring diag) = sleep 1000ms; belum stabil
+        // 120ms tapi glue/diag monitor maks 1/dtk; circuit
+        // hung 2000ms. Clamp terverifikasi = settled.
+        let mut stable = false;
+        let mut last_glue_ms: u64 = 0;
         loop {
-        let hung_circuit = {
-            #[cfg(target_os = "windows")]
-            {
-                hung_circuit_open(
-                    RIBBON_HUNG_STREAK.load(std::sync::atomic::Ordering::SeqCst),
-                )
-            }
-            #[cfg(not(target_os = "windows"))]
-            {
-                false
-            }
-        };
-        std::thread::sleep(std::time::Duration::from_millis(monitor_sleep_ms(
-            stable_streak >= 20,
-            hung_circuit,
-        )));
-        // v0.3.7 B1: monitor_tick holds the state lock across
-        // glue and is generation-stamped; a hide/resize either
-        // runs wholly before a tick (tick then sees the new
-        // state) or wholly after it. The v0.3.6 snapshot-then-
-        // glue-outside-lock could resurrect hidden Excel and
-        // enforce a stale rect/diag after a resize.
-        match monitor_tick(embed_state(), excel_hwnd) {
-            TickOutcome::Running => {
+            let hung_circuit = {
                 #[cfg(target_os = "windows")]
-                ribbon_watchdog_tick(excel_hwnd);
-                let stable = {
-                    let guard = embed_state().lock().unwrap();
-                    guard.as_ref().map(|st| {
-                        !st.visible
-                            || st.diag.contains("persis pane")
-                            || st.diag.contains("retry berkala backoff")
-                            || st.diag.contains("NOT RESPONDING")
-                    }).unwrap_or(false)
-                };
-                if stable {
-                    stable_streak = stable_streak.saturating_add(1);
-                } else {
-                    stable_streak = 0;
+                {
+                    hung_circuit_open(
+                        RIBBON_HUNG_STREAK.load(std::sync::atomic::Ordering::SeqCst),
+                    ) || RIBBON_HUNG_STOPPED
+                        .load(std::sync::atomic::Ordering::SeqCst)
+                }
+                #[cfg(not(target_os = "windows"))]
+                {
+                    false
+                }
+            };
+            std::thread::sleep(std::time::Duration::from_millis(monitor_sleep_ms(
+                stable,
+                hung_circuit,
+            )));
+            let allow_glue = now_ms().saturating_sub(last_glue_ms) >= 1000
+                || last_glue_ms == 0;
+            let report = monitor_tick(embed_state(), excel_hwnd, allow_glue);
+            if allow_glue {
+                last_glue_ms = now_ms();
+            }
+            match report.outcome {
+                TickOutcome::Running => {
+                    stable = report.stable;
+                    #[cfg(target_os = "windows")]
+                    ribbon_watchdog_tick(excel_hwnd);
+                }
+                TickOutcome::Gone | TickOutcome::Closed(_) => {
+                    #[cfg(target_os = "windows")]
+                    monitor_unregister(excel_hwnd);
+                    if let TickOutcome::Closed(path) = report.outcome {
+                        use tauri::Emitter;
+                        let _ = app.emit("xl-excel-embed-closed", path);
+                    }
+                    return;
                 }
             }
-            TickOutcome::Gone => return,
-            TickOutcome::Closed(path) => {
-                use tauri::Emitter;
-                let _ = app.emit("xl-excel-embed-closed", path);
-                return;
-            }
-        }
         }
     });
+}
+
+#[cfg(target_os = "windows")]
+fn monitor_registry() -> &'static Mutex<std::collections::HashSet<isize>> {
+    static MONITORS: OnceLock<Mutex<std::collections::HashSet<isize>>> =
+        OnceLock::new();
+    MONITORS.get_or_init(|| Mutex::new(std::collections::HashSet::new()))
+}
+#[cfg(target_os = "windows")]
+fn monitor_unregister(excel_hwnd: isize) {
+    lock_recover(monitor_registry()).remove(&excel_hwnd);
 }
 
 fn next_open_id() -> u64 {
@@ -1994,6 +2515,7 @@ $excel.UserControl = $true
 # terukur sesudah skrip ini, sebelum glue.
 $excel.Visible = $true
 try { $excel.Interactive = $true } catch {}
+try { Set-Content -LiteralPath $env:LOKANA_COM_MARKER -Value ([string]$excel.Hwnd) } catch {}
 $alerts0 = $excel.DisplayAlerts
 $excel.DisplayAlerts = $false
 try {
@@ -2043,6 +2565,20 @@ Write-Output ("{0}|{1}|appWindowState={2} wbWindowState={3} visibleSebelumOpen=1
 /// variabel yang dihilangkan; watchdog hanya restore).
 /// Workbook target dicari dari FullName == path tertempel,
 /// bukan ActiveWorkbook.
+/// Sumber C# Oleacc; nama DLL cache membawa SHA-256 konten
+/// ini (veto ronde 2 blocker 6), bukan nama prediktabel
+/// nama prediktabel lama yang bisa parsial/stale/pre-plant.
+#[cfg(target_os = "windows")]
+const OLEACC_SRC: &str = "using System;\nusing System.Runtime.InteropServices;\npublic static class LokanaOleacc {\n  [DllImport(\"oleacc.dll\")]\n  public static extern int AccessibleObjectFromWindow(IntPtr hwnd, uint dwObjectID, ref Guid riid, [MarshalAs(UnmanagedType.IDispatch)] out object ppvObject);\n}\n";
+#[cfg(target_os = "windows")]
+fn oleacc_dll_file_name() -> String {
+    use sha2::Digest;
+    let mut hasher = sha2::Sha256::new();
+    hasher.update(OLEACC_SRC.as_bytes());
+    let digest = hasher.finalize();
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    oleacc_dll_name(&hex)
+}
 #[cfg(target_os = "windows")]
 fn excel_com_ribbon_reassert(expect_hwnd: isize, target_path: &str, activate: bool) -> String {
     let excel7 = embed_win::excel7_child(expect_hwnd);
@@ -2057,22 +2593,47 @@ $attach = 'gagal'; $excel = $null; $win = $null; $attachErr = ''
 $excel7 = [IntPtr][int64]$env:LOKANA_XL_EXCEL7
 if ($excel7 -ne [IntPtr]::Zero) {
   try {
-    # Add-Type compile SEKALI ke DLL cache TEMP (veto: tanpa
-    # compile C# tiap spawn reassert); spawn berikut load DLL.
+    # DLL cache hash konten (veto ronde 2 blocker 6): nama
+    # dari Rust (SHA-256 sumber), compile ke temp UNIK lalu
+    # rename ke nama final (tidak ada DLL parsial di nama
+    # final), load gagal = hapus + compile ulang SEKALI,
+    # gagal lagi = fallback ROT dengan diag dllCache.
     if (-not ('LokanaOleacc' -as [type])) {
-      $oleDll = Join-Path $env:TEMP 'LokanaOleacc-v1.dll'
+      $oleDll = Join-Path $env:TEMP $env:LOKANA_OLEACC_DLL
+      $oleSrc = $env:LOKANA_OLEACC_SRC
+      function Build-LokanaOleacc {
+        $tmpDll = $oleDll + '.' + $PID + '.' + [Guid]::NewGuid().ToString('N') + '.tmp.dll'
+        try {
+          Add-Type -OutputAssembly $tmpDll -TypeDefinition $oleSrc
+          try { Move-Item -LiteralPath $tmpDll -Destination $oleDll -Force -ErrorAction Stop }
+          catch {
+            # Balapan compile lain menang: pakai file finalnya.
+            Remove-Item -LiteralPath $tmpDll -Force -ErrorAction SilentlyContinue
+            if (-not (Test-Path -LiteralPath $oleDll)) { throw }
+          }
+        } catch {
+          Remove-Item -LiteralPath $tmpDll -Force -ErrorAction SilentlyContinue
+          throw
+        }
+      }
       if (Test-Path -LiteralPath $oleDll) {
-        Add-Type -Path $oleDll
+        try { Add-Type -Path $oleDll -ErrorAction Stop }
+        catch {
+          $attachErr = "dllCache=load-gagal-hapus-compile-ulang:$($_.Exception.Message)"
+          Remove-Item -LiteralPath $oleDll -Force -ErrorAction SilentlyContinue
+          Build-LokanaOleacc
+          Add-Type -Path $oleDll -ErrorAction Stop
+          $attachErr = "$attachErr dllCache=compile-ulang-ok"
+        }
       } else {
-        Add-Type -OutputAssembly $oleDll -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class LokanaOleacc {
-  [DllImport("oleacc.dll")]
-  public static extern int AccessibleObjectFromWindow(IntPtr hwnd, uint dwObjectID, ref Guid riid, [MarshalAs(UnmanagedType.IDispatch)] out object ppvObject);
-}
-'@
-        Add-Type -Path $oleDll
+        Build-LokanaOleacc
+        try { Add-Type -Path $oleDll -ErrorAction Stop }
+        catch {
+          $attachErr = "dllCache=load-baru-gagal-hapus-compile-ulang:$($_.Exception.Message)"
+          Remove-Item -LiteralPath $oleDll -Force -ErrorAction SilentlyContinue
+          Build-LokanaOleacc
+          Add-Type -Path $oleDll -ErrorAction Stop
+        }
       }
     }
     $iid = [Guid]'{00020400-0000-0000-C000-000000000046}'
@@ -2138,6 +2699,8 @@ Write-Output ("attach={0} hwndCOM={1} hwndTertempel={2} excel7={3} activate={4} 
             ("LOKANA_XL_PATH", target_path.to_string()),
             ("LOKANA_XL_CHILD_H", child_h.to_string()),
             ("LOKANA_XL_ACTIVATE", if activate { "1".into() } else { "0".into() }),
+            ("LOKANA_OLEACC_DLL", oleacc_dll_file_name()),
+            ("LOKANA_OLEACC_SRC", OLEACC_SRC.to_string()),
         ],
         COM_WATCHDOG_TIMEOUT_MS,
     ) {
@@ -2148,6 +2711,17 @@ Write-Output ("attach={0} hwndCOM={1} hwndTertempel={2} excel7={3} activate={4} 
 
 #[tauri::command]
 pub async fn xl_excel_embed_open(
+    app: AppHandle, id: String, rel: String, rect: EmbedRect,
+) -> Result<ExcelEmbedStatus, String> {
+    // Veto ronde 2 blocker 3: COM/Win32 sinkron di thread
+    // blocking khusus (spawn_blocking), bukan thread async.
+    tauri::async_runtime::spawn_blocking(move || {
+        xl_excel_embed_open_sync(app, id, rel, rect)
+    })
+    .await
+    .unwrap_or_else(|e| Err(format!("Thread COM Excel gagal: {e}")))
+}
+fn xl_excel_embed_open_sync(
     app: AppHandle, id: String, rel: String, rect: EmbedRect,
 ) -> Result<ExcelEmbedStatus, String> {
     let ws = get_workspace(&app, &id, "read")?;
@@ -2166,46 +2740,23 @@ pub async fn xl_excel_embed_open(
             .ok_or("Jendela utama Lokana tidak ditemukan.")?;
         let target_s = target.to_string_lossy().to_string();
         let open_id = next_open_id();
-        // Decide under the lock, install placeholder/opening
-        // state BEFORE any COM call (iterasi 2 B1/B7/B8):
-        // - same file alive: reopen; WindowState reasserted via
-        //   COM below, hide during it wins.
-        // - different file alive: yatim handling — restore the
-        //   old window to a normal frame/owner FIRST so an async
-        //   WM_CLOSE save dialog is visible and answerable, then
-        //   WM_CLOSE. Its orig_style is carried in the
-        //   placeholder: if COM reuses the same instance/hwnd,
-        //   orig_style must be the pre-strip original, never the
-        //   stripped style captured from a glued window.
-        // - none: fresh placeholder.
+        // Veto ronde 2 blocker 2: lock state hanya mutasi/
+        // snapshot; alive/restore/close/glue/owner_usable/
+        // style semua Win32 cross-process di LUAR lock, dan
+        // intent terakhir dicek lagi sesudah glue.
         #[derive(Clone, Copy)]
         enum Plan { Reopen(isize), Fresh(isize) }
-        let plan = {
-            let mut guard = embed_state().lock().unwrap();
-            if let Some(st) = guard.as_mut() {
-                if st.opening {
-                    return Err("Excel sedang dibuka di dalam Lokana, tunggu sebentar lalu coba lagi.".into());
-                }
-                if st.path == target_s && embed_win::alive(st.excel_hwnd) {
-                    st.opening = true;
-                    st.open_id = open_id;
-                    st.cancel = String::new();
-                    st.owner_hwnd = owner;
-                    st.gen += 1;
-                    st.rect = rect;
-                    st.visible = true;
-                    Plan::Reopen(st.excel_hwnd)
-                } else {
-                    let (prev_hwnd, prev_orig, prev_ex) =
-                        if embed_win::alive(st.excel_hwnd) {
-                            (st.excel_hwnd, st.orig_style, st.orig_ex_style)
-                        } else {
-                            (0, 0, 0)
-                        };
-                    if prev_hwnd != 0 {
-                        embed_win::restore(prev_hwnd, prev_orig, prev_ex);
-                        embed_win::close(prev_hwnd);
-                    }
+        let plan = loop {
+            let snapshot = {
+                let guard = lock_recover(embed_state());
+                guard.as_ref().map(|st| (
+                    st.opening, st.path.clone(), st.excel_hwnd,
+                    st.orig_style, st.orig_ex_style,
+                ))
+            };
+            let Some((opening, path, hwnd, orig, orig_ex)) = snapshot else {
+                let mut guard = lock_recover(embed_state());
+                if guard.is_none() {
                     *guard = Some(EmbedState {
                         excel_hwnd: 0, owner_hwnd: owner,
                         orig_style: 0, orig_ex_style: 0,
@@ -2213,34 +2764,80 @@ pub async fn xl_excel_embed_open(
                         diag: String::new(), gen: 1, com_diag: String::new(),
                         opening: true, open_id, cancel: String::new(),
                         diag_hidden: false,
-                        prev_hwnd, prev_orig_style: prev_orig,
-                        prev_orig_ex_style: prev_ex,
+                        prev_hwnd: 0, prev_orig_style: 0,
+                        prev_orig_ex_style: 0,
                     });
-                    Plan::Fresh(prev_hwnd)
+                    break Plan::Fresh(0);
                 }
-            } else {
-                *guard = Some(EmbedState {
-                    excel_hwnd: 0, owner_hwnd: owner,
-                    orig_style: 0, orig_ex_style: 0,
-                    rect, visible: true, path: target_s.clone(),
-                    diag: String::new(), gen: 1, com_diag: String::new(),
-                    opening: true, open_id, cancel: String::new(),
-                    diag_hidden: false,
-                    prev_hwnd: 0, prev_orig_style: 0, prev_orig_ex_style: 0,
-                });
-                Plan::Fresh(0)
+                continue;
+            };
+            if opening {
+                return Err("Excel sedang dibuka di dalam Lokana, tunggu sebentar lalu coba lagi.".into());
             }
+            let alive = embed_win::alive(hwnd);
+            if path == target_s && alive {
+                let mut guard = lock_recover(embed_state());
+                match guard.as_mut() {
+                    Some(st) if !st.opening && st.path == target_s
+                        && st.excel_hwnd == hwnd =>
+                    {
+                        st.opening = true;
+                        st.open_id = open_id;
+                        st.cancel = String::new();
+                        st.owner_hwnd = owner;
+                        st.gen += 1;
+                        st.rect = rect;
+                        st.visible = true;
+                        break Plan::Reopen(hwnd);
+                    }
+                    Some(st) if st.opening => {
+                        return Err("Excel sedang dibuka di dalam Lokana, tunggu sebentar lalu coba lagi.".into());
+                    }
+                    _ => continue,
+                }
+            }
+            let (prev_hwnd, prev_orig, prev_ex) = if alive {
+                (hwnd, orig, orig_ex)
+            } else {
+                (0, 0, 0)
+            };
+            {
+                let mut guard = lock_recover(embed_state());
+                match guard.as_mut() {
+                    Some(st) if !st.opening && st.excel_hwnd == hwnd
+                        && st.path == path =>
+                    {
+                        *guard = Some(EmbedState {
+                            excel_hwnd: 0, owner_hwnd: owner,
+                            orig_style: 0, orig_ex_style: 0,
+                            rect, visible: true, path: target_s.clone(),
+                            diag: String::new(), gen: 1,
+                            com_diag: String::new(),
+                            opening: true, open_id, cancel: String::new(),
+                            diag_hidden: false,
+                            prev_hwnd, prev_orig_style: prev_orig,
+                            prev_orig_ex_style: prev_ex,
+                        });
+                    }
+                    Some(st) if st.opening => {
+                        return Err("Excel sedang dibuka di dalam Lokana, tunggu sebentar lalu coba lagi.".into());
+                    }
+                    _ => continue,
+                }
+            }
+            // Placeholder terpasang (opening diklaim), baru
+            // restore/close jendela lama di luar lock supaya
+            // dialog simpan terlihat dan bisa dijawab.
+            if prev_hwnd != 0 {
+                embed_win::restore(prev_hwnd, prev_orig, prev_ex);
+                embed_win::close(prev_hwnd);
+            }
+            break Plan::Fresh(prev_hwnd);
         };
-        // COM outside the lock: hide/resize/detach/close landing
-        // here mutate the placeholder and win at completion.
-        // Reopen file sama TIDAK open ulang: excel_com_open
-        // (New-Object) membuat instance kedua yang membuka
-        // file yang sama read-only — akar read-only. Reopen =
-        // reassert instance persis tertempel + aktivasi sekali.
-        // Ganti file: tunggu instance lama benar-benar mati
-        // (lock lepas) sebelum COM open, maks 3 detik; dialog
-        // simpan yang menunggu membuat hwnd tetap hidup dan
-        // diag menyebutnya, bukan diam-diam instance kedua.
+        // COM di luar lock; hide/resize/detach/close selama
+        // COM memutasi placeholder dan menang di completion.
+        // Reopen file sama TIDAK open ulang (instance kedua
+        // read-only = akar read-only).
         let com = match plan {
             Plan::Reopen(hwnd) => Ok((
                 hwnd,
@@ -2265,7 +2862,6 @@ pub async fn xl_excel_embed_open(
                     );
                 }
                 excel_com_open(&target).map(|(hwnd, diag)| {
-                    // Tunggu MsoCommandBar terukur sebelum glue.
                     let (mso_h, waited) = embed_win::wait_top_mso(hwnd, 2500);
                     (
                         hwnd,
@@ -2280,12 +2876,10 @@ pub async fn xl_excel_embed_open(
         let (hwnd_raw, com_diag) = match com {
             Ok(v) => v,
             Err(e) => {
-                let mut guard = embed_state().lock().unwrap();
+                let mut guard = lock_recover(embed_state());
                 if let Some(st) = guard.as_ref() {
                     if st.open_id == open_id {
                         if matches!(plan, Plan::Reopen(_)) {
-                            // Keep the glued window; only the
-                            // reassert failed, say so in diag.
                             let mut st = guard.take().unwrap();
                             st.opening = false;
                             st.com_diag = format!("reassert WindowState gagal: {e}");
@@ -2299,7 +2893,7 @@ pub async fn xl_excel_embed_open(
             }
         };
         if !embed_win::alive(hwnd_raw) {
-            let mut guard = embed_state().lock().unwrap();
+            let mut guard = lock_recover(embed_state());
             if let Some(st) = guard.as_ref() {
                 if st.open_id == open_id && matches!(plan, Plan::Fresh(_)) {
                     *guard = None;
@@ -2307,26 +2901,36 @@ pub async fn xl_excel_embed_open(
             }
             return Err("Jendela Excel asli tidak ditemukan setelah dibuka.".into());
         }
-        // Completion under the lock: latest recorded
-        // visible/rect/cancel decides, never the stale open args.
-        let (_status, focus_hwnd, spawn_monitor) = {
-            let mut guard = embed_state().lock().unwrap();
+        // Completion: mutasi/snapshot di bawah lock, glue di
+        // luar lock, intent terakhir dicek sesudah glue.
+        let fresh_orig = (embed_win::style(hwnd_raw), embed_win::ex_style(hwnd_raw));
+        enum Completion {
+            Early(ExcelEmbedStatus),
+            Glue {
+                excel: isize, owner: isize, rect: EmbedRect,
+                visible: bool, gen: u64, orig: isize, orig_ex: isize,
+                fresh: bool,
+            },
+        }
+        let completion = {
+            let mut guard = lock_recover(embed_state());
             let Some(st) = guard.as_mut() else {
                 return Ok(embed_status_of(&None));
             };
             if st.open_id != open_id {
-                // Superseded while COM ran; do not glue over the
-                // newer state.
                 return Ok(embed_status_of(&guard.clone()));
             }
             st.opening = false;
             if st.cancel == "close" {
                 let h = if st.excel_hwnd != 0 { st.excel_hwnd } else { hwnd_raw };
-                embed_win::close(h);
-                if matches!(plan, Plan::Fresh(_)) {
+                let fresh = matches!(plan, Plan::Fresh(_));
+                if fresh {
                     *guard = None;
                 }
-                return Ok(embed_status_of(&guard.clone()));
+                let status = embed_status_of(&guard.clone());
+                drop(guard);
+                embed_win::close(h);
+                return Ok(status);
             }
             if st.cancel == "detach" {
                 let h = if st.excel_hwnd != 0 { st.excel_hwnd } else { hwnd_raw };
@@ -2335,26 +2939,23 @@ pub async fn xl_excel_embed_open(
                 } else if hwnd_raw == st.prev_hwnd && st.prev_orig_style != 0 {
                     (st.prev_orig_style, st.prev_orig_ex_style)
                 } else {
-                    (embed_win::style(h), embed_win::ex_style(h))
+                    fresh_orig
                 };
-                embed_win::restore(h, o, oe);
                 *guard = None;
+                drop(guard);
+                embed_win::restore(h, o, oe);
                 return Ok(embed_status_of(&None));
             }
-            let spawn = matches!(plan, Plan::Fresh(_));
-            if spawn {
+            let fresh = matches!(plan, Plan::Fresh(_));
+            if fresh {
                 st.excel_hwnd = hwnd_raw;
-                // Same instance/hwnd reused after ganti-file:
-                // orig from before the strip, not from the
-                // (restored or still stripped) window now.
                 if hwnd_raw == st.prev_hwnd && st.prev_orig_style != 0 {
                     st.orig_style = st.prev_orig_style;
                     st.orig_ex_style = st.prev_orig_ex_style;
                 } else {
-                    st.orig_style = embed_win::style(hwnd_raw);
-                    st.orig_ex_style = embed_win::ex_style(hwnd_raw);
+                    st.orig_style = fresh_orig.0;
+                    st.orig_ex_style = fresh_orig.1;
                 }
-                embed_win::forget(hwnd_raw);
                 st.com_diag = com_diag;
             } else {
                 st.com_diag = if hwnd_raw != st.excel_hwnd {
@@ -2363,65 +2964,94 @@ pub async fn xl_excel_embed_open(
                     com_diag
                 };
             }
-            // v0.3.11: native orig_style for diag inventory.
-            embed_win::set_orig(st.excel_hwnd, st.orig_style, st.orig_ex_style);
-            // Glue with the LATEST recorded rect/visible: a hide
-            // during COM means show=false here, no focus, Excel
-            // does not tembus.
-            let show = st.visible && embed_win::owner_usable(st.owner_hwnd);
-            st.diag = embed_win::glue(st.excel_hwnd, st.owner_hwnd, st.rect, show, st.gen, true);
-            st.diag_hidden = !show;
-            if !st.com_diag.is_empty() {
-                st.diag = format!("{}\nCOM: {}", st.diag, st.com_diag);
+            Completion::Glue {
+                excel: st.excel_hwnd, owner: st.owner_hwnd,
+                rect: st.rect, visible: st.visible, gen: st.gen,
+                orig: st.orig_style, orig_ex: st.orig_ex_style, fresh,
             }
-            let focus = if show { st.excel_hwnd } else { 0 };
-            (embed_status_of(&guard.clone()), focus, spawn)
         };
-        // Veto B5: reassert ribbon AFTER glue (COM restore in
-        // excel_com_open ran before the style step). Outside the
-        // state lock; result appended to com_diag and diag
-        // refreshed with one re-glue so the screenshot shows
-        // Height pasca-glue next to the measured rects.
-        // Reopen sudah reassert+aktivasi di atas; reassert
-        // pasca-glue hanya Fresh (aktivasi Excel sekali).
+        let (focus_hwnd, spawn_monitor) = match completion {
+            Completion::Early(status) => return Ok(status),
+            Completion::Glue { excel, owner, rect, visible, gen, orig, orig_ex, fresh } => {
+                if fresh {
+                    embed_win::forget(hwnd_raw);
+                }
+                embed_win::set_orig(excel, orig, orig_ex);
+                let show = visible && embed_win::owner_usable(owner);
+                let diag = embed_win::glue(excel, owner, rect, show, gen, true);
+                let mut hide_hwnd = 0;
+                {
+                    let mut guard = lock_recover(embed_state());
+                    if let Some(st) = guard.as_mut() {
+                        if st.open_id == open_id && st.gen == gen {
+                            st.diag = diag;
+                            st.diag_hidden = !show;
+                            if !st.com_diag.is_empty() {
+                                st.diag = format!("{}\nCOM: {}", st.diag, st.com_diag);
+                            }
+                        } else if !st.visible {
+                            hide_hwnd = st.excel_hwnd;
+                        }
+                    }
+                }
+                if hide_hwnd != 0 {
+                    embed_win::show(hide_hwnd, false);
+                }
+                (if show { excel } else { 0 }, true)
+            }
+        };
+        // Reassert pasca-glue hanya Fresh + ribbon belum
+        // penuh; snapshot/glue di luar lock, cek intent lagi.
         if focus_hwnd != 0 && matches!(plan, Plan::Fresh(_))
             && embed_win::ribbon_health_of(focus_hwnd).0 != RibbonHealth::Full
         {
-            // Reassert pasca-glue hanya bila ribbon belum
-            // penuh (veto: fresh open sehat = 1 PowerShell,
-            // bukan 2). Watchdog jadi cadangan berikutnya.
             let reassert = excel_com_ribbon_reassert(focus_hwnd, &target_s, true);
-            let mut guard = embed_state().lock().unwrap();
-            if let Some(st) = guard.as_mut() {
-                if st.open_id == open_id {
-                    st.com_diag = format!("{} | {}", st.com_diag, reassert);
-                    let show = st.visible && embed_win::owner_usable(st.owner_hwnd);
-                    st.diag = embed_win::glue(st.excel_hwnd, st.owner_hwnd, st.rect, show, st.gen, true);
-                    st.diag_hidden = !show;
-                    if !st.com_diag.is_empty() {
-                        st.diag = format!("{}\nCOM: {}", st.diag, st.com_diag);
+            let snapshot = {
+                let guard = lock_recover(embed_state());
+                guard.as_ref()
+                    .filter(|st| st.open_id == open_id)
+                    .map(|st| (st.excel_hwnd, st.owner_hwnd, st.rect, st.visible, st.gen))
+            };
+            if let Some((excel, owner, rect, visible, gen)) = snapshot {
+                let show = visible && embed_win::owner_usable(owner);
+                let diag = embed_win::glue(excel, owner, rect, show, gen, true);
+                let mut hide_hwnd = 0;
+                {
+                    let mut guard = lock_recover(embed_state());
+                    if let Some(st) = guard.as_mut() {
+                        if st.open_id == open_id && st.gen == gen {
+                            st.com_diag = format!("{} | {}", st.com_diag, reassert);
+                            st.diag = diag;
+                            st.diag_hidden = !show;
+                            if !st.com_diag.is_empty() {
+                                st.diag = format!("{}\nCOM: {}", st.diag, st.com_diag);
+                            }
+                        } else if !st.visible {
+                            hide_hwnd = st.excel_hwnd;
+                        }
                     }
+                }
+                if hide_hwnd != 0 {
+                    embed_win::show(hide_hwnd, false);
                 }
             }
         }
-        // v0.2.1: prove the Excel window survives after glue;
-        // fail loudly instead of silently falling back to the
-        // Lokana grid. Visibility expectation follows the latest
-        // recorded state (hidden during open is success).
+        // Verifikasi jendela bertahan; alive/is_visible/glue
+        // semua di luar lock state.
         let mut verified = false;
         for _ in 0..6 {
             std::thread::sleep(std::time::Duration::from_millis(250));
-            let (alive, visible, is_vis) = {
-                let guard = embed_state().lock().unwrap();
-                match guard.as_ref() {
-                    Some(st) if st.open_id == open_id => (
-                        embed_win::alive(st.excel_hwnd),
-                        st.visible,
-                        embed_win::is_visible(st.excel_hwnd),
-                    ),
-                    _ => (false, false, false),
-                }
+            let snapshot = {
+                let guard = lock_recover(embed_state());
+                guard.as_ref()
+                    .filter(|st| st.open_id == open_id)
+                    .map(|st| (st.excel_hwnd, st.owner_hwnd, st.rect, st.visible, st.gen))
             };
+            let Some((excel, owner, rect, visible, gen)) = snapshot else {
+                break;
+            };
+            let alive = embed_win::alive(excel);
+            let is_vis = embed_win::is_visible(excel);
             if alive && (!visible || is_vis) {
                 verified = true;
                 break;
@@ -2429,12 +3059,12 @@ pub async fn xl_excel_embed_open(
             if !alive {
                 break;
             }
-            // Still settling: re-glue with latest state.
-            let mut guard = embed_state().lock().unwrap();
+            let show = visible && embed_win::owner_usable(owner);
+            let diag = embed_win::glue(excel, owner, rect, show, gen, true);
+            let mut guard = lock_recover(embed_state());
             if let Some(st) = guard.as_mut() {
-                if st.open_id == open_id {
-                    let show = st.visible && embed_win::owner_usable(st.owner_hwnd);
-                    st.diag = embed_win::glue(st.excel_hwnd, st.owner_hwnd, st.rect, show, st.gen, true);
+                if st.open_id == open_id && st.gen == gen {
+                    st.diag = diag;
                     st.diag_hidden = !show;
                     if !st.com_diag.is_empty() {
                         st.diag = format!("{}\nCOM: {}", st.diag, st.com_diag);
@@ -2443,7 +3073,7 @@ pub async fn xl_excel_embed_open(
             }
         }
         if !verified {
-            let mut guard = embed_state().lock().unwrap();
+            let mut guard = lock_recover(embed_state());
             if let Some(st) = guard.as_ref() {
                 if st.open_id == open_id && matches!(plan, Plan::Fresh(_)) {
                     *guard = None;
@@ -2451,18 +3081,15 @@ pub async fn xl_excel_embed_open(
             }
             return Err("Jendela Excel asli tertutup/tidak terlihat sesaat setelah dibuka di dalam Lokana. Pastikan Microsoft Excel terpasang dan tidak ada dialog Excel (recovery/macro/aktivasi) yang menunggu.".into());
         }
-        // Korektor iterasi 2: reset watchdog pada Fresh DAN
-        // Reopen. Lama reset hanya di dalam spawn_monitor
-        // (Fresh), jadi Reopen file sama sesudah watchdog
-        // stopped tetap stopped permanen. Monitor hanya
-        // di-spawn Fresh (Reopen memakai monitor lama).
+        // Reset watchdog Fresh + Reopen; monitor registry
+        // menolak spawn ganda per hwnd (Reopen memakai
+        // monitor lama, atau spawn bila sudah mati).
         ribbon_watchdog_reset();
         if spawn_monitor {
             embed_monitor(app.clone(), hwnd_raw);
         }
         if focus_hwnd != 0 {
-            // Focus only if still visible at the very end.
-            let still_visible = embed_state().lock().unwrap()
+            let still_visible = lock_recover(embed_state())
                 .as_ref().map(|st| st.visible && st.open_id == open_id).unwrap_or(false);
             if still_visible {
                 embed_win::focus(focus_hwnd);
@@ -2470,20 +3097,44 @@ pub async fn xl_excel_embed_open(
         }
         audit(&app, &ws.name, "excel_embed_open", &rel,
               "Microsoft Excel asli ditempel di pane tengah Lokana (owned window frame utuh + COM)");
-        Ok(embed_status_of(&embed_state().lock().unwrap().clone()))
+        Ok(embed_status_of(&lock_recover(embed_state()).clone()))
     }
 }
 
 #[tauri::command]
 pub async fn xl_excel_embed_resize(rect: EmbedRect, visible: bool) -> ExcelEmbedStatus {
+    // Veto ronde 2 blocker 3: COM/Win32 sinkron di thread
+    // blocking khusus (spawn_blocking), bukan thread async.
+    tauri::async_runtime::spawn_blocking(move || xl_excel_embed_resize_sync(rect, visible))
+        .await
+        .unwrap_or_else(|e| ExcelEmbedStatus {
+            embedded: false,
+            visible: false,
+            path: String::new(),
+            detail: format!("Thread Excel gagal: {e}"),
+        })
+}
+fn xl_excel_embed_resize_sync(rect: EmbedRect, visible: bool) -> ExcelEmbedStatus {
     apply_resize(embed_state(), rect, visible);
-    embed_status_of(&embed_state().lock().unwrap().clone())
+    embed_status_of(&lock_recover(embed_state()).clone())
 }
 
 #[tauri::command]
 pub async fn xl_excel_embed_hide() -> ExcelEmbedStatus {
+    // Veto ronde 2 blocker 3: COM/Win32 sinkron di thread
+    // blocking khusus (spawn_blocking), bukan thread async.
+    tauri::async_runtime::spawn_blocking(move || xl_excel_embed_hide_sync())
+        .await
+        .unwrap_or_else(|e| ExcelEmbedStatus {
+            embedded: false,
+            visible: false,
+            path: String::new(),
+            detail: format!("Thread Excel gagal: {e}"),
+        })
+}
+fn xl_excel_embed_hide_sync() -> ExcelEmbedStatus {
     apply_hide(embed_state());
-    embed_status_of(&embed_state().lock().unwrap().clone())
+    embed_status_of(&lock_recover(embed_state()).clone())
 }
 
 /// Lepas Excel dari Lokana: kembalikan jadi jendela Excel normal.
@@ -2491,18 +3142,36 @@ pub async fn xl_excel_embed_hide() -> ExcelEmbedStatus {
 /// placeholder; completion leaves the new window normal.
 #[tauri::command]
 pub async fn xl_excel_embed_detach(app: AppHandle) -> ExcelEmbedStatus {
-    let mut guard = embed_state().lock().unwrap();
-    if let Some(st) = guard.as_mut() {
-        if st.opening {
-            st.cancel = "detach".into();
-            st.visible = false;
-            st.gen += 1;
-            audit(&app, "Excel", "excel_embed_detach", &st.path, "Detach diminta selama Excel dibuka (COM)");
-            return embed_status_of(&None);
+    // Veto ronde 2 blocker 3: COM/Win32 sinkron di thread
+    // blocking khusus (spawn_blocking), bukan thread async.
+    tauri::async_runtime::spawn_blocking(move || xl_excel_embed_detach_sync(app))
+        .await
+        .unwrap_or_else(|e| ExcelEmbedStatus {
+            embedded: false,
+            visible: false,
+            path: String::new(),
+            detail: format!("Thread Excel gagal: {e}"),
+        })
+}
+fn xl_excel_embed_detach_sync(app: AppHandle) -> ExcelEmbedStatus {
+    // Audit + restore di luar lock state (blocker 2).
+    let opening_path = {
+        let mut guard = lock_recover(embed_state());
+        match guard.as_mut() {
+            Some(st) if st.opening => {
+                st.cancel = "detach".into();
+                st.visible = false;
+                st.gen += 1;
+                Some(st.path.clone())
+            }
+            _ => None,
         }
+    };
+    if let Some(path) = opening_path {
+        audit(&app, "Excel", "excel_embed_detach", &path, "Detach diminta selama Excel dibuka (COM)");
+        return embed_status_of(&None);
     }
-    let st = guard.take();
-    drop(guard);
+    let st = lock_recover(embed_state()).take();
     if let Some(st) = &st {
         #[cfg(target_os = "windows")]
         embed_win::restore(st.excel_hwnd, st.orig_style, st.orig_ex_style);
@@ -2517,18 +3186,35 @@ pub async fn xl_excel_embed_detach(app: AppHandle) -> ExcelEmbedStatus {
 /// it was never glued, on the glued frame otherwise).
 #[tauri::command]
 pub async fn xl_excel_embed_close(app: AppHandle) -> ExcelEmbedStatus {
-    let mut guard = embed_state().lock().unwrap();
-    if let Some(st) = guard.as_mut() {
-        if st.opening {
-            st.cancel = "close".into();
-            st.visible = false;
-            st.gen += 1;
-            audit(&app, "Excel", "excel_embed_close", &st.path, "Close diminta selama Excel dibuka (COM)");
-            return embed_status_of(&guard.clone());
+    // Veto ronde 2 blocker 3: COM/Win32 sinkron di thread
+    // blocking khusus (spawn_blocking), bukan thread async.
+    tauri::async_runtime::spawn_blocking(move || xl_excel_embed_close_sync(app))
+        .await
+        .unwrap_or_else(|e| ExcelEmbedStatus {
+            embedded: false,
+            visible: false,
+            path: String::new(),
+            detail: format!("Thread Excel gagal: {e}"),
+        })
+}
+fn xl_excel_embed_close_sync(app: AppHandle) -> ExcelEmbedStatus {
+    let opening = {
+        let mut guard = lock_recover(embed_state());
+        match guard.as_mut() {
+            Some(st) if st.opening => {
+                st.cancel = "close".into();
+                st.visible = false;
+                st.gen += 1;
+                Some((st.path.clone(), guard.clone()))
+            }
+            _ => None,
         }
+    };
+    if let Some((path, snapshot)) = opening {
+        audit(&app, "Excel", "excel_embed_close", &path, "Close diminta selama Excel dibuka (COM)");
+        return embed_status_of(&snapshot);
     }
-    let snapshot = guard.clone();
-    drop(guard);
+    let snapshot = lock_recover(embed_state()).clone();
     if let Some(st) = &snapshot {
         #[cfg(target_os = "windows")]
         embed_win::close(st.excel_hwnd);
@@ -2539,13 +3225,36 @@ pub async fn xl_excel_embed_close(app: AppHandle) -> ExcelEmbedStatus {
 
 #[tauri::command]
 pub async fn xl_excel_embed_status() -> ExcelEmbedStatus {
+    // Veto ronde 2 blocker 3: COM/Win32 sinkron di thread
+    // blocking khusus (spawn_blocking), bukan thread async.
+    tauri::async_runtime::spawn_blocking(move || xl_excel_embed_status_sync())
+        .await
+        .unwrap_or_else(|e| ExcelEmbedStatus {
+            embedded: false,
+            visible: false,
+            path: String::new(),
+            detail: format!("Thread Excel gagal: {e}"),
+        })
+}
+fn xl_excel_embed_status_sync() -> ExcelEmbedStatus {
     #[cfg(target_os = "windows")]
     {
-        let mut guard = embed_state().lock().unwrap();
-        if let Some(st) = &*guard {
-            if !st.opening && !embed_win::alive(st.excel_hwnd) { *guard = None; }
+        // alive() Win32 di luar lock state (blocker 2).
+        let snapshot = lock_recover(embed_state()).clone();
+        if let Some(st) = &snapshot {
+            if !st.opening && !embed_win::alive(st.excel_hwnd) {
+                let mut guard = lock_recover(embed_state());
+                if let Some(cur) = guard.as_ref() {
+                    if cur.excel_hwnd == st.excel_hwnd
+                        && cur.open_id == st.open_id && !cur.opening
+                    {
+                        *guard = None;
+                        return embed_status_of(&None);
+                    }
+                }
+            }
         }
-        return embed_status_of(&guard.clone());
+        return embed_status_of(&snapshot);
     }
     #[cfg(not(target_os = "windows"))]
     embed_status_of(&None)
@@ -2554,14 +3263,23 @@ pub async fn xl_excel_embed_status() -> ExcelEmbedStatus {
 /// Screenshot-able rect diagnostics for Detail teknis (v0.3.6, inset/attempts v0.3.7).
 #[tauri::command]
 pub async fn xl_excel_embed_diag() -> String {
-    let guard = embed_state().lock().unwrap();
+    // Veto ronde 2 blocker 3: COM/Win32 sinkron di thread
+    // blocking khusus (spawn_blocking), bukan thread async.
+    tauri::async_runtime::spawn_blocking(xl_excel_embed_diag_sync)
+        .await
+        .unwrap_or_else(|e| format!("Diag Excel gagal dibaca: {e}"))
+}
+fn xl_excel_embed_diag_sync() -> String {
+    // Snapshot di bawah lock; watchdog diag (EnumWindows,
+    // cache 1/dtk) di luar lock state (blocker 2+4).
+    let snapshot = lock_recover(embed_state()).clone();
     #[cfg(target_os = "windows")]
-    if let Some(st) = &*guard {
+    if let Some(st) = &snapshot {
         if !st.diag.is_empty() {
             return format!("{}\n{}", st.diag, ribbon_watchdog_diag(st.excel_hwnd));
         }
     }
-    match &*guard {
+    match &snapshot {
         Some(st) if !st.diag.is_empty() => st.diag.clone(),
         Some(st) if st.opening => format!("Lokana v{} Excel diag seq={} visible={} (membuka Excel via COM…)", env!("CARGO_PKG_VERSION"), st.gen, st.visible),
         Some(_) => format!("Lokana v{} Excel diag: belum ada pengukuran rect.", env!("CARGO_PKG_VERSION")),
