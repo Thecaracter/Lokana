@@ -1343,7 +1343,14 @@ fn companion_rect(
 
 fn grid_ratio_y(state: &AppState) -> f64 {
     let r = *state.grid_ratio_y.lock().unwrap();
-    if r > 0.05 && r < 0.95 { r } else { 0.5 }
+    // Inclusive bounds: the setters clamp INTO 0.05..=0.95, so a
+    // splitter dragged to either end stores exactly 0.05 or 0.95.
+    // A strict check here rejected those exact values and fell
+    // back to 0.5, while the JS chrome (gridTopH) honoured them:
+    // at 900px content the divider sat ~207px away from the
+    // native panes. 0.0 (unset) and non-finite values still mean
+    // "no ratio stored" and fall back to an even split.
+    if r.is_finite() && (0.05..=0.95).contains(&r) { r } else { 0.5 }
 }
 
 /// Four quadrant rects for grid mode. Slot 0 main (no strip),
@@ -4826,6 +4833,15 @@ async fn close_service(app: tauri::AppHandle, state: State<'_, AppState>, id: St
         *comp = None;
     }
     drop(comp);
+    // Same for the grid bottom panes: a destroyed webview cannot
+    // stay an extra_panes slot, or recreating the service later
+    // (re-add under the same id) would resurrect it in the grid
+    // even though the UI already dropped the choice.
+    for slot in state.extra_panes.lock().unwrap().iter_mut() {
+        if slot.as_deref() == Some(label.as_str()) {
+            *slot = None;
+        }
+    }
     // The per-service settings die with the service (v0.16.3):
     // a service re-added later under the same id starts from
     // the same defaults as a brand-new one — no inherited
@@ -4922,6 +4938,17 @@ fn destroy_webview(app: &tauri::AppHandle, state: &AppState, id: &str) {
     let mut comp = state.companion.lock().unwrap();
     if comp.as_deref() == Some(label.as_str()) {
         *comp = None;
+    }
+    drop(comp);
+    // And it cannot stay a grid bottom pane either (disable /
+    // delete / import all land here): the UI drops its paneIds
+    // choice for a disabled or deleted service, and this slot
+    // must not resurrect the pane when the service is recreated.
+    // A still-chosen pane (URL edit) is re-pushed by the UI.
+    for slot in state.extra_panes.lock().unwrap().iter_mut() {
+        if slot.as_deref() == Some(label.as_str()) {
+            *slot = None;
+        }
     }
 }
 
@@ -7019,11 +7046,11 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        clamp_split_ratio, companion_rect, grid_rects, crash_action, layout_order, load_tick,
+        clamp_split_ratio, companion_rect, grid_ratio_y, grid_rects, crash_action, layout_order, load_tick,
         load_transition, main_pane_size, modal_park_active, pane_rect_for, parse_unread,
         muse_login_is_auth_url, muse_login_is_done, split_pane_widths,
         unresponsive_should_mark, valid_id, valid_url, CrashAction,
-        LoadEvent, LoadPhase, LoadState, LogicalPosition, LogicalSize, PaneRect, PARK_POS,
+        AppState, LoadEvent, LoadPhase, LoadState, LogicalPosition, LogicalSize, PaneRect, PARK_POS,
         COMPANION_STRIP_H, DIVIDER_W,
     };
     use std::collections::{HashMap, HashSet};
@@ -7108,6 +7135,46 @@ mod tests {
         assert_eq!(rects[2].w, rects[0].w);
         assert!(rects[3].x + rects[3].w <= 76.0 + 1600.0 - 380.0 + 0.01);
         assert!(rects.iter().all(|r| r.w > 300.0 && r.h > 300.0));
+    }
+
+    #[test]
+    fn grid_ratio_y_keeps_exact_bounds() {
+        // Through the state getter the layout actually reads, not
+        // grid_rects alone: the setters clamp into 0.05..=0.95, so
+        // a splitter at either end stores the exact bound and the
+        // getter must hand it back. The old strict check turned
+        // both bounds into 0.5 while JS gridTopH honoured them.
+        let state = AppState::default();
+        for (stored, want) in [
+            (0.05, 0.05),
+            (0.95, 0.95),
+            (0.5, 0.5),
+            (0.0, 0.5),   // unset (Default)
+            (0.049, 0.5), // below the clamp range: not a stored ratio
+            (0.951, 0.5),
+            (f64::NAN, 0.5),
+            (f64::INFINITY, 0.5),
+            (f64::NEG_INFINITY, 0.5),
+        ] {
+            *state.grid_ratio_y.lock().unwrap() = stored;
+            assert_eq!(grid_ratio_y(&state), want, "stored {stored}");
+        }
+        // JS/Rust expectation, same numbers the feature test
+        // asserts for gridTopH(900, ratio): top row 240 at 0.05,
+        // 654 at 0.95, 447 at 0.5. Rect 0's height IS that top
+        // row, fed through grid_ratio_y(state) exactly as
+        // layout_services feeds it.
+        for (stored, want_top_h) in [(0.05, 240.0), (0.95, 654.0), (0.5, 447.0)] {
+            *state.grid_ratio_y.lock().unwrap() = stored;
+            let rects = grid_rects(
+                LogicalPosition::new(76.0, 44.0),
+                LogicalSize::new(1600.0, 900.0),
+                0.0,
+                0.5,
+                grid_ratio_y(&state),
+            );
+            assert_eq!(rects[0].h, want_top_h, "ratio_y {stored} top row");
+        }
     }
 
     #[test]

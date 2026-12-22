@@ -1112,11 +1112,13 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   const state = {
     layoutMode: 4, splitOn: true, activeId: "wa", companionId: "Muse",
     paneIds: [null, null, "yt", "in"], SPLIT_DIVIDER_W: 6,
+    services: ["wa", "Muse", "yt", "in", "tg"].map(id => ({ id })),
+    disabled: new Set(),
   };
   const factory = new Function(
     "state", "invoke", "localStorage", "scheduleConfigSave", "el",
     "with (state) {\n" + js.slice(hStart, hEnd) + "\n" + js.slice(zStart, zEnd) +
-    "\nreturn { visiblePaneIds, gridTopH, setZoomIdx, syncVisiblePaneZoom, applyZoomToVisiblePanes };\n}"
+    "\nreturn { visiblePaneIds, gridTopH, setZoomIdx, syncVisiblePaneZoom, applyZoomToVisiblePanes, livePaneService, pruneStaleGridPanes, clearStaleGridPanes };\n}"
   );
   const api = factory(
     state,
@@ -1211,6 +1213,71 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.equal(zoomCalls().length, 4, "invoke gagal di satu pane: pane lain tetap di-zoom");
   failIds.clear();
 
+  // Pane bawah basi (VETO): layanan di-disable / dihapus /
+  // hilang lewat impor tidak boleh tetap di-zoom, ter-persist,
+  // atau tersimpan sebagai pilihan pane2/pane3.
+  state.layoutMode = 4;
+  state.splitOn = true;
+  state.companionId = "Muse";
+  state.paneIds = [null, null, "yt", "in"];
+  store.set("lokana.pane2", "yt");
+  store.set("lokana.pane3", "in");
+  const ytZoomBefore = persisted().yt;
+  // Disable pane2 (yt): pilihan + storage + slot Rust dibersihkan.
+  state.disabled.add("yt");
+  calls = [];
+  assert.deepEqual(await api.clearStaleGridPanes(), [2], "disable pane2: slot 2 dibersihkan");
+  assert.equal(state.paneIds[2], null, "disable pane2: paneIds[2] kosong");
+  assert.equal(store.has("lokana.pane2"), false, "disable pane2: lokana.pane2 terhapus");
+  assert.deepEqual(calls, [["layout_set_pane", { slot: 2, id: null, url: null }]],
+    "disable pane2: slot Rust extra_panes dikosongkan");
+  calls = [];
+  await api.setZoomIdx(4); // 0.9
+  assert.deepEqual(zoomCalls().map(a => a.id), ["wa", "Muse", "in"],
+    "disable pane2: zoom tidak menyentuh yt lagi");
+  assert.equal(persisted().yt, ytZoomBefore, "disable pane2: zoom yt tidak ter-persist ulang");
+  // Delete pane3 (in): sama, lewat daftar services yang menyusut.
+  state.services = state.services.filter(x => x.id !== "in");
+  calls = [];
+  assert.deepEqual(await api.clearStaleGridPanes(), [3], "delete pane3: slot 3 dibersihkan");
+  assert.equal(state.paneIds[3], null, "delete pane3: paneIds[3] kosong");
+  assert.equal(store.has("lokana.pane3"), false, "delete pane3: lokana.pane3 terhapus");
+  calls = [];
+  await api.setZoomIdx(5); // 1.0
+  assert.deepEqual(zoomCalls().map(a => a.id), ["wa", "Muse"],
+    "delete pane3: zoom hanya pane yang masih ada");
+  // Basi yang lolos dari semua jalur mutasi (mis. impor lama):
+  // applyZoom sendiri memangkas + memfilter sebelum persist/invoke.
+  state.paneIds = [null, null, "ghost", "yt"]; // ghost tidak ada, yt disabled
+  store.set("lokana.pane2", "ghost");
+  store.set("lokana.pane3", "yt");
+  calls = [];
+  await api.setZoomIdx(2); // 0.7
+  assert.deepEqual(zoomCalls().map(a => a.id), ["wa", "Muse"],
+    "applyZoom: pane basi tidak di-invoke");
+  assert.equal(persisted().ghost, undefined, "applyZoom: pane basi tidak ter-persist");
+  assert.equal(persisted().yt, ytZoomBefore, "applyZoom: pane disabled tidak ter-persist ulang");
+  assert.deepEqual(state.paneIds, [null, null, null, null], "applyZoom: paneIds basi dibersihkan");
+  assert.equal(store.has("lokana.pane2"), false, "applyZoom: lokana.pane2 basi terhapus");
+  assert.equal(store.has("lokana.pane3"), false, "applyZoom: lokana.pane3 basi terhapus");
+  assert.deepEqual(
+    calls.filter(([c]) => c === "layout_set_pane").map(([, a]) => a.slot), [2, 3],
+    "applyZoom: kedua slot Rust basi dikosongkan");
+  // Companion basi juga difilter, pane bawah yang hidup tetap kena.
+  state.disabled.delete("yt");
+  state.companionId = "ghost2";
+  state.paneIds = [null, null, "yt", null];
+  calls = [];
+  await api.setZoomIdx(3); // 0.8
+  assert.deepEqual(zoomCalls().map(a => a.id), ["wa", "yt"],
+    "companion basi difilter, pane hidup tetap di-zoom");
+  assert.equal(persisted().ghost2, undefined, "companion basi tidak ter-persist");
+  assert.equal(api.livePaneService("yt"), true);
+  state.disabled.add("yt");
+  assert.equal(api.livePaneService("yt"), false, "disabled bukan pane hidup");
+  assert.equal(api.livePaneService("ghost"), false, "tidak ada bukan pane hidup");
+  assert.equal(api.livePaneService(null), false);
+
   // Jalur masuk layout/pane baru semuanya menyelaraskan zoom,
   // dan chrome memakai geometri gridTopH yang sama dgn Rust.
   assert.ok((js.match(/await syncVisiblePaneZoom\(\)/g) || []).length >= 6,
@@ -1221,5 +1288,20 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "divider/pane bar memakai gridTopH cermin Rust");
   assert.ok(libRs.includes("grid_rects_tile_exactly_at_extreme_ratios"),
     "unit test Rust geometri grid rasio ekstrem ada");
+  // Batas rasio persis: getter Rust inklusif + test lewat state,
+  // angka top-row sama dengan gridTopH di atas (240/654/447).
+  assert.ok(libRs.includes("(0.05..=0.95).contains(&r)"),
+    "grid_ratio_y Rust inklusif di 0.05/0.95");
+  assert.ok(libRs.includes("grid_ratio_y_keeps_exact_bounds"),
+    "unit test Rust grid_ratio_y batas persis ada");
+  // Wiring pembersihan pane basi di semua jalur mutasi:
+  // enterSplit, setLayoutMode, disable, delete, impor
+  // (reloadImportedState + applyConfigFromRust), applyZoom.
+  assert.ok((js.match(/await clearStaleGridPanes\(\)/g) || []).length >= 7,
+    "clearStaleGridPanes di enterSplit/setLayoutMode/disable/delete/import/applyZoom");
+  assert.ok(js.includes('for (const key of ["lokana.pane2", "lokana.pane3"])'),
+    "validateImport membuang pane2/pane3 basi");
+  assert.ok(js.includes('paneIds = [null, null, localStorage.getItem("lokana.pane2")'),
+    "reloadSplitPrefs memuat ulang paneIds (impor tidak memakai pane lama)");
   console.log("zoom bersama 2/4 pane + geometri grid tests OK");
 }
