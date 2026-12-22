@@ -1472,11 +1472,12 @@ pub fn parse_com_marker_workbook(text: &str) -> Option<isize> {
 /// hwnd= lain di diag/cleanup tidak salah dibaca.
 #[allow(dead_code)]
 pub fn com_error_workbook_hwnd(msg: &str) -> Option<isize> {
-    msg.split_whitespace().find_map(|tok| {
-        tok.strip_prefix("lokanaWbHwnd=")
-            .and_then(|v| v.trim_matches(|c: char| !c.is_ascii_digit() && c != '-').parse::<isize>().ok())
-            .filter(|v| *v != 0)
-    })
+    let rest = msg.split("lokanaWbHwnd=").nth(1)?;
+    let num: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '-')
+        .collect();
+    num.parse::<isize>().ok().filter(|v| *v != 0)
 }
 
 /// Keputusan registrasi jalur error Fresh (veto2 V1,
