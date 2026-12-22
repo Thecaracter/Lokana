@@ -9257,8 +9257,12 @@ el("wsPickFileBtn").addEventListener("click", async () => {
   try {
     const picked = await invoke("ws_pick_files");
     if (!picked.length) return;
-    await xlAddPicked(picked[0]);
-    if (picked.length > 1) showToast(picked.length + " file dipilih; file pertama dibuka, sisanya terdaftar di foldernya.");
+    // Banyak file = banyak tab workbook, dibuka berurutan.
+    for (const item of picked) {
+      await xlAddPicked(item);
+      for (let i = 0; i < 150 && xlEmbedBusy; i++) await new Promise(r => setTimeout(r, 200));
+    }
+    if (picked.length > 1) showToast(picked.length + " workbook dibuka sebagai tab.");
   } catch (e) { xlErr(e); }
 });
 el("wsExampleBtn")?.addEventListener("click", async () => {
@@ -9273,7 +9277,12 @@ el("wsManualPath").addEventListener("keydown", (e) => { if (e.key === "Enter") e
 window.__TAURI__.event.listen("tauri://drag-drop", async (e) => {
   const paths = (e.payload && e.payload.paths) || [];
   if (!paths.length || excelPanel.hidden) return;
-  try { await xlAddPicked(await invoke("ws_add_path", { path: paths[0] })); } catch (err) { xlErr(err); }
+  try {
+    for (const path of paths) {
+      await xlAddPicked(await invoke("ws_add_path", { path }));
+      for (let i = 0; i < 150 && xlEmbedBusy; i++) await new Promise(r => setTimeout(r, 200));
+    }
+  } catch (err) { xlErr(err); }
 });
 el("excelStopBtn").addEventListener("click", async () => {
   try { await invoke("ws_stop"); xlState.stopped = true; xlPaintButtons(); showToast("STOP aktif: akses workspace dihentikan."); } catch (e) { xlErr(e); }
@@ -9299,6 +9308,7 @@ async function showExcelMain() {
   await invoke("set_services_parked", { parked: true }).catch(() => {});
   xlRecentRender();
   xlRefreshWorkspaces(true);
+  xlTabsRestore();
   if (xlView.muse && agentPanel.hidden) openAgentDrawer();
   const first = el("xlOpenFileBtn"); if (first) first.focus();
 }
@@ -9559,13 +9569,16 @@ function xlEmbedRect() {
   // Excel) down, leaving the green host slab above the formula bar
   // after login/modal/service switches.
   const panel = el("excelPanel").getBoundingClientRect();
+  // Tab bar workbook (40px) di atas pane: Excel mulai di
+  // bawahnya, ribbon utuh tidak tertutup tab Lokana.
+  const tab_h = XL_TAB_H;
   // v0.3.5: Excel rect = WA service pane rect exactly
   // (Rust service_bounds: x=SIDEBAR_W 76, y=TOPBAR_H 44, to the
   // drawer/window edge and window bottom; 0 when header/sidebar
   // hidden). Panel Muse open, closed, or drag-resized: Excel
   // always fits the remaining pane, no gap, no offset.
   let w = window.innerWidth - panel.left;
-  const h = window.innerHeight - panel.top;
+  const h = window.innerHeight - panel.top - tab_h;
   // v0.3.6: occupied right strip = ANY visible drawer (Muse,
   // notifikasi, unduhan), measured at its real left edge (drag
   // width included). Backend recomputes the pane from this strip
@@ -9592,9 +9605,9 @@ function xlEmbedRect() {
     }
   }
   if (drawer_w > 0) w = Math.max(320, window.innerWidth - drawer_w - panel.left);
-  return { x: panel.left, y: panel.top, w, h, scale: window.devicePixelRatio || 1, vw: window.innerWidth, vh: window.innerHeight,
+  return { x: panel.left, y: panel.top + tab_h, w, h, scale: window.devicePixelRatio || 1, vw: window.innerWidth, vh: window.innerHeight,
     drawer_w, hide_sidebar: document.body.classList.contains("xlHideSidebar"),
-    hide_header: document.body.classList.contains("xlHideHeader") };
+    hide_header: document.body.classList.contains("xlHideHeader"), tab_h };
 }
 function xlEmbedModalOpen() {
   return [...document.querySelectorAll(".picker")].some(n => !n.hidden)
@@ -9622,7 +9635,7 @@ let xlEmbedHiddenSent = false;
 function xlEmbedRectChanged(a, b) {
   if (!a || !b) return true;
   if (a.hide_sidebar !== b.hide_sidebar || a.hide_header !== b.hide_header) return true;
-  return ["x", "y", "w", "h", "vw", "vh", "drawer_w"].some(k => Math.abs((a[k] || 0) - (b[k] || 0)) > 1)
+  return ["x", "y", "w", "h", "vw", "vh", "drawer_w", "tab_h"].some(k => Math.abs((a[k] || 0) - (b[k] || 0)) > 1)
     || Math.abs((a.scale || 1) - (b.scale || 1)) > 0.001;
 }
 function xlEmbedEnqueue(job) {
@@ -9741,6 +9754,7 @@ async function xlEmbedOpen(manual) {
     el("xlEmbedStatus").textContent = st.detail;
       xlEmbedSync(false);
     xlEmbedDiagRefresh();
+    xlTabsRefresh();
     if (manual) showToast(st.detail);
   } catch (e) {
     window.__xlEmbedded = false;
@@ -9756,6 +9770,148 @@ async function xlEmbedOpen(manual) {
     xlPaintButtons();
   }
 }
+// ---- Multi-workbook tabs ----
+// Tab bar TERLIHAT di atas pane Excel (tinggi tetap 40px =
+// .xlTabBar CSS = tab_h rect embed): pane Excel mulai di
+// bawah tab bar, jadi tab tidak pernah menutup title/
+// ribbon/formula bar Excel. Satu tab per file workbook;
+// switch menampilkan window workbook itu, yang lain tetap
+// terbuka tersembunyi di instance Excel yang sama.
+const XL_TAB_H = 40;
+let xlTabsState = { tabs: [], active_path: "" };
+let xlCloseTabPending = null;
+let xlTabsRestored = false;
+function xlTabsRender(state) {
+  if (state && Array.isArray(state.tabs)) xlTabsState = state;
+  const box = el("xlTabs");
+  if (!box) return;
+  box.textContent = "";
+  for (const tab of xlTabsState.tabs) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "xlTab";
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-selected", tab.active ? "true" : "false");
+    b.title = tab.path + (tab.exists ? "" : " (file tidak ditemukan)");
+    const name = document.createElement("span");
+    name.className = "xlTabName";
+    name.textContent = tab.name;
+    b.appendChild(name);
+    if (!tab.exists) {
+      const miss = document.createElement("span");
+      miss.className = "xlTabMissing";
+      miss.textContent = "hilang";
+      b.appendChild(miss);
+    }
+    const x = document.createElement("span");
+    x.className = "xlTabClose";
+    x.textContent = "×";
+    x.title = "Tutup " + tab.name;
+    x.setAttribute("aria-label", "Tutup " + tab.name);
+    x.setAttribute("role", "button");
+    x.tabIndex = 0;
+    x.addEventListener("click", (e) => { e.stopPropagation(); xlTabClose(tab, null); });
+    x.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); xlTabClose(tab, null); } });
+    b.appendChild(x);
+    b.addEventListener("click", () => { if (!tab.active) xlTabActivate(tab); });
+    box.appendChild(b);
+    if (tab.active) b.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+}
+async function xlTabsRefresh() {
+  try { xlTabsRender(await invoke("xl_workbook_tabs")); } catch (_) {}
+}
+function xlTabsEmptyState() {
+  window.__xlEmbedded = false;
+  xlEmbedOpenKey = "";
+  excelPanel.classList.remove("xlEmbedded");
+  el("xlExcelHost").hidden = true;
+  el("xlEmbedError").hidden = true;
+  xlState.rel = null;
+  xlPaintButtons();
+}
+async function xlTabActivate(tab) {
+  if (xlEmbedBusy) return;
+  xlEmbedBusy = true;
+  xlState.wsId = tab.ws_id; xlState.rel = tab.rel;
+  const host = el("xlExcelHost");
+  host.hidden = false;
+  el("xlEmbedStatus").textContent = "Membuka " + tab.name + "…";
+  try {
+    const st = await invoke("xl_workbook_activate", { path: tab.path, rect: xlEmbedRect() });
+    xlTabsRender(st);
+    window.__xlEmbedded = !!st.embedded;
+    xlEmbedLastSent = null; xlEmbedHiddenSent = false;
+    xlEmbedOpenKey = window.__xlEmbedded ? tab.ws_id + "|" + tab.rel : "";
+    if (window.__xlEmbedded) el("xlEmbedError").hidden = true;
+    excelPanel.classList.toggle("xlEmbedded", window.__xlEmbedded);
+    if (appLocked || !excelMainOpen || xlEmbedModalOpen() || linkPopupOpen) await xlEmbedHideNow();
+    xlEmbedSync(false);
+    xlEmbedDiagRefresh();
+  } catch (e) {
+    xlErr(e);
+    await xlTabsRefresh();
+  } finally {
+    xlEmbedBusy = false;
+    xlPaintButtons();
+  }
+}
+async function xlTabClose(tab, save) {
+  try {
+    const st = await invoke("xl_workbook_close", { path: tab.path, save, rect: xlEmbedRect() });
+    if (st.needs_confirm) {
+      xlCloseTabPending = tab;
+      el("xlCloseTabBody").textContent = st.confirm_name + " ada perubahan belum disimpan. Simpan dulu sebelum tab ditutup?";
+      el("xlCloseTabPanel").hidden = false;
+      xlEmbedSync(false);
+      el("xlCloseTabSave").focus();
+      return;
+    }
+    xlTabsRender(st);
+    window.__xlEmbedded = !!st.embedded;
+    xlEmbedLastSent = null; xlEmbedHiddenSent = false;
+    if (!st.tabs.length) {
+      xlTabsEmptyState();
+    } else {
+      const active = st.tabs.find(t => t.active);
+      if (active) { xlState.wsId = active.ws_id; xlState.rel = active.rel; xlEmbedOpenKey = active.ws_id + "|" + active.rel; }
+      excelPanel.classList.toggle("xlEmbedded", window.__xlEmbedded);
+      xlEmbedSync(false);
+    }
+    if (st.detail) showToast(st.detail);
+    xlEmbedDiagRefresh();
+  } catch (e) { xlErr(e); await xlTabsRefresh(); }
+  xlPaintButtons();
+}
+function xlCloseTabDialogDone(save) {
+  el("xlCloseTabPanel").hidden = true;
+  const tab = xlCloseTabPending;
+  xlCloseTabPending = null;
+  xlEmbedSync(false);
+  if (tab && save !== null) xlTabClose(tab, save);
+}
+el("xlCloseTabSave")?.addEventListener("click", () => xlCloseTabDialogDone(true));
+el("xlCloseTabDiscard")?.addEventListener("click", () => xlCloseTabDialogDone(false));
+el("xlCloseTabCancel")?.addEventListener("click", () => xlCloseTabDialogDone(null));
+el("xlTabAddBtn")?.addEventListener("click", () => el("wsPickFileBtn").click());
+// Restore sesi sekali per jalan aplikasi: semua tab sesi
+// yang file-nya ada dibuka lagi (aktif terakhir), file
+// hilang tetap tampil bertanda "hilang", tidak dibuka.
+async function xlTabsRestore() {
+  if (xlTabsRestored) { await xlTabsRefresh(); return; }
+  xlTabsRestored = true;
+  let st;
+  try { st = await invoke("xl_workbook_tabs"); } catch (_) { return; }
+  xlTabsRender(st);
+  if (st.tabs.some(t => t.open)) { xlEmbedSync(false); return; }
+  const existing = st.tabs.filter(t => t.exists);
+  if (!existing.length) return;
+  const order = [...existing.filter(t => !t.active), ...existing.filter(t => t.active)];
+  for (const tab of order) {
+    if (!excelMainOpen) break;
+    await xlTabActivate(tab);
+  }
+}
 el("xlEmbedBtn")?.addEventListener("click", () => xlEmbedOpen(true));
 el("xlEmbedRetryBtn").addEventListener("click", () => xlEmbedOpen(true));
 el("xlEmbedDetachBtn")?.addEventListener("click", async () => {
@@ -9766,6 +9922,7 @@ el("xlEmbedDetachBtn")?.addEventListener("click", async () => {
     excelPanel.classList.remove("xlEmbedded");
     el("xlExcelHost").hidden = true;
     showToast("Excel dilepas jadi jendela normal.");
+    xlTabsRefresh();
   } catch (e) { xlErr(e); }
   xlPaintButtons();
 });
@@ -9841,15 +9998,22 @@ function xlEmbedObserveModals() {
 }
 xlEmbedObserveModals();
 try {
-  window.__TAURI__.event.listen("xl-excel-embed-closed", () => {
+  window.__TAURI__.event.listen("xl-excel-embed-closed", async () => {
     window.__xlEmbedded = false;
     xlEmbedOpenKey = "";
     excelPanel.classList.remove("xlEmbedded");
     el("xlExcelHost").hidden = true;
+    showToast("Workbook ditutup.");
+    // Tab tetangga diaktifkan; tidak ada tab = state kosong
+    // dengan pilihan Buka file terlihat.
+    try {
+      const st = await invoke("xl_workbook_tabs");
+      xlTabsRender(st);
+      const next = st.tabs.find(t => t.exists);
+      if (next && excelMainOpen) await xlTabActivate(next);
+      else if (!st.tabs.length) xlTabsEmptyState();
+    } catch (_) {}
     xlPaintButtons();
-    el("xlEmbedErrorText").textContent = "Jendela Excel tertutup. Klik coba lagi untuk menempel Excel lagi.";
-    el("xlEmbedError").hidden = false;
-    showToast("Excel ditutup.");
   });
 } catch (_) {}
 

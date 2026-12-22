@@ -24,8 +24,9 @@ use crate::embed_glue::{
     hung_recovery_decision, lock_recover, monitor_sleep_ms, monitor_spawn_decision, monitor_tick,
     oleacc_dll_name, ribbon_backoff_ms, ribbon_reassert_due, watchdog_probe_due,
     watchdog_should_stop,
-    watchdog_stop_reason, watchdog_tick_decision, BoolGuard, EmbedRect, EmbedState, HungRecovery,
-    RibbonHealth, TickOutcome, WatchdogTick, HUNG_RECOVERY_COOLDOWN_MS,
+    watchdog_stop_reason, watchdog_tick_decision, workbook_path_key, BoolGuard, EmbedRect,
+    EmbedState, HungRecovery, RibbonHealth, TickOutcome, WatchdogTick, WorkbookTab,
+    WorkbookTabs, HUNG_RECOVERY_COOLDOWN_MS,
 };
 #[cfg(target_os = "windows")]
 use crate::embed_glue::embed_win;
@@ -1173,11 +1174,16 @@ pub fn xl_open_external(app: AppHandle, id: String, rel: String) -> Result<Strin
 /// Pengecualian satu-satunya: excel_com_open (embed), yang
 /// instance-nya memang harus tetap hidup tertempel.
 const COM_FINALLY_PS: &str = r#"
-function Close-LokanaExcel($excel, $wb, $alerts0) {
-  if ($null -ne $wb) { try { $wb.Close($false) } catch {} }
+function Close-LokanaExcel($excel, $wb, $alerts0, $keepWb = $false) {
+  # Multi-workbook: $keepWb = workbook sudah terbuka sebelum
+  # skrip ini (tab Lokana) — jangan ditutup. Quit HANYA bila
+  # tidak ada workbook tersisa; instance SDI yang sama bisa
+  # memuat tab workbook lain yang tidak boleh ikut mati.
+  if ($null -ne $wb -and -not $keepWb) { try { $wb.Close($false) } catch {} }
   if ($null -ne $excel) {
     try { $excel.DisplayAlerts = $alerts0 } catch {}
-    try { $excel.Quit() } catch {}
+    $sisa = try { [int]$excel.Workbooks.Count } catch { 0 }
+    if ($sisa -eq 0) { try { $excel.Quit() } catch {} }
   }
   foreach ($o in @($wb, $excel)) {
     if ($null -ne $o) { try { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($o) } catch {} }
@@ -1237,13 +1243,14 @@ fn xl_excel_com_edit_sync(
     {
         let script = format!("{}\n{}", COM_FINALLY_PS, r#"
 $ErrorActionPreference = 'Stop'
-$excel = $null; $wb = $null; $alerts0 = $true
+$excel = $null; $wb = $null; $alerts0 = $true; $wbSudahTerbuka = $false
 try {
   $excel = New-Object -ComObject Excel.Application
   $excel.Visible = $true
   $alerts0 = $excel.DisplayAlerts
 try { Set-Content -LiteralPath $env:LOKANA_COM_MARKER -Value ([string]$excel.Hwnd + '|' + $(if ($alerts0) { '1' } else { '0' })) } catch {}
   $excel.DisplayAlerts = $false
+  foreach ($cand in $excel.Workbooks) { try { if ($cand.FullName -ieq $env:LOKANA_XL_PATH) { $wbSudahTerbuka = $true } } catch {} }
   $wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH, 0, $false, 5, '', '', $true)
   if ($wb.ReadOnly) { throw "File terkunci/read-only (masih dibuka instance Excel lain): $($wb.FullName). Tutup instance itu lalu coba lagi; edit dibatalkan, file tidak diubah." }
   $ws = $wb.Worksheets.Item($env:LOKANA_XL_SHEET)
@@ -1251,7 +1258,7 @@ try { Set-Content -LiteralPath $env:LOKANA_COM_MARKER -Value ([string]$excel.Hwn
   if ($env:LOKANA_XL_VALUE.StartsWith('=')) { $range.Formula = $env:LOKANA_XL_VALUE }
   else { $range.Value2 = $env:LOKANA_XL_VALUE }
   $wb.Save()
-} finally { Close-LokanaExcel $excel $wb $alerts0 }
+} finally { Close-LokanaExcel $excel $wb $alerts0 $wbSudahTerbuka }
 "#);
         excel_com_powershell(&script, &[
             ("LOKANA_XL_PATH", target.to_string_lossy().to_string()),
@@ -2030,13 +2037,14 @@ fn xl_excel_com_action_sync(
     }
     let script = format!("{}\n{}", COM_FINALLY_PS, r#"
 $ErrorActionPreference = 'Stop'
-$excel = $null; $wb = $null; $alerts0 = $true
+$excel = $null; $wb = $null; $alerts0 = $true; $wbSudahTerbuka = $false
 try {
   $excel = New-Object -ComObject Excel.Application
   $excel.Visible = $true
   $alerts0 = $excel.DisplayAlerts
 try { Set-Content -LiteralPath $env:LOKANA_COM_MARKER -Value ([string]$excel.Hwnd + '|' + $(if ($alerts0) { '1' } else { '0' })) } catch {}
   $excel.DisplayAlerts = $false
+  foreach ($cand in $excel.Workbooks) { try { if ($cand.FullName -ieq $env:LOKANA_XL_PATH) { $wbSudahTerbuka = $true } } catch {} }
   $action = $env:LOKANA_XL_ACTION
   $isWrite = @('write','format_bold','format_fill','number_format','add_sheet','chart','pivot_refresh','calculate_save') -contains $action
   # Aksi baca membuka ReadOnly eksplisit: tidak mengambil
@@ -2082,7 +2090,7 @@ try { Set-Content -LiteralPath $env:LOKANA_COM_MARKER -Value ([string]$excel.Hwn
       'calculate_save' { $excel.Calculate(); $wb.Save(); Write-Output 'calculated' }
     }
   }
-} finally { Close-LokanaExcel $excel $wb $alerts0 }
+} finally { Close-LokanaExcel $excel $wb $alerts0 $wbSudahTerbuka }
 "#);
     let out = excel_com_powershell(&script, &[
         ("LOKANA_XL_PATH", target.to_string_lossy().to_string()),
@@ -2121,6 +2129,201 @@ pub struct ExcelEmbedStatus {
 fn embed_state() -> &'static Mutex<Option<EmbedState>> {
     static STATE: OnceLock<Mutex<Option<EmbedState>>> = OnceLock::new();
     STATE.get_or_init(|| Mutex::new(None))
+}
+
+
+/// ---- Multi-workbook tabs (registry + session) ----
+///
+/// One tab per workbook file. The ACTIVE tab's SDI window is
+/// the one glued into the pane (EmbedState, unchanged glue/
+/// monitor/watchdog machinery); inactive tabs keep their own
+/// Excel window hidden (owned, same instance, file lock held
+/// exactly like a minimized Excel window — no orphan lock,
+/// no second instance, no read-only copy). Pending tabs
+/// (hwnd == 0) are restored-session or detached tabs that
+/// have not been (re)opened yet; missing files stay listed
+/// and marked, never silently dropped.
+#[derive(Clone)]
+struct OpenWorkbook {
+    tab: WorkbookTab,
+    hwnd: isize,
+    orig_style: isize,
+    orig_ex_style: isize,
+}
+
+fn workbook_registry() -> &'static Mutex<Vec<OpenWorkbook>> {
+    static REGISTRY: OnceLock<Mutex<Vec<OpenWorkbook>>> = OnceLock::new();
+    REGISTRY.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn active_tab_path() -> &'static Mutex<String> {
+    static ACTIVE: OnceLock<Mutex<String>> = OnceLock::new();
+    ACTIVE.get_or_init(|| Mutex::new(String::new()))
+}
+
+fn registry_get(path: &str) -> Option<OpenWorkbook> {
+    let key = workbook_path_key(path);
+    lock_recover(workbook_registry())
+        .iter()
+        .find(|o| workbook_path_key(&o.tab.path) == key)
+        .cloned()
+}
+
+fn registry_upsert(tab: WorkbookTab, hwnd: isize, orig_style: isize, orig_ex_style: isize) {
+    let key = workbook_path_key(&tab.path);
+    let mut guard = lock_recover(workbook_registry());
+    if let Some(existing) = guard
+        .iter_mut()
+        .find(|o| workbook_path_key(&o.tab.path) == key)
+    {
+        existing.tab = tab;
+        if hwnd != 0 {
+            existing.hwnd = hwnd;
+            existing.orig_style = orig_style;
+            existing.orig_ex_style = orig_ex_style;
+        }
+    } else {
+        guard.push(OpenWorkbook { tab, hwnd, orig_style, orig_ex_style });
+    }
+}
+
+fn registry_remove(path: &str) -> Option<OpenWorkbook> {
+    let key = workbook_path_key(path);
+    let mut guard = lock_recover(workbook_registry());
+    let idx = guard
+        .iter()
+        .position(|o| workbook_path_key(&o.tab.path) == key)?;
+    Some(guard.remove(idx))
+}
+
+fn registry_set_hwnd(path: &str, hwnd: isize) {
+    let key = workbook_path_key(path);
+    let mut guard = lock_recover(workbook_registry());
+    if let Some(o) = guard
+        .iter_mut()
+        .find(|o| workbook_path_key(&o.tab.path) == key)
+    {
+        o.hwnd = hwnd;
+    }
+}
+
+fn tabs_session_file(app: &AppHandle) -> Option<PathBuf> {
+    let dir = app.path().app_data_dir().ok()?;
+    let _ = std::fs::create_dir_all(&dir);
+    Some(dir.join("excel-workbook-tabs.json"))
+}
+
+/// Persist tab list + active tab (not HWNDs) so the session
+/// reopens on next start. Same replace-file discipline as
+/// workspaces.json (Windows rename-over-existing fails).
+fn persist_tabs(app: &AppHandle) {
+    let Some(file) = tabs_session_file(app) else { return };
+    let saved = WorkbookTabs {
+        tabs: lock_recover(workbook_registry())
+            .iter()
+            .map(|o| o.tab.clone())
+            .collect(),
+        active_path: lock_recover(active_tab_path()).clone(),
+    };
+    if let Ok(json) = serde_json::to_string_pretty(&saved) {
+        let tmp = file.with_extension("json.tmp");
+        if std::fs::write(&tmp, json).is_ok() {
+            let _ = replace_file(&tmp, &file);
+        }
+    }
+}
+
+static TABS_SESSION_LOADED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Load the saved session once per process: tabs become
+/// pending (hwnd 0), missing files stay listed/marked, the
+/// saved active tab is kept when its file still exists.
+fn ensure_tabs_session_loaded(app: &AppHandle) {
+    use std::sync::atomic::Ordering;
+    if TABS_SESSION_LOADED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let Some(file) = tabs_session_file(app) else { return };
+    let saved: WorkbookTabs = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let restored = WorkbookTabs::restored(saved, |p| Path::new(p).is_file());
+    {
+        let mut guard = lock_recover(workbook_registry());
+        if guard.is_empty() {
+            for tab in restored.tabs {
+                guard.push(OpenWorkbook {
+                    tab,
+                    hwnd: 0,
+                    orig_style: 0,
+                    orig_ex_style: 0,
+                });
+            }
+        }
+    }
+    let mut active = lock_recover(active_tab_path());
+    if active.is_empty() {
+        *active = restored.active_path;
+    }
+}
+
+#[derive(Serialize, Clone)]
+pub struct WorkbookTabStatus {
+    pub ws_id: String,
+    pub rel: String,
+    pub path: String,
+    pub name: String,
+    pub active: bool,
+    pub exists: bool,
+    pub open: bool,
+}
+
+#[derive(Serialize, Clone)]
+pub struct WorkbookTabsState {
+    pub tabs: Vec<WorkbookTabStatus>,
+    pub active_path: String,
+    pub needs_confirm: bool,
+    pub confirm_path: String,
+    pub confirm_name: String,
+    pub detail: String,
+    pub embedded: bool,
+    pub visible: bool,
+}
+
+fn tabs_state(detail: &str) -> WorkbookTabsState {
+    let active = lock_recover(active_tab_path()).clone();
+    let active_key = workbook_path_key(&active);
+    let embed = embed_status_of(&lock_recover(embed_state()).clone());
+    let tabs = lock_recover(workbook_registry())
+        .iter()
+        .map(|o| {
+            #[cfg(target_os = "windows")]
+            let open = o.hwnd != 0 && embed_win::alive(o.hwnd);
+            #[cfg(not(target_os = "windows"))]
+            let open = false;
+            WorkbookTabStatus {
+                ws_id: o.tab.ws_id.clone(),
+                rel: o.tab.rel.clone(),
+                path: o.tab.path.clone(),
+                name: o.tab.name.clone(),
+                active: workbook_path_key(&o.tab.path) == active_key,
+                exists: Path::new(&o.tab.path).is_file(),
+                open,
+            }
+        })
+        .collect();
+    WorkbookTabsState {
+        tabs,
+        active_path: active,
+        needs_confirm: false,
+        confirm_path: String::new(),
+        confirm_name: String::new(),
+        detail: detail.to_string(),
+        embedded: embed.embedded,
+        visible: embed.visible,
+    }
 }
 
 fn embed_status_of(st: &Option<EmbedState>) -> ExcelEmbedStatus {
@@ -2660,6 +2863,18 @@ fn embed_monitor(app: AppHandle, excel_hwnd: isize) {
                 }
                 TickOutcome::Gone | TickOutcome::Closed(_) => {
                     if let TickOutcome::Closed(path) = report.outcome {
+                        // Workbook ditutup dari Excel sendiri:
+                        // tab-nya ikut tertutup (bukan pending
+                        // restore), sesi diperbarui, UI
+                        // mengaktifkan tab tetangga.
+                        registry_remove(&path);
+                        {
+                            let mut active = lock_recover(active_tab_path());
+                            if workbook_path_key(&active) == workbook_path_key(&path) {
+                                *active = String::new();
+                            }
+                        }
+                        persist_tabs(&app);
                         use tauri::Emitter;
                         let _ = app.emit("xl-excel-embed-closed", path);
                     }
@@ -2841,7 +3056,14 @@ $wbDiag = Get-LokanaWorkbookDiag $excel $wb
 $regDiag = Get-LokanaRibbonRegistry $excel
 $appState = try { $excel.WindowState } catch { '?' }
 $wbState = try { $wb.Windows.Item(1).WindowState } catch { '?' }
-Write-Output ("{0}|{1}|appWindowState={2} wbWindowState={3} visibleSebelumOpen=1 {4} {5} {6}" -f $excel.Hwnd, $excel.Version, $appState, $wbState, $ribbonDiag, $wbDiag, $regDiag)
+# SDI (Excel >= 2013): tiap workbook punya top-level window
+# sendiri. Yang ditempel = HWND window workbook INI
+# ($wb.Windows.Item(1).Hwnd), bukan Application.Hwnd yang
+# menunjuk window aktif instance (bisa workbook tab lain).
+$wbWinHwnd = try { [int64]$wb.Windows.Item(1).Hwnd } catch { 0 }
+if ($wbWinHwnd -eq 0) { $wbWinHwnd = [int64]$excel.Hwnd }
+try { Set-Content -LiteralPath $env:LOKANA_COM_MARKER -Value ([string]$wbWinHwnd + '|' + $(if ($alerts0) { '1' } else { '0' })) } catch {}
+Write-Output ("{0}|{1}|appHwnd={2} wbWindowHwnd={0} appWindowState={3} wbWindowState={4} visibleSebelumOpen=1 {5} {6} {7}" -f $wbWinHwnd, $excel.Version, $excel.Hwnd, $appState, $wbState, $ribbonDiag, $wbDiag, $regDiag)
 "#);
     let out = excel_com_powershell(&script, &[
         ("LOKANA_XL_PATH", target.to_string_lossy().to_string()),
@@ -2883,15 +3105,12 @@ fn oleacc_dll_file_name() -> String {
     let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
     oleacc_dll_name(&hex)
 }
+/// Attach COM ke instance Excel PERSIS pemilik window
+/// tertempel (nativeOM EXCEL7, fallback ROT + verifikasi
+/// window ada di instance itu). Dipakai reassert ribbon dan
+/// tutup workbook tab: instance lain tidak pernah disentuh.
 #[cfg(target_os = "windows")]
-fn excel_com_ribbon_reassert(expect_hwnd: isize, target_path: &str, activate: bool) -> String {
-    let excel7 = embed_win::excel7_child(expect_hwnd);
-    // Korektor iterasi 2: child absent (None) = -1 belum
-    // terukur, BUKAN 0. unwrap_or(0) lama mengubah absent
-    // jadi "terukur h=0" dan membuka gate toggle
-    // HideRibbon — bertentangan desain childH=-1.
-    let child_h = hide_ribbon_gate_child_h(embed_win::ribbon_health_of(expect_hwnd).1);
-    let body = r#"
+const ATTACH_PS: &str = r#"
 $ErrorActionPreference = 'Stop'
 $attach = 'gagal'; $excel = $null; $win = $null; $attachErr = ''
 $excel7 = [IntPtr][int64]$env:LOKANA_XL_EXCEL7
@@ -2957,13 +3176,39 @@ if ($null -eq $excel) {
   exit 0
 }
 $hwndCOM = try { [int64]$excel.Hwnd } catch { 0 }
-if ($hwndCOM -ne [int64]$env:LOKANA_XL_HWND) {
-  Write-Output ("attach={0}-beda hwndCOM={1} hwndTertempel={2} restore TIDAK diterapkan (instance lain, bukan sukses) attachErr=[{3}]" -f $attach, $hwndCOM, $env:LOKANA_XL_HWND, $attachErr)
+# SDI multi-workbook: Application.Hwnd = window AKTIF
+# instance, boleh berbeda dari window workbook tertempel
+# bila tab lain yang aktif. Instance benar bila window
+# tertempel ada di $excel.Windows instance ini.
+$winHwnds = @()
+foreach ($w in $excel.Windows) { try { $winHwnds += [int64]$w.Hwnd } catch {} }
+$instanceBenar = ($hwndCOM -eq [int64]$env:LOKANA_XL_HWND) -or ($winHwnds -contains [int64]$env:LOKANA_XL_HWND)
+if (-not $instanceBenar) {
+  Write-Output ("attach={0}-beda hwndCOM={1} hwndTertempel={2} windowsInstance=[{3}] restore TIDAK diterapkan (instance lain, bukan sukses) attachErr=[{4}]" -f $attach, $hwndCOM, $env:LOKANA_XL_HWND, ($winHwnds -join ','), $attachErr)
   exit 0
 }
+"#;
+#[cfg(target_os = "windows")]
+fn excel_com_ribbon_reassert(expect_hwnd: isize, target_path: &str, activate: bool) -> String {
+    let excel7 = embed_win::excel7_child(expect_hwnd);
+    // Korektor iterasi 2: child absent (None) = -1 belum
+    // terukur, BUKAN 0. unwrap_or(0) lama mengubah absent
+    // jadi "terukur h=0" dan membuka gate toggle
+    // HideRibbon — bertentangan desain childH=-1.
+    let child_h = hide_ribbon_gate_child_h(embed_win::ribbon_health_of(expect_hwnd).1);
+    let body = r#"
 $wb = $null
 foreach ($cand in $excel.Workbooks) {
   try { if ($cand.FullName -ieq $env:LOKANA_XL_PATH) { $wb = $cand; break } } catch {}
+}
+$actErr = ''
+if ($env:LOKANA_XL_ACTIVATE -eq '1') {
+  # Aktivasi window workbook TARGET dulu: di SDI,
+  # Application.WindowState + CommandBars ribbon mengikuti
+  # window aktif, jadi restore sesudah ini mengenai ribbon
+  # workbook tab ini, bukan tab lain.
+  try { if ($null -ne $wb) { $wb.Windows.Item(1).Activate() } elseif ($null -ne $win) { $win.Activate() } } catch { $actErr = "windowActivate:$($_.Exception.Message)" }
+  try { if ($null -ne $wb) { $wb.Activate() } } catch { $actErr = "$actErr wbActivate:$($_.Exception.Message)" }
 }
 # Korektor iterasi 2: WindowState di-reassert di SETIAP
 # reassert (Reopen file sama, Fresh pasca-glue, watchdog):
@@ -2981,17 +3226,13 @@ if ($null -ne $wb) { try { if ($wbState0 -ne -4137) { $wb.Windows.Item(1).Window
 $appState1 = try { [int]$excel.WindowState } catch { $stateErrs += "appState1:$($_.Exception.Message)"; '?' }
 $wbState1 = if ($null -ne $wb) { try { [int]$wb.Windows.Item(1).WindowState } catch { $stateErrs += "wbState1:$($_.Exception.Message)"; '?' } } else { 'target-tidak-ditemukan' }
 $stateErrText = (($stateErrs -join '; ') -replace '[|\r\n]', ' ')
-$actErr = ''
-if ($env:LOKANA_XL_ACTIVATE -eq '1') {
-  try { if ($null -ne $win) { $win.Activate() } else { $excel.ActiveWindow.Activate() } } catch { $actErr = "windowActivate:$($_.Exception.Message)" }
-  try { if ($null -ne $wb) { $wb.Activate() } } catch { $actErr = "$actErr wbActivate:$($_.Exception.Message)" }
-}
 $actErr = ($actErr -replace '[|\r\n]', ' ')
 $ribbonDiag = Restore-LokanaRibbon $excel ([int]$env:LOKANA_XL_CHILD_H)
 $wbDiag = Get-LokanaWorkbookDiag $excel $wb
-Write-Output ("attach={0} hwndCOM={1} hwndTertempel={2} excel7={3} activate={4} activateErr=[{5}] appWindowState={6}->{7} wbWindowState={8}->{9} windowStateErr=[{10}] {11} {12} attachErr=[{13}]" -f $attach, $hwndCOM, $env:LOKANA_XL_HWND, $env:LOKANA_XL_EXCEL7, $env:LOKANA_XL_ACTIVATE, $actErr, $appState0, $appState1, $wbState0, $wbState1, $stateErrText, $ribbonDiag, $wbDiag, $attachErr)
+$wbWinHwnd = if ($null -ne $wb) { try { [int64]$wb.Windows.Item(1).Hwnd } catch { 0 } } else { 0 }
+Write-Output ("attach={0} hwndCOM={1} hwndTertempel={2} wbWindowHwnd={3} excel7={4} activate={5} activateErr=[{6}] appWindowState={7}->{8} wbWindowState={9}->{10} windowStateErr=[{11}] {12} {13} attachErr=[{14}]" -f $attach, $hwndCOM, $env:LOKANA_XL_HWND, $wbWinHwnd, $env:LOKANA_XL_EXCEL7, $env:LOKANA_XL_ACTIVATE, $actErr, $appState0, $appState1, $wbState0, $wbState1, $stateErrText, $ribbonDiag, $wbDiag, $attachErr)
 "#;
-    let script = format!("{}\n{}", RIBBON_PS, body);
+    let script = format!("{}\n{}\n{}", RIBBON_PS, ATTACH_PS, body);
     // Watchdog/open reassert: timeout lebih pendek (8s)
     // supaya Excel hung tidak menggantung inflight lama;
     // open pertama tetap 20s lewat excel_com_open.
@@ -3010,6 +3251,80 @@ Write-Output ("attach={0} hwndCOM={1} hwndTertempel={2} excel7={3} activate={4} 
     ) {
         Ok(out) => out.trim().to_string(),
         Err(e) => format!("reassert pasca-glue gagal: {e}"),
+    }
+}
+
+/// Tutup SATU workbook tab lewat COM instance persisnya:
+/// mode probe hanya membaca Workbook.Saved (True = tidak ada
+/// perubahan sejak simpan terakhir); mode save/discard
+/// memanggil Workbook.Close(SaveChanges) sesudah user
+/// memilih di dialog Lokana. Quit hanya bila Workbooks
+/// kosong sesudahnya — tab workbook lain di instance SDI
+/// yang sama tidak ikut mati. Output:
+/// "wbFound=1 saved=True closed=1 workbooksAfter=2 quit=0 ..."
+#[cfg(target_os = "windows")]
+fn excel_com_close_workbook(
+    expect_hwnd: isize,
+    target_path: &str,
+    mode: &str,
+) -> Result<String, String> {
+    let excel7 = embed_win::excel7_child(expect_hwnd);
+    let body = r#"
+$wb = $null
+foreach ($cand in $excel.Workbooks) {
+  try { if ($cand.FullName -ieq $env:LOKANA_XL_PATH) { $wb = $cand; break } } catch {}
+}
+if ($null -eq $wb) {
+  $sisa0 = try { [int]$excel.Workbooks.Count } catch { '?' }
+  Write-Output ("wbFound=0 saved=True closed=1 workbooksAfter={0} quit=0 attach={1} hwndCOM={2}" -f $sisa0, $attach, $hwndCOM)
+  exit 0
+}
+$saved = try { [bool]$wb.Saved } catch { $false }
+$ro = try { [bool]$wb.ReadOnly } catch { '?' }
+if ($env:LOKANA_XL_CLOSE_MODE -eq 'probe') {
+  Write-Output ("wbFound=1 saved={0} readOnly={1} closed=0 attach={2} hwndCOM={3}" -f $saved, $ro, $attach, $hwndCOM)
+  exit 0
+}
+$alerts0 = $excel.DisplayAlerts
+try { Set-Content -LiteralPath $env:LOKANA_COM_MARKER -Value ([string]$env:LOKANA_XL_HWND + '|' + $(if ($alerts0) { '1' } else { '0' })) } catch {}
+# DisplayAlerts mati selama Close: user sudah memilih
+# simpan/buang di dialog Lokana, Excel tidak bertanya lagi.
+$excel.DisplayAlerts = $false
+try {
+  $wb.Close($env:LOKANA_XL_CLOSE_MODE -eq 'save')
+} finally {
+  try { $excel.DisplayAlerts = $alerts0 } catch {}
+}
+$masih = $false
+foreach ($cand in $excel.Workbooks) {
+  try { if ($cand.FullName -ieq $env:LOKANA_XL_PATH) { $masih = $true } } catch {}
+}
+$sisa = try { [int]$excel.Workbooks.Count } catch { -1 }
+$quit = 0
+if (-not $masih -and $sisa -eq 0) {
+  try { $excel.Quit(); $quit = 1 } catch {}
+}
+Write-Output ("wbFound=1 saved={0} readOnly={1} closed={2} workbooksAfter={3} quit={4} attach={5} hwndCOM={6}" -f $saved, $ro, $(if ($masih) { 0 } else { 1 }), $sisa, $quit, $attach, $hwndCOM)
+"#;
+    let script = format!("{}\n{}", ATTACH_PS, body);
+    let out = excel_com_powershell(
+        &script,
+        &[
+            ("LOKANA_XL_HWND", expect_hwnd.to_string()),
+            ("LOKANA_XL_EXCEL7", excel7.to_string()),
+            ("LOKANA_XL_PATH", target_path.to_string()),
+            ("LOKANA_XL_CLOSE_MODE", mode.to_string()),
+            ("LOKANA_OLEACC_DLL", oleacc_dll_file_name()),
+            ("LOKANA_OLEACC_SRC", OLEACC_SRC.to_string()),
+        ],
+    )?;
+    if out.contains("closed=") {
+        Ok(out.trim().to_string())
+    } else {
+        Err(format!(
+            "Excel tidak mengonfirmasi tutup workbook: {}",
+            out.trim()
+        ))
     }
 }
 
@@ -3048,134 +3363,120 @@ fn xl_excel_embed_open_sync(
         // snapshot; alive/restore/close/glue/owner_usable/
         // style semua Win32 cross-process di LUAR lock, dan
         // intent terakhir dicek lagi sesudah glue.
+        ensure_tabs_session_loaded(&app);
+        let tab = WorkbookTab {
+            ws_id: id.clone(),
+            rel: rel.clone(),
+            path: target_s.clone(),
+            name: target
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| rel.clone()),
+        };
+        // Multi-workbook: membuka file lain TIDAK menutup
+        // workbook lama (perilaku lama = akar "tidak ada
+        // pilihan workbook"). Window tab lama disembunyikan
+        // (tetap terbuka di instance Excel yang sama, lock
+        // file utuh), tab baru ditempel. File yang sudah
+        // punya tab hidup diaktifkan tab-nya (dedupe; tidak
+        // pernah open ulang = tidak read-only).
         #[derive(Clone, Copy)]
         enum Plan { Reopen(isize), Fresh(isize) }
-        let plan = loop {
+        let (plan, hide_hwnd) = loop {
             let snapshot = {
                 let guard = lock_recover(embed_state());
-                guard.as_ref().map(|st| (
-                    st.opening, st.path.clone(), st.excel_hwnd,
-                    st.orig_style, st.orig_ex_style,
-                ))
+                guard.as_ref().map(|st| {
+                    (st.opening, st.path.clone(), st.excel_hwnd)
+                })
             };
-            let Some((opening, path, hwnd, orig, orig_ex)) = snapshot else {
-                let mut guard = lock_recover(embed_state());
-                if guard.is_none() {
+            if let Some((true, _, _)) = snapshot {
+                return Err("Excel sedang dibuka di dalam Lokana, tunggu sebentar lalu coba lagi.".into());
+            }
+            let (cur_path, cur_hwnd) = snapshot
+                .map(|(_, p, h)| (p, h))
+                .unwrap_or_default();
+            let existing = registry_get(&target_s)
+                .filter(|o| o.hwnd != 0 && embed_win::alive(o.hwnd));
+            let hide = if cur_hwnd != 0
+                && embed_win::alive(cur_hwnd)
+                && existing.as_ref().map(|o| o.hwnd) != Some(cur_hwnd)
+            {
+                cur_hwnd
+            } else {
+                0
+            };
+            let mut guard = lock_recover(embed_state());
+            let still_same = match guard.as_ref() {
+                None => cur_hwnd == 0 && cur_path.is_empty(),
+                Some(st) => {
+                    !st.opening && st.path == cur_path
+                        && st.excel_hwnd == cur_hwnd
+                }
+            };
+            if !still_same {
+                if guard.as_ref().map(|st| st.opening).unwrap_or(false) {
+                    return Err("Excel sedang dibuka di dalam Lokana, tunggu sebentar lalu coba lagi.".into());
+                }
+                continue;
+            }
+            match existing {
+                Some(open_wb) => {
                     *guard = Some(EmbedState {
-                        excel_hwnd: 0, owner_hwnd: owner,
-                        orig_style: 0, orig_ex_style: 0,
+                        excel_hwnd: open_wb.hwnd, owner_hwnd: owner,
+                        orig_style: open_wb.orig_style,
+                        orig_ex_style: open_wb.orig_ex_style,
                         rect, visible: true, path: target_s.clone(),
-                        diag: String::new(), gen: 1, com_diag: String::new(),
+                        diag: String::new(), gen: 1,
+                        com_diag: String::new(),
                         opening: true, open_id, cancel: String::new(),
                         diag_hidden: false,
                         prev_hwnd: 0, prev_orig_style: 0,
                         prev_orig_ex_style: 0,
                     });
-                    break Plan::Fresh(0);
+                    break (Plan::Reopen(open_wb.hwnd), hide);
                 }
-                continue;
-            };
-            if opening {
-                return Err("Excel sedang dibuka di dalam Lokana, tunggu sebentar lalu coba lagi.".into());
-            }
-            let alive = embed_win::alive(hwnd);
-            if path == target_s && alive {
-                let mut guard = lock_recover(embed_state());
-                match guard.as_mut() {
-                    Some(st) if !st.opening && st.path == target_s
-                        && st.excel_hwnd == hwnd =>
-                    {
-                        st.opening = true;
-                        st.open_id = open_id;
-                        st.cancel = String::new();
-                        st.owner_hwnd = owner;
-                        st.gen += 1;
-                        st.rect = rect;
-                        st.visible = true;
-                        break Plan::Reopen(hwnd);
-                    }
-                    Some(st) if st.opening => {
-                        return Err("Excel sedang dibuka di dalam Lokana, tunggu sebentar lalu coba lagi.".into());
-                    }
-                    _ => continue,
+                None => {
+                    *guard = Some(EmbedState {
+                        excel_hwnd: 0, owner_hwnd: owner,
+                        orig_style: 0, orig_ex_style: 0,
+                        rect, visible: true, path: target_s.clone(),
+                        diag: String::new(), gen: 1,
+                        com_diag: String::new(),
+                        opening: true, open_id, cancel: String::new(),
+                        diag_hidden: false,
+                        prev_hwnd: 0, prev_orig_style: 0,
+                        prev_orig_ex_style: 0,
+                    });
+                    break (Plan::Fresh(0), hide);
                 }
             }
-            let (prev_hwnd, prev_orig, prev_ex) = if alive {
-                (hwnd, orig, orig_ex)
-            } else {
-                (0, 0, 0)
-            };
-            {
-                let mut guard = lock_recover(embed_state());
-                match guard.as_mut() {
-                    Some(st) if !st.opening && st.excel_hwnd == hwnd
-                        && st.path == path =>
-                    {
-                        *guard = Some(EmbedState {
-                            excel_hwnd: 0, owner_hwnd: owner,
-                            orig_style: 0, orig_ex_style: 0,
-                            rect, visible: true, path: target_s.clone(),
-                            diag: String::new(), gen: 1,
-                            com_diag: String::new(),
-                            opening: true, open_id, cancel: String::new(),
-                            diag_hidden: false,
-                            prev_hwnd, prev_orig_style: prev_orig,
-                            prev_orig_ex_style: prev_ex,
-                        });
-                    }
-                    Some(st) if st.opening => {
-                        return Err("Excel sedang dibuka di dalam Lokana, tunggu sebentar lalu coba lagi.".into());
-                    }
-                    _ => continue,
-                }
-            }
-            // Placeholder terpasang (opening diklaim), baru
-            // restore/close jendela lama di luar lock supaya
-            // dialog simpan terlihat dan bisa dijawab.
-            if prev_hwnd != 0 {
-                embed_win::restore(prev_hwnd, prev_orig, prev_ex);
-                embed_win::close(prev_hwnd);
-            }
-            break Plan::Fresh(prev_hwnd);
         };
+        if hide_hwnd != 0 {
+            embed_win::show(hide_hwnd, false);
+        }
         // COM di luar lock; hide/resize/detach/close selama
         // COM memutasi placeholder dan menang di completion.
-        // Reopen file sama TIDAK open ulang (instance kedua
-        // read-only = akar read-only).
+        // Reopen/switch tab TIDAK open ulang (copy kedua =
+        // read-only); Fresh membuka workbook baru di instance
+        // yang sama (SDI: window + ribbon sendiri per file).
         let com = match plan {
             Plan::Reopen(hwnd) => Ok((
                 hwnd,
                 format!(
-                    "reopen tanpa open ulang (instance persis) | {}",
+                    "switch tab tanpa open ulang (window workbook persis) | {}",
                     excel_com_ribbon_reassert(hwnd, &target_s, true)
                 ),
             )),
-            Plan::Fresh(prev_hwnd) => {
-                let mut lock_note = String::new();
-                if prev_hwnd != 0 {
-                    let start = std::time::Instant::now();
-                    while embed_win::alive(prev_hwnd)
-                        && start.elapsed() < std::time::Duration::from_millis(3000)
-                    {
-                        std::thread::sleep(std::time::Duration::from_millis(100));
-                    }
-                    lock_note = format!(
-                        "tungguLockLepasMs={} prevHwndHidup={} | ",
-                        start.elapsed().as_millis(),
-                        embed_win::alive(prev_hwnd)
-                    );
-                }
-                excel_com_open(&target).map(|(hwnd, diag)| {
-                    let (mso_h, waited) = embed_win::wait_top_mso(hwnd, 2500);
-                    (
-                        hwnd,
-                        format!(
-                            "{lock_note}{diag} msoWaitMs={waited} msoTopH={}",
-                            mso_h.map(|h| h.to_string()).unwrap_or_else(|| "absent".into())
-                        ),
-                    )
-                })
-            }
+            Plan::Fresh(_) => excel_com_open(&target).map(|(hwnd, diag)| {
+                let (mso_h, waited) = embed_win::wait_top_mso(hwnd, 2500);
+                (
+                    hwnd,
+                    format!(
+                        "{diag} msoWaitMs={waited} msoTopH={}",
+                        mso_h.map(|h| h.to_string()).unwrap_or_else(|| "absent".into())
+                    ),
+                )
+            }),
         };
         let (hwnd_raw, com_diag) = match com {
             Ok(v) => v,
@@ -3310,9 +3611,11 @@ fn xl_excel_embed_open_sync(
                 (if show { excel } else { 0 }, true)
             }
         };
-        // Reassert pasca-glue hanya Fresh + ribbon belum
-        // penuh; snapshot/glue di luar lock, cek intent lagi.
-        if focus_hwnd != 0 && matches!(plan, Plan::Fresh(_))
+        // Reassert pasca-glue Fresh DAN switch tab bila
+        // ribbon workbook ini belum penuh (acceptance:
+        // ribbon penuh terlihat+klikable di TIAP tab);
+        // snapshot/glue di luar lock, cek intent lagi.
+        if focus_hwnd != 0
             && embed_win::ribbon_health_of(focus_hwnd).0 != RibbonHealth::Full
         {
             let reassert = excel_com_ribbon_reassert(focus_hwnd, &target_s, true);
@@ -3394,6 +3697,17 @@ fn xl_excel_embed_open_sync(
         // Reset watchdog Fresh + Reopen; monitor registry
         // menolak spawn ganda per hwnd (Reopen memakai
         // monitor lama, atau spawn bila sudah mati).
+        // Tab terdaftar + sesi persisten (daftar tab + aktif)
+        // sesudah window terverifikasi hidup/terlihat.
+        {
+            let (orig, orig_ex) = lock_recover(embed_state())
+                .as_ref()
+                .map(|st| (st.orig_style, st.orig_ex_style))
+                .unwrap_or((0, 0));
+            registry_upsert(tab.clone(), hwnd_raw, orig, orig_ex);
+            *lock_recover(active_tab_path()) = target_s.clone();
+            persist_tabs(&app);
+        }
         ribbon_watchdog_reset();
         if spawn_monitor {
             embed_monitor(app.clone(), hwnd_raw);
@@ -3482,11 +3796,23 @@ fn xl_excel_embed_detach_sync(app: AppHandle) -> ExcelEmbedStatus {
         return embed_status_of(&None);
     }
     let st = lock_recover(embed_state()).take();
-    if let Some(st) = &st {
+    // Multi-workbook: SEMUA tab dilepas jadi jendela Excel
+    // normal (tab tersembunyi tidak boleh tertinggal hidden
+    // yatim); daftar tab + aktif tetap di sesi, klik tab
+    // menempelkannya lagi.
+    let all: Vec<OpenWorkbook> = lock_recover(workbook_registry()).clone();
+    for open_wb in &all {
         #[cfg(target_os = "windows")]
-        embed_win::restore(st.excel_hwnd, st.orig_style, st.orig_ex_style);
-        audit(&app, "Excel", "excel_embed_detach", &st.path, "Excel dilepas jadi jendela normal");
+        if open_wb.hwnd != 0 && embed_win::alive(open_wb.hwnd) {
+            embed_win::restore(open_wb.hwnd, open_wb.orig_style, open_wb.orig_ex_style);
+        }
+        registry_set_hwnd(&open_wb.tab.path, 0);
     }
+    if let Some(st) = &st {
+        audit(&app, "Excel", "excel_embed_detach", &st.path,
+              &format!("Semua tab Excel dilepas jadi jendela normal ({} workbook)", all.len()));
+    }
+    persist_tabs(&app);
     embed_status_of(&None)
 }
 
@@ -3526,9 +3852,30 @@ fn xl_excel_embed_close_sync(app: AppHandle) -> ExcelEmbedStatus {
     }
     let snapshot = lock_recover(embed_state()).clone();
     if let Some(st) = &snapshot {
-        #[cfg(target_os = "windows")]
-        embed_win::close(st.excel_hwnd);
-        audit(&app, "Excel", "excel_embed_close", &st.path, "WM_CLOSE ke Excel asli di dalam Lokana");
+        // Jalur tab: probe Saved dulu; belum tersimpan tidak
+        // ditutup paksa (user memilih lewat × tab).
+        match xl_workbook_close_sync(app.clone(), st.path.clone(), None, st.rect) {
+            Ok(state) if state.needs_confirm => {
+                return ExcelEmbedStatus {
+                    embedded: true,
+                    visible: st.visible,
+                    path: st.path.clone(),
+                    detail: format!(
+                        "{} ada perubahan belum disimpan. Tutup lewat × pada tab untuk memilih Simpan/Buang/Batal.",
+                        state.confirm_name
+                    ),
+                };
+            }
+            Ok(_) => return embed_status_of(&lock_recover(embed_state()).clone()),
+            Err(e) => {
+                return ExcelEmbedStatus {
+                    embedded: true,
+                    visible: st.visible,
+                    path: st.path.clone(),
+                    detail: e,
+                };
+            }
+        }
     }
     embed_status_of(&snapshot)
 }
@@ -3583,23 +3930,228 @@ fn xl_excel_embed_diag_sync() -> String {
     // Snapshot di bawah lock; watchdog diag (EnumWindows,
     // cache 1/dtk) di luar lock state (blocker 2+4).
     let snapshot = lock_recover(embed_state()).clone();
+    let tabs_line = {
+        let state = tabs_state("");
+        let names: Vec<String> = state
+            .tabs
+            .iter()
+            .map(|t| {
+                format!(
+                    "{}{}{}",
+                    t.name,
+                    if t.active { " (aktif)" } else { "" },
+                    if !t.exists { " [file hilang]" } else if !t.open { " [belum dibuka]" } else { "" }
+                )
+            })
+            .collect();
+        format!(
+            "tab workbook: {} tab [{}] aktif={}",
+            state.tabs.len(),
+            names.join(", "),
+            state.active_path
+        )
+    };
     #[cfg(target_os = "windows")]
     if let Some(st) = &snapshot {
         if !st.diag.is_empty() {
-            return format!("{}\n{}", st.diag, ribbon_watchdog_diag(st.excel_hwnd));
+            return format!("{}\n{}\n{}", tabs_line, st.diag, ribbon_watchdog_diag(st.excel_hwnd));
         }
     }
     match &snapshot {
-        Some(st) if !st.diag.is_empty() => st.diag.clone(),
+        Some(st) if !st.diag.is_empty() => format!("{tabs_line}\n{}", st.diag),
         Some(st) if st.opening => format!("Lokana v{} Excel diag seq={} visible={} (membuka Excel via COM…)", env!("CARGO_PKG_VERSION"), st.gen, st.visible),
         Some(_) => format!("Lokana v{} Excel diag: belum ada pengukuran rect.", env!("CARGO_PKG_VERSION")),
         None => format!("Lokana v{} Excel diag: Excel belum ditempel.", env!("CARGO_PKG_VERSION")),
     }
 }
 
+/// Daftar tab workbook + sesi tersimpan (restore saat start:
+/// tab pending ditandai exists/open, file hilang tidak
+/// dibuang diam-diam).
+#[tauri::command]
+pub async fn xl_workbook_tabs(app: AppHandle) -> WorkbookTabsState {
+    tauri::async_runtime::spawn_blocking(move || {
+        ensure_tabs_session_loaded(&app);
+        tabs_state("")
+    })
+    .await
+    .unwrap_or_else(|e| tabs_state(&format!("Thread tab Excel gagal: {e}")))
+}
+
+/// Aktifkan tab: window workbook-nya ditempel ke pane,
+/// tab lain disembunyikan tanpa ditutup. Tab pending
+/// (sesi restore/detach) dibuka dulu lewat jalur open yang
+/// sama (dedupe + ribbon reassert per workbook).
+#[tauri::command]
+pub async fn xl_workbook_activate(
+    app: AppHandle, path: String, rect: EmbedRect,
+) -> Result<WorkbookTabsState, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        xl_workbook_activate_sync(app, path, rect)
+    })
+    .await
+    .unwrap_or_else(|e| Err(format!("Thread tab Excel gagal: {e}")))
+}
+fn xl_workbook_activate_sync(
+    app: AppHandle, path: String, rect: EmbedRect,
+) -> Result<WorkbookTabsState, String> {
+    ensure_tabs_session_loaded(&app);
+    let open_wb = registry_get(&path)
+        .ok_or("Tab workbook tidak ditemukan.".to_string())?;
+    if !Path::new(&open_wb.tab.path).is_file() {
+        return Err(format!(
+            "File tab '{}' tidak ditemukan di {} (mungkin dipindah/dihapus). Tutup tab dengan × bila tidak dipakai lagi.",
+            open_wb.tab.name, open_wb.tab.path
+        ));
+    }
+    xl_excel_embed_open_sync(
+        app.clone(), open_wb.tab.ws_id.clone(), open_wb.tab.rel.clone(), rect,
+    )?;
+    Ok(tabs_state(&format!("Tab {} aktif.", open_wb.tab.name)))
+}
+
+/// Tutup tab workbook. save=None: probe Workbook.Saved
+/// dulu — belum tersimpan = needs_confirm (UI bertanya
+/// Simpan/Buang/Batal), tersimpan = langsung tutup.
+/// save=Some(true/false): Workbook.Close(SaveChanges).
+/// Tab terakhir ditutup = state kosong; tab aktif ditutup
+/// = tetangga diaktifkan.
+#[tauri::command]
+pub async fn xl_workbook_close(
+    app: AppHandle, path: String, save: Option<bool>, rect: EmbedRect,
+) -> Result<WorkbookTabsState, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        xl_workbook_close_sync(app, path, save, rect)
+    })
+    .await
+    .unwrap_or_else(|e| Err(format!("Thread tab Excel gagal: {e}")))
+}
+fn xl_workbook_close_sync(
+    app: AppHandle, path: String, save: Option<bool>, rect: EmbedRect,
+) -> Result<WorkbookTabsState, String> {
+    ensure_tabs_session_loaded(&app);
+    let Some(open_wb) = registry_get(&path) else {
+        return Ok(tabs_state("Tab sudah tertutup."));
+    };
+    let active_now = lock_recover(active_tab_path()).clone();
+    let was_active = workbook_path_key(&active_now) == workbook_path_key(&path);
+    let was_visible = lock_recover(embed_state())
+        .as_ref()
+        .map(|st| st.visible)
+        .unwrap_or(true);
+    // Tetangga berikutnya dihitung murni sebelum COM, state
+    // hanya berubah sesudah Excel mengonfirmasi tutup.
+    let next = {
+        let mut pure = WorkbookTabs {
+            tabs: lock_recover(workbook_registry())
+                .iter()
+                .map(|o| o.tab.clone())
+                .collect(),
+            active_path: lock_recover(active_tab_path()).clone(),
+        };
+        pure.close_tab(&path)
+    };
+    #[cfg(target_os = "windows")]
+    if open_wb.hwnd != 0 && embed_win::alive(open_wb.hwnd) {
+        let mode = match save {
+            None => "probe",
+            Some(true) => "save",
+            Some(false) => "discard",
+        };
+        let out = excel_com_close_workbook(open_wb.hwnd, &open_wb.tab.path, mode)?;
+        if save.is_none() && out.contains("saved=False") {
+            let mut state = tabs_state(&format!(
+                "{} ada perubahan belum disimpan.",
+                open_wb.tab.name
+            ));
+            state.needs_confirm = true;
+            state.confirm_path = open_wb.tab.path.clone();
+            state.confirm_name = open_wb.tab.name.clone();
+            return Ok(state);
+        }
+        let out = if save.is_none() {
+            // Saved=True: tidak ada perubahan, tutup tanpa simpan.
+            excel_com_close_workbook(open_wb.hwnd, &open_wb.tab.path, "discard")?
+        } else {
+            out
+        };
+        if !out.contains("closed=1") {
+            return Err(format!(
+                "Excel belum menutup {} ({out}). Tab tetap terbuka.",
+                open_wb.tab.name
+            ));
+        }
+        embed_win::forget(open_wb.hwnd);
+    }
+    registry_remove(&path);
+    {
+        let mut guard = lock_recover(embed_state());
+        if guard
+            .as_ref()
+            .map(|st| workbook_path_key(&st.path) == workbook_path_key(&path))
+            .unwrap_or(false)
+        {
+            *guard = None;
+        }
+    }
+    if was_active {
+        *lock_recover(active_tab_path()) = next
+            .as_ref()
+            .map(|t| t.path.clone())
+            .unwrap_or_default();
+    }
+    persist_tabs(&app);
+    audit(&app, "Excel", "excel_workbook_close", &open_wb.tab.rel,
+          &format!("Tab workbook ditutup (save={save:?})"));
+    let mut detail = format!("Tab {} ditutup.", open_wb.tab.name);
+    if was_active {
+        if let Some(next_tab) = next {
+            // Panel Excel tersembunyi (layanan lain/modal):
+            // tab tetangga dibuka tapi langsung disembunyikan
+            // lagi, tidak tembus ke layanan lain.
+            match xl_excel_embed_open_sync(
+                app.clone(), next_tab.ws_id.clone(), next_tab.rel.clone(), rect,
+            ) {
+                Ok(_) => {
+                    if !was_visible {
+                        apply_hide(embed_state());
+                    }
+                    detail = format!("{detail} Tab {} aktif.", next_tab.name)
+                }
+                Err(e) => {
+                    detail = format!(
+                        "{detail} Tab berikutnya {} belum bisa dibuka: {e}",
+                        next_tab.name
+                    )
+                }
+            }
+        }
+    }
+    Ok(tabs_state(&detail))
+}
+
 #[cfg(test)]
 mod embed_tests {
     use super::*;
+    #[test]
+    fn workbook_tabs_session_serde_roundtrip() {
+        let saved = WorkbookTabs {
+            tabs: vec![WorkbookTab {
+                ws_id: "ws1".into(),
+                rel: "Stok.xlsx".into(),
+                path: r"D:\Data\Stok.xlsx".into(),
+                name: "Stok.xlsx".into(),
+            }],
+            active_path: r"D:\Data\Stok.xlsx".into(),
+        };
+        let json = serde_json::to_string(&saved).unwrap();
+        let back: WorkbookTabs = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, saved);
+        // Sesi lama/rusak parsial: default, bukan panic.
+        let empty: WorkbookTabs = serde_json::from_str("{}").unwrap();
+        assert!(empty.tabs.is_empty() && empty.active_path.is_empty());
+    }
+
     #[test]
     fn embed_status_fallback_is_honest() {
         let s = embed_status_of(&None);

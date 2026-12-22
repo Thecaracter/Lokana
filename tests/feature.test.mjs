@@ -444,7 +444,7 @@ console.log("v0.3.3 Muse/API Key switch tests OK");
 assert.ok(wsRs.includes("$excel.WindowState = -4143"), "application xlNormal, workbook fills frame");
 assert.ok(glueRs.includes("WS_MAXIMIZE.0") && glueRs.includes("IsZoomed") && glueRs.includes("SW_RESTORE"), "glue un-maximizes Excel");
 assert.ok(glueRs.includes("same_rect") && glueRs.includes("fight_gate") && glueRs.includes("FightDecision::Settled"), "monitor does not churn frame/rect every tick");
-assert.ok(js.includes("return { x: panel.left, y: panel.top, w, h"), "Excel rect top-aligns to pane, ribbon at pane top");
+assert.ok(js.includes("return { x: panel.left, y: panel.top + tab_h, w, h"), "Excel rect di bawah tab bar workbook, ribbon utuh di pane");
 assert.ok(js.includes("[200, 600]"), "re-glue after login dialog closes and layout settles");
 assert.ok(!html.includes("Excel asli") && !js.includes("Excel asli"), "no Excel asli text label in chrome");
 assert.ok(!html.includes('<span class="svcName">Excel</span>'), "sidebar Excel is icon only");
@@ -455,7 +455,7 @@ console.log("v0.3.4 ribbon top-align + icon-only tests OK");
 
 // v0.3.5 Excel fills the whole pane: no right/bottom dark gap
 assert.ok(js.includes("let w = window.innerWidth - panel.left"), "Excel width to window edge, not drawer-shrunk pane");
-assert.ok(js.includes("const h = window.innerHeight - panel.top"), "Excel height to window bottom");
+assert.ok(js.includes("const h = window.innerHeight - panel.top - tab_h"), "Excel height to window bottom minus tab bar");
 assert.ok(js.includes("vw: window.innerWidth, vh: window.innerHeight"), "viewport sent for backend DPI mapping");
 assert.ok(css.includes("body.drawerOccupied .excelMain{right:0}"), "drawer strip does not shrink Excel pane");
 assert.ok(glueRs.includes("GetClientRect") && glueRs.includes("rect.vw") && glueRs.includes("rect.vh"), "backend maps CSS to physical from client area");
@@ -519,7 +519,7 @@ assert.ok(!js.includes("xlEmbedQueuedForce"), "B2 queued force is last value, no
 assert.ok(js.includes("forceHide = !!forceHide; // last value wins"), "B2 last queued force wins");
 assert.ok(wsRs.includes("opening: true, open_id") && glueRs.includes("hide selama Excel dibuka"), "B1 placeholder state before COM, hide during open wins");
 assert.ok(wsRs.includes("excel_com_open") && wsRs.includes("reassert"), "B7 reopen reasserts WindowState via COM");
-assert.ok(wsRs.includes("prev_orig_style") && wsRs.includes("embed_win::restore(prev_hwnd"), "B8 yatim ganti-file restored before WM_CLOSE, orig_style carried");
+assert.ok(wsRs.includes("embed_win::show(hide_hwnd, false)") && wsRs.includes("registry_upsert(tab.clone()"), "multi-workbook: ganti file menyembunyikan tab lama, tidak menutupnya");
 assert.ok(js.includes("xlPanelMaxW") && js.includes("Math.min(640"), "drag panel clamp 640 consistent restore/resize");
 assert.ok(!css.includes(".drawer{width:min(360px,calc(100vw - 92px))}"), "cascade .drawer 360px <=900px removed");
 assert.ok(js.includes("closing panel still occupies the strip"), "panel closing 110ms strip handled");
@@ -757,10 +757,10 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "diag FullName/WriteReserved/owner ~$/Zone");
   assert.ok(!wsRs.includes("$excel.ActiveWorkbook.ReadOnly"),
     "diag bukan ActiveWorkbook");
-  assert.ok(wsRs.includes("reopen tanpa open ulang (instance persis)"),
-    "Reopen tidak open ulang instance kedua");
-  assert.ok(wsRs.includes("tungguLockLepasMs="),
-    "ganti file tunggu lock lepas");
+  assert.ok(wsRs.includes("switch tab tanpa open ulang (window workbook persis)"),
+    "switch tab tidak open ulang instance kedua");
+  assert.ok(wsRs.includes("tab lama disembunyikan") || wsRs.includes("Window tab lama disembunyikan"),
+    "ganti file = tab lama disembunyikan, bukan ditutup/tunggu lock");
   assert.ok(js.includes("xlEmbedOpenKey") && js.includes("if (!manual && window.__xlEmbedded"),
     "dedupe xlEmbedOpen ganda di JS");
   assert.ok(wsRs.includes('s.com_diag.contains("wbReadOnly=True")'),
@@ -1526,4 +1526,42 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(libRs.includes("forget_destroyed_webview_clears_every_slot"),
     "unit test Rust forget_destroyed_webview ada");
   console.log("rekonsiliasi impor split + idle reaper tests OK");
+}
+
+// ---- Multi-workbook tabs + ribbon per workbook ----
+{
+  assert.ok(html.includes('id="xlTabBar"') && html.includes('id="xlTabs"') && html.includes('id="xlTabAddBtn"'),
+    "tab bar workbook terlihat di area Excel");
+  assert.ok(html.indexOf('id="xlTabBar"') < html.indexOf('id="xlExcelHost"'),
+    "tab bar di atas host Excel");
+  assert.ok(html.includes('id="xlCloseTabPanel"') && html.includes('id="xlCloseTabSave"')
+    && html.includes('id="xlCloseTabDiscard"') && html.includes('id="xlCloseTabCancel"'),
+    "dialog tutup tab Simpan/Buang/Batal");
+  assert.ok(css.includes(".xlTabBar{flex:none;height:40px") && css.includes("overflow-x:auto"),
+    "tab bar 40px tetap, overflow scroll horizontal");
+  assert.ok(css.includes('.xlTab[aria-selected="true"]'), "tab aktif jelas");
+  assert.ok(js.includes("const XL_TAB_H = 40") && js.includes("tab_h"),
+    "rect embed membawa tab_h, pane Excel di bawah tab bar");
+  assert.ok(js.includes('invoke("xl_workbook_tabs")') && js.includes('invoke("xl_workbook_activate"')
+    && js.includes('invoke("xl_workbook_close"'), "UI tab terhubung command backend");
+  assert.ok(js.includes("xlTabsRestore") && js.includes("workbook dibuka sebagai tab"),
+    "restore sesi + multi-pick jadi banyak tab");
+  assert.ok(glueRs.includes("pub tab_h: f64") && glueRs.includes("workbook_tabs_dedupe_same_file")
+    && glueRs.includes("tab_bar_shifts_excel_pane_down_ribbon_stays_inside"),
+    "geometry tab_h + logika tab murni teruji");
+  assert.ok(wsRs.includes("excel-workbook-tabs.json") && wsRs.includes("ensure_tabs_session_loaded"),
+    "sesi tab persisten + restore");
+  assert.ok(wsRs.includes("$wb.Windows.Item(1).Hwnd") && wsRs.includes("wbWindowHwnd"),
+    "HWND per window workbook SDI, bukan Application.Hwnd");
+  assert.ok(wsRs.includes("instanceBenar") && wsRs.includes("$winHwnds -contains"),
+    "reassert menerima instance SDI multi-window yang benar");
+  assert.ok(wsRs.includes("$wb.Saved") && wsRs.includes("$wb.Close($env:LOKANA_XL_CLOSE_MODE -eq 'save')"),
+    "tutup tab cek Saved + Close SaveChanges");
+  assert.ok(wsRs.includes("needs_confirm") && wsRs.includes("switch tab tanpa open ulang"),
+    "konfirmasi unsaved + dedupe switch tanpa open ulang");
+  assert.ok(!wsRs.includes("restore/close jendela lama"),
+    "buka file lain tidak lagi menutup workbook lama");
+  assert.ok(wsRs.includes("keepWb") && wsRs.includes("wbSudahTerbuka"),
+    "COM edit/action tidak menutup workbook tab / Quit instance berisi tab lain");
+  console.log("multi-workbook tabs tests OK");
 }

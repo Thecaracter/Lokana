@@ -1291,3 +1291,24 @@ body.drawerOccupied .excelMain{right:0}
    Excel pane and the visible panel edge all agree. Drag-resize
    still overrides inline; Excel follows the real drawer edge. */
 #agentPanel{width:min(380px,calc(100vw - 108px))}
+
+/* Multi-workbook: tab bar workbook TERLIHAT di atas pane Excel.
+   Tinggi TETAP 40px = XL_TAB_H di main.js = tab_h rect embed:
+   pane Excel mulai di bawah tab bar, tab tidak pernah menutup
+   title/ribbon/formula bar Excel. Overflow: tab scroll
+   horizontal, tombol + dan kontrol kanan tetap terlihat. */
+.xlTabBar{flex:none;height:40px;display:flex;align-items:stretch;gap:6px;padding:4px 8px 0;background:#0B1020;border-bottom:1px solid #1E3A5F;box-sizing:border-box}
+.xlTabs{display:flex;align-items:stretch;gap:4px;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;min-width:0}
+.xlTab{display:flex;align-items:center;gap:6px;max-width:220px;padding:0 6px 0 12px;border:1px solid #1E3A5F;border-bottom:0;border-radius:10px 10px 0 0;background:#0F2238;color:#94A3B8;cursor:pointer;font:inherit;font-size:13px;white-space:nowrap}
+.xlTab:hover{color:#F8FAFC;border-color:#38BDF8}
+.xlTab[aria-selected="true"]{background:#16324F;color:#F8FAFC;font-weight:700;box-shadow:inset 0 2px 0 #2DD4BF}
+.xlTabName{overflow:hidden;text-overflow:ellipsis}
+.xlTabMissing{color:#F59E0B;font-size:11px;font-weight:700}
+.xlTabClose{border:0;background:none;color:inherit;border-radius:6px;padding:2px 6px;cursor:pointer;font-size:14px;line-height:1}
+.xlTabClose:hover{background:#1E3A5F;color:#F8FAFC}
+.xlTabAddBtn{flex:none;align-self:center;border:1px solid #1E3A5F;background:#16324F;color:#F8FAFC;border-radius:999px;width:30px;height:30px;cursor:pointer;font-size:16px;line-height:1}
+.xlTabAddBtn:hover{border-color:#38BDF8;color:#2DD4BF}
+.xlTabBarSpacer{flex:1}
+.xlTabBar .xlOpenFileBtn,.xlTabBar .xlCopilotToggle,.xlTabBar .xlFocusToggle{position:static;align-self:center;flex:none}
+.xlSimple.xlFocus .xlCopilotToggle{display:none}
+@media (max-width:560px){.xlTab{max-width:140px}.xlTabBar .xlOpenFileBtn{font-size:0}.xlTabBar .xlOpenFileBtn::after{content:"＋ File";font-size:13px}}

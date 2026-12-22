@@ -147,6 +147,12 @@ pub struct EmbedRect {
     pub hide_sidebar: bool,
     #[serde(default)]
     pub hide_header: bool,
+    // Multi-workbook: tinggi tab bar Lokana (CSS px) yang
+    // TERLIHAT di atas pane Excel. Pane Excel mulai DI BAWAH
+    // tab bar, jadi tab tidak pernah menutup title/ribbon/
+    // formula bar Excel; rect embed memuat ketiganya utuh.
+    #[serde(default)]
+    pub tab_h: f64,
 }
 
 /// Physical pane target plus the logical pane and mapping that
@@ -188,7 +194,13 @@ pub fn pane_target(
         fallback
     };
     let lx = if rect.hide_sidebar { 0.0 } else { 76.0 };
-    let ly = if rect.hide_header { 0.0 } else { 44.0 };
+    // Tab bar workbook Lokana duduk di antara topbar Lokana
+    // dan jendela Excel: pane Excel digeser turun sebesar
+    // tab_h (clamp 0..=80 supaya rect rusak tidak menelan
+    // pane), tinggi pane berkurang sama besar. Ribbon Excel
+    // tetap utuh di dalam rect embed, di bawah tab bar.
+    let tab_h = rect.tab_h.clamp(0.0, 80.0);
+    let ly = (if rect.hide_header { 0.0 } else { 44.0 }) + tab_h;
     let drawer = rect.drawer_w.max(0.0);
     let lw = if rect.vw > 0.0 {
         (rect.vw - lx - drawer).max(1.0)
@@ -198,7 +210,7 @@ pub fn pane_target(
     let lh = if rect.vh > 0.0 {
         (rect.vh - ly).max(1.0)
     } else {
-        rect.h.max(1.0)
+        (rect.h - tab_h).max(1.0)
     };
     let left = origin_x + (lx * sx).round() as i32;
     let right = origin_x + ((lx + lw) * sx).round() as i32;
@@ -418,6 +430,7 @@ pub fn geometry_changed(prev: (i32, i32, i32, i32), next: (i32, i32, i32, i32)) 
 pub fn embed_rect_changed(prev: &EmbedRect, next: &EmbedRect) -> bool {
     prev.hide_sidebar != next.hide_sidebar
         || prev.hide_header != next.hide_header
+        || (prev.tab_h - next.tab_h).abs() > 0.5
         || (prev.scale - next.scale).abs() > 0.001
         || geometry_changed(
             (prev.x.round() as i32, prev.y.round() as i32, prev.w.round() as i32, prev.h.round() as i32),
@@ -2282,6 +2295,143 @@ pub mod embed_win {
     }
 }
 
+/// ---- Multi-workbook tab state (pure, unit-tested) ----
+///
+/// Excel >= 2013 is SDI: one Excel instance, but every
+/// workbook gets its OWN top-level window (own ribbon, own
+/// HWND via Workbook.Windows(1).Hwnd). Lokana therefore keeps
+/// one tab per workbook file, glues only the ACTIVE tab's
+/// window into the pane, and hides the others (hidden owned
+/// windows keep their file lock exactly like a minimized
+/// Excel window; no second instance, so no read-only copy).
+/// This pure state owns dedupe / close-next / restore rules;
+/// workspace.rs owns HWNDs, COM and persistence.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorkbookTab {
+    pub ws_id: String,
+    pub rel: String,
+    pub path: String,
+    pub name: String,
+}
+
+/// Windows path identity: case-insensitive, slash-agnostic,
+/// no trailing separator. Same file via another workspace
+/// folder or a differently-cased path is the SAME tab.
+pub fn workbook_path_key(path: &str) -> String {
+    let mut key = path.trim().replace('/', "\\").to_lowercase();
+    while key.len() > 3 && key.ends_with('\\') {
+        key.pop();
+    }
+    key
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct WorkbookTabs {
+    #[serde(default)]
+    pub tabs: Vec<WorkbookTab>,
+    #[serde(default)]
+    pub active_path: String,
+}
+
+impl WorkbookTabs {
+    /// Open (or re-activate) a tab. Returns true when the
+    /// file already had a tab (dedupe: activate existing,
+    /// never open a second copy that would go read-only).
+    pub fn open_tab(&mut self, tab: WorkbookTab) -> bool {
+        let key = workbook_path_key(&tab.path);
+        if let Some(existing) = self
+            .tabs
+            .iter_mut()
+            .find(|t| workbook_path_key(&t.path) == key)
+        {
+            existing.ws_id = tab.ws_id;
+            existing.rel = tab.rel;
+            existing.name = tab.name;
+            self.active_path = existing.path.clone();
+            return true;
+        }
+        self.active_path = tab.path.clone();
+        self.tabs.push(tab);
+        false
+    }
+
+    pub fn activate(&mut self, path: &str) -> bool {
+        let key = workbook_path_key(path);
+        match self.tabs.iter().find(|t| workbook_path_key(&t.path) == key) {
+            Some(t) => {
+                self.active_path = t.path.clone();
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn active_tab(&self) -> Option<&WorkbookTab> {
+        let key = workbook_path_key(&self.active_path);
+        self.tabs.iter().find(|t| workbook_path_key(&t.path) == key)
+    }
+
+    /// Close a tab; returns the tab to activate next (right
+    /// neighbour, else left, else None = empty state) when
+    /// the closed tab was active. Closing an inactive tab
+    /// keeps the active one and returns it.
+    pub fn close_tab(&mut self, path: &str) -> Option<WorkbookTab> {
+        let key = workbook_path_key(path);
+        let Some(idx) = self
+            .tabs
+            .iter()
+            .position(|t| workbook_path_key(&t.path) == key)
+        else {
+            return self.active_tab().cloned();
+        };
+        let was_active = workbook_path_key(&self.active_path) == key;
+        self.tabs.remove(idx);
+        if !was_active {
+            return self.active_tab().cloned();
+        }
+        let next = if idx < self.tabs.len() {
+            self.tabs.get(idx)
+        } else {
+            self.tabs.last()
+        }
+        .cloned();
+        self.active_path = next
+            .as_ref()
+            .map(|t| t.path.clone())
+            .unwrap_or_default();
+        next
+    }
+
+    /// Session restore: keep every saved tab (missing files
+    /// stay visible and marked by the caller, never silently
+    /// dropped), dedupe by path, and fall back to the first
+    /// existing tab when the saved active file is gone.
+    pub fn restored(saved: WorkbookTabs, exists: impl Fn(&str) -> bool) -> WorkbookTabs {
+        let mut out = WorkbookTabs::default();
+        for tab in saved.tabs {
+            let key = workbook_path_key(&tab.path);
+            if !out.tabs.iter().any(|t| workbook_path_key(&t.path) == key) {
+                out.tabs.push(tab);
+            }
+        }
+        let saved_active = workbook_path_key(&saved.active_path);
+        let active_ok = out
+            .tabs
+            .iter()
+            .any(|t| workbook_path_key(&t.path) == saved_active && exists(&t.path));
+        out.active_path = if active_ok {
+            saved.active_path
+        } else {
+            out.tabs
+                .iter()
+                .find(|t| exists(&t.path))
+                .map(|t| t.path.clone())
+                .unwrap_or_default()
+        };
+        out
+    }
+}
+
 /// Glued-Excel state shared by commands and the monitor thread.
 /// `gen` increments on every resize/hide/open mutation so the
 /// diagnostics prove which request won (B1: last writer wins,
@@ -2626,6 +2776,7 @@ mod tests {
             drawer_w,
             hide_sidebar: false,
             hide_header: false,
+            tab_h: 0.0,
         }
     }
 
@@ -3307,6 +3458,90 @@ mod tests {
             "lock poison pulih, tidak panic selamanya");
     }
 
+    fn tab(path: &str) -> WorkbookTab {
+        WorkbookTab {
+            ws_id: "ws1".into(),
+            rel: path.rsplit('\\').next().unwrap_or(path).into(),
+            path: path.into(),
+            name: path.rsplit('\\').next().unwrap_or(path).into(),
+        }
+    }
+
+    #[test]
+    fn workbook_tabs_dedupe_same_file() {
+        let mut tabs = WorkbookTabs::default();
+        assert!(!tabs.open_tab(tab(r"D:\Data\Stok.xlsx")));
+        assert!(!tabs.open_tab(tab(r"D:\Data\Piutang.xlsx")));
+        // Same file, different case/slashes: activate existing.
+        assert!(tabs.open_tab(tab("d:/data/stok.xlsx")));
+        assert_eq!(tabs.tabs.len(), 2);
+        assert_eq!(tabs.active_tab().unwrap().name, "stok.xlsx");
+    }
+
+    #[test]
+    fn workbook_tabs_close_picks_neighbour_then_empty() {
+        let mut tabs = WorkbookTabs::default();
+        for p in [r"D:\A.xlsx", r"D:\B.xlsx", r"D:\C.xlsx"] {
+            tabs.open_tab(tab(p));
+        }
+        tabs.activate(r"D:\B.xlsx");
+        // Close active middle -> right neighbour.
+        assert_eq!(tabs.close_tab(r"D:\B.xlsx").unwrap().name, "C.xlsx");
+        // Close inactive -> active unchanged.
+        assert_eq!(tabs.close_tab(r"D:\A.xlsx").unwrap().name, "C.xlsx");
+        // Close last -> empty state, no active.
+        assert!(tabs.close_tab(r"D:\C.xlsx").is_none());
+        assert!(tabs.tabs.is_empty() && tabs.active_path.is_empty());
+        // Closing unknown path is a no-op.
+        assert!(tabs.close_tab(r"D:\X.xlsx").is_none());
+    }
+
+    #[test]
+    fn workbook_tabs_restore_marks_missing_and_falls_back() {
+        let saved = WorkbookTabs {
+            tabs: vec![tab(r"D:\A.xlsx"), tab(r"D:\Hilang.xlsx"), tab("d:/a.xlsx")],
+            active_path: r"D:\Hilang.xlsx".into(),
+        };
+        let out = WorkbookTabs::restored(saved, |p| p == r"D:\A.xlsx");
+        // Missing tab kept (marked by caller), duplicate dropped.
+        assert_eq!(out.tabs.len(), 2);
+        assert_eq!(out.active_path, r"D:\A.xlsx");
+        // All missing: tabs kept, no active to reopen.
+        let saved = WorkbookTabs {
+            tabs: vec![tab(r"D:\Hilang.xlsx")],
+            active_path: r"D:\Hilang.xlsx".into(),
+        };
+        let out = WorkbookTabs::restored(saved, |_| false);
+        assert_eq!(out.tabs.len(), 1);
+        assert!(out.active_path.is_empty());
+    }
+
+    #[test]
+    fn tab_bar_shifts_excel_pane_down_ribbon_stays_inside() {
+        // Tab bar 40 CSS px at 125%: Excel window top lands
+        // 50 physical px below the old pane top, bottom edge
+        // still flush, so title+ribbon+formula bar are fully
+        // inside the embed rect and never under the tab bar.
+        let mut r = rect(1536.0, 864.0, 380.0);
+        let base = pane_target(&r, 0, 0, 1920, 1080);
+        r.tab_h = 40.0;
+        let t = pane_target(&r, 0, 0, 1920, 1080);
+        assert_eq!(t.y, base.y + 50);
+        assert_eq!(t.h, base.h - 50);
+        assert_eq!(t.y + t.h, 1080);
+        assert_eq!(t.x, base.x);
+        assert_eq!(t.w, base.w);
+        // Hidden header + tab bar: tab bar at very top.
+        r.hide_header = true;
+        let t = pane_target(&r, 0, 0, 1920, 1080);
+        assert_eq!(t.y, 50);
+        // Absurd tab_h clamped, pane never swallowed.
+        r.tab_h = 5000.0;
+        let t = pane_target(&r, 0, 0, 1920, 1080);
+        assert_eq!(t.y, 100);
+        assert!(t.h > 0);
+    }
+
     #[test]
     fn embed_rect_roundtrip() {
         let r = EmbedRect {
@@ -3320,6 +3555,7 @@ mod tests {
             drawer_w: 380.0,
             hide_sidebar: false,
             hide_header: false,
+            tab_h: 0.0,
         };
         let j = serde_json::to_string(&r).unwrap();
         let back: EmbedRect = serde_json::from_str(&j).unwrap();
