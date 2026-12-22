@@ -573,6 +573,12 @@ pub fn save_draft(
     if text.trim().is_empty() || text.chars().count() > 4000 {
         return Err("Teks draft kosong/terlalu panjang.".into());
     }
+    // Label + URL chat tujuan wajib terdeteksi: draft tanpa
+    // ikatan tujuan tidak pernah boleh terkirim, jadi ditolak
+    // sejak register (verifikasi kirim juga kosong = batal).
+    if target_label.trim().is_empty() || target_url.trim().is_empty() {
+        return Err("Chat tujuan draft tidak terdeteksi (label/URL kosong); draft tidak didaftarkan.".into());
+    }
     let now = now_ms();
     let draft = AiDraft {
         id: id.to_string(),
@@ -823,6 +829,14 @@ mod tests {
         assert!(sum.contains("Budi Pelanggan") && sum.contains("stok masih ada"), "{sum}");
         delete_draft(&dir, "draft-abc-1");
         assert!(get_draft(&dir, "draft-abc-1").is_none());
+        // Label/URL tujuan kosong (termasuk whitespace saja)
+        // ditolak sejak register: tidak ada draft tanpa ikatan.
+        assert!(save_draft(&dir, "draft-kosong-1", "wa1", "#box", None,
+            "Halo.", "", "https://web.whatsapp.com/").is_err(),
+            "label kosong ditolak");
+        assert!(save_draft(&dir, "draft-kosong-2", "wa1", "#box", None,
+            "Halo.", "Budi Pelanggan", "  ").is_err(),
+            "URL kosong ditolak");
         // Purge STOP: antrean lama dibatalkan dengan hasil
         // error, context disisakan.
         let c1 = enqueue(&dir, "mcp", "lokana_layout", &json!({"mode":2})).unwrap();

@@ -1951,3 +1951,52 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "poll event/cache, safety 30 detik");
   console.log("korektor veto PR29 tests OK");
 }
+
+// Korektor VETO ronde 2 PR #29 (head 1ce0640): STOP segar
+// per perintah batch + verifikasi draft label/URL wajib.
+{
+  const aiRs = readFileSync("src-tauri/src/ai_control.rs", "utf8");
+  // 1 STOP backend cek segar sebelum tiap perintah batch
+  // GUI: ai_stop_get membaca file STOP langsung (tanpa
+  // cache ai_poll), terdaftar sebagai command, dan cache
+  // ai_poll tidak pernah mengembalikan stopped basi.
+  assert.ok(libRs.includes("fn ai_stop_get")
+    && libRs.includes("let stopped = ai_control::stop_active(&dir);\n    if stopped {\n        ai_control::purge_queue(&dir, true);\n    }\n    Ok(stopped)")
+    && libRs.includes("            ai_stop_get,\n            ai_stop_set,")
+    && libRs.includes('value["stopped"] = serde_json::json!(stopped)'),
+    "veto2-1 ai_stop_get segar backend + cache poll tidak basi");
+  // Executor + batch loop sama-sama mengecek segar sebelum
+  // tiap perintah; gerbang variabel lokal basi sudah hilang.
+  assert.ok(js.includes("async function aiStopCheckFresh(tool)")
+    && js.includes('stopped = await invoke("ai_stop_get")')
+    && js.includes("STOP AI tidak bisa diverifikasi segar ke backend"),
+    "veto2-1 aiStopCheckFresh fail-closed");
+  const execSlice = js.slice(js.indexOf("async function executeAiCommand"),
+    js.indexOf("function paintAiStop"));
+  assert.ok(execSlice.includes("await aiStopCheckFresh(cmd.tool);"),
+    "veto2-1 executor cek STOP segar sebelum perintah");
+  const pollSlice = js.slice(js.indexOf("async function aiPollOnce"),
+    js.indexOf("function aiPollSchedule"));
+  const loopAt = pollSlice.indexOf("for (const cmd of (st.commands || []))");
+  const freshAt = pollSlice.indexOf("await aiStopCheckFresh(cmd.tool);", loopAt);
+  const runAt = pollSlice.indexOf("await executeAiCommand(cmd)", loopAt);
+  assert.ok(loopAt >= 0 && freshAt > loopAt && runAt > freshAt,
+    "veto2-1 batch loop: cek STOP segar sebelum tiap perintah, baru eksekusi");
+  assert.ok(!js.includes('if (aiStopped && cmd.tool !== "lokana_context")'),
+    "veto2-1 gerbang STOP variabel lokal basi dihapus");
+  // 2 Verifikasi draft: label wajib sama (kosong = batal)
+  // DAN URL wajib sama (kosong = batal), bukan salah satu.
+  assert.ok(js.includes("if (!boundLabel || !nowLabel || boundLabel !== nowLabel)")
+    && js.includes("if (!boundUrl || !nowUrl || boundUrl !== nowUrl)"),
+    "veto2-2 label+URL draft wajib sama, kosong batal");
+  assert.ok(!js.includes("if (boundLabel && nowLabel")
+    && !js.includes("if (!boundLabel && d.target_url"),
+    "veto2-2 verifikasi draft longgar lama dihapus");
+  // Ikatan kosong juga ditolak sejak draft dibuat/didaftarkan.
+  assert.ok(js.includes("Chat tujuan draft tidak terdeteksi (label/URL kosong); draft tidak didaftarkan")
+    && aiRs.includes("target_label.trim().is_empty() || target_url.trim().is_empty()")
+    && aiRs.includes("label kosong ditolak")
+    && aiRs.includes("URL kosong ditolak"),
+    "veto2-2 draft label/URL kosong ditolak sejak register");
+  console.log("korektor veto ronde2 PR29 tests OK");
+}

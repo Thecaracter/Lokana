@@ -5516,7 +5516,12 @@ fn ai_poll(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
             // TTL 30 detik: consent kedaluwarsa tetap
             // dibersihkan walau signature tidak berubah.
             if *cached_sig == sig && at.elapsed().as_secs() < 30 {
-                return Ok(value.clone());
+                // STOP tidak pernah dari cache: nilai segar
+                // yang baru dibaca di atas menimpa field
+                // stopped hasil cache.
+                let mut value = value.clone();
+                value["stopped"] = serde_json::json!(stopped);
+                return Ok(value);
             }
         }
     }
@@ -5549,6 +5554,22 @@ fn ai_poll(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
 fn ai_cmd_result(app: tauri::AppHandle, id: String, ok: bool, result: String) -> Result<(), String> {
     let dir = workspace::data_dir_of(&app).ok_or("app data dir tidak tersedia")?;
     ai_control::write_result(&dir, &id, ok, &result)
+}
+
+/// Cek STOP segar langsung dari file backend, TANPA cache
+/// ai_poll dan tanpa variabel GUI: executor memanggil ini
+/// sebelum SETIAP perintah batch, jadi STOP yang dinyalakan
+/// di tengah batch (UI/MCP/agent) membatalkan perintah
+/// berikutnya, bukan menunggu poll/wake berikutnya. Antrean
+/// lama sekalian di-purge (context disisakan).
+#[tauri::command]
+fn ai_stop_get(app: tauri::AppHandle) -> Result<bool, String> {
+    let dir = workspace::data_dir_of(&app).ok_or("app data dir tidak tersedia")?;
+    let stopped = ai_control::stop_active(&dir);
+    if stopped {
+        ai_control::purge_queue(&dir, true);
+    }
+    Ok(stopped)
 }
 
 /// STOP/resume hanya dari UI manual (tool AI hanya bisa
@@ -7054,6 +7075,7 @@ pub fn run() {
             mcp_consent_decide,
             ai_poll,
             ai_cmd_result,
+            ai_stop_get,
             ai_stop_set,
             ai_page,
             ai_draft_register,

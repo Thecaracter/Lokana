@@ -9550,14 +9550,33 @@ function aiService(id) {
 function aiNormText(t) {
   return String(t || "").replace(/\r/g, "").replace(/[\s\u00a0]+$/, "");
 }
-async function executeAiCommand(cmd) {
-  const a = cmd.args || {};
-  // STOP dicek executor GUI sebelum SETIAP perintah:
-  // antrean lama yang lolos purge backend tetap tidak jalan
-  // (context saja yang boleh saat STOP).
-  if (aiStopped && cmd.tool !== "lokana_context") {
+// STOP dicek SEGAR ke backend (ai_stop_get membaca file
+// STOP langsung, tanpa cache poll) sebelum SETIAP perintah
+// batch GUI: variabel aiStopped lokal bisa basi bila STOP
+// dinyalakan di tengah batch lewat UI/MCP/agent, jadi tidak
+// pernah jadi satu-satunya gerbang. Gagal verifikasi =
+// batal (fail-closed), kecuali context yang tetap boleh
+// saat STOP. Return status STOP segar.
+async function aiStopCheckFresh(tool) {
+  let stopped;
+  try {
+    stopped = await invoke("ai_stop_get");
+  } catch (e) {
+    if (tool === "lokana_context") return aiStopped;
+    throw new Error("STOP AI tidak bisa diverifikasi segar ke backend; perintah dibatalkan, tidak dieksekusi.");
+  }
+  aiStopped = !!stopped;
+  paintAiStop();
+  if (aiStopped && tool !== "lokana_context") {
     throw new Error("STOP AI aktif: perintah antrean lama dibatalkan, tidak dieksekusi.");
   }
+  return aiStopped;
+}
+async function executeAiCommand(cmd) {
+  const a = cmd.args || {};
+  // Gerbang STOP segar backend sebelum perintah ini jalan
+  // (batch loop juga mengecek sebelum memanggil executor).
+  await aiStopCheckFresh(cmd.tool);
   if (appLocked && cmd.tool !== "lokana_context") throw new Error("Lokana terkunci.");
   switch (cmd.tool) {
     case "lokana_context": {
@@ -9669,6 +9688,12 @@ async function executeAiCommand(cmd) {
       if (aiNormText(r.composer_text) !== aiNormText(a.text)) {
         throw new Error("Composer tidak berisi teks draft persis sesudah ketik; draft tidak didaftarkan.");
       }
+      // Ikatan tujuan wajib lengkap sejak draft dibuat:
+      // label/URL kosong = tidak didaftarkan (teks tetap di
+      // composer untuk ditinjau manual, tidak terkirim).
+      if (!String(r.target_label || "").trim() || !String(r.url || "").trim()) {
+        throw new Error("Chat tujuan draft tidak terdeteksi (label/URL kosong); draft tidak didaftarkan. Teks tetap di composer, belum dikirim.");
+      }
       const draftId = "draft-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
       // Ikatan backend: teks+hash+chat tujuan (label+URL).
       const bound = await invoke("ai_draft_register", {
@@ -9702,13 +9727,18 @@ async function executeAiCommand(cmd) {
       if (aiNormText(now.composer_text) !== aiNormText(d.text)) {
         throw new Error("Isi composer berubah dari draft terikat; kirim dibatalkan. Tinjau composer lalu buat draft baru.");
       }
+      // Label DAN URL wajib sama persis dengan ikatan draft;
+      // salah satu kosong (di ikatan atau sekarang) = batal,
+      // tidak pernah lolos sebagai "tidak bisa dibandingkan".
       const boundLabel = String(d.target_label || "").trim();
       const nowLabel = String(now.target_label || "").trim();
-      if (boundLabel && nowLabel && boundLabel !== nowLabel) {
-        throw new Error("Chat tujuan berubah dari draft (" + boundLabel + " -> " + nowLabel + "); kirim dibatalkan.");
+      if (!boundLabel || !nowLabel || boundLabel !== nowLabel) {
+        throw new Error("Chat tujuan berubah dari draft (" + (boundLabel || "(kosong)") + " -> " + (nowLabel || "(kosong)") + "); kirim dibatalkan.");
       }
-      if (!boundLabel && d.target_url && now.url && d.target_url !== now.url) {
-        throw new Error("URL chat berubah dari draft; kirim dibatalkan.");
+      const boundUrl = String(d.target_url || "").trim();
+      const nowUrl = String(now.url || "").trim();
+      if (!boundUrl || !nowUrl || boundUrl !== nowUrl) {
+        throw new Error("URL chat berubah dari draft (" + (boundUrl || "(kosong)") + " -> " + (nowUrl || "(kosong)") + "); kirim dibatalkan.");
       }
       const r = await invoke("ai_page", { action: "send", serviceId, selector: sendSelector, text: selector, url: null, replace: false });
       if (String(r).startsWith("ERROR")) throw new Error(r);
@@ -9757,10 +9787,14 @@ async function aiPollOnce() {
       if (mcpConsentCurrent) { mcpConsentCurrent = null; el("mcpConsentPanel").hidden = true; }
     }
     for (const cmd of (st.commands || [])) {
-      // STOP dari poll ini (atau klik STOP di tengah batch)
-      // membatalkan sisa antrean lama di executor juga.
-      if (aiStopped && cmd.tool !== "lokana_context") {
-        await invoke("ai_cmd_result", { id: cmd.id, ok: false, result: "STOP AI aktif: perintah antrean lama dibatalkan, tidak dieksekusi." }).catch(() => {});
+      // STOP dicek segar ke backend sebelum TIAP perintah
+      // batch (bukan status poll di awal batch / variabel
+      // lokal): STOP yang dinyalakan selagi perintah
+      // sebelumnya jalan membatalkan perintah berikutnya.
+      try {
+        await aiStopCheckFresh(cmd.tool);
+      } catch (e) {
+        await invoke("ai_cmd_result", { id: cmd.id, ok: false, result: String(e && e.message || e) }).catch(() => {});
         continue;
       }
       try {
