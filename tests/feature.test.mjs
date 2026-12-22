@@ -645,8 +645,9 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "COM errors verbatim in diag, not swallowed");
   assert.ok(wsRs.includes("excel_com_ribbon_reassert"),
     "COM reassert after glue");
-  assert.ok(harness2.includes("child-embed: caption dicabut") && harness2.includes("strip ribbon tetap 96"),
-    "harness child caption dicabut, strip ribbon tetap");
+  assert.ok(harness2.includes("caption+QAT dipertahankan (skenario A)")
+    && harness2.includes("COLLAPSED_CAPTION") && harness2.includes("COLLAPSED_HIDE"),
+    "harness model kolaps A/B terpisah, caption dipertahankan");
   const html2 = readFileSync("ui/index.html", "utf8");
   assert.ok(!html2.includes("ribbon utuh"), "UI ribbon claim downgraded until PC proof");
   assert.ok(existsSync("docs/REVIEW-v0.3.10.md") && existsSync("docs/RELEASE-NOTES-v0.3.10.md"));
@@ -1873,8 +1874,9 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(html.includes('id="aiStopBtn"'), "tombol STOP AI manual");
   assert.ok(!js.includes("setInterval(mcpConsentPoll, 2000)"),
     "poll consent 2 detik selalu: dihapus");
-  assert.ok(js.includes("aiPollSchedule") && js.includes("MCP mati = nol poll idle"),
-    "poll hanya MCP aktif + terlihat");
+  assert.ok(js.includes("aiPollSchedule") && js.includes("MCP mati = nol poll idle")
+    && js.includes("ai-poll-wake") && !js.includes("setTimeout(tick, 1000)"),
+    "poll event wake + safety 30 detik, bukan 1 detik");
   for (const id of ["agentBtn","xlCopilotBtn","excelBtn","excelClose","updateBtn",
     "xlOpenFileBtn","parkedDone","apiKeySettingsBtn","compClose","lockNowBtn",
     "splitBtn","notifBtn"]) {
@@ -1890,4 +1892,62 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(existsSync("docs/REVIEW-child-embed-ribbon.md"),
     "REVIEW child-embed ada");
   console.log("v0.3.17 child-embed/ai-parity tests OK");
+}
+
+// Korektor VETO PR #29: 7 blocker + poll non-blocker dikunci.
+{
+  const aiRs = readFileSync("src-tauri/src/ai_control.rs", "utf8");
+  const mcpRs = readFileSync("src-tauri/src/mcp.rs", "utf8");
+  const review = readFileSync("docs/REVIEW-child-embed-ribbon.md", "utf8");
+  // 1 Model kolaps A/B/C terpisah, caption/QAT di child,
+  // harness bukan bukti ribbon.
+  assert.ok(glueRs.includes("MODEL KOLAPS RIBBON — SKENARIO TERPISAH")
+    && glueRs.includes("WS_CAPTION_BIT | WS_SYSMENU_BIT")
+    && review.includes("skenario TERPISAH")
+    && review.includes("bukan bukti ribbon"),
+    "veto1 model A/B/C + caption/QAT child + harness bukan bukti");
+  assert.ok(!harness2.includes("strip ribbon tetap"),
+    "veto1 harness tautologi strip-tetap dihapus");
+  // 2 Consent summary target+isi semua tool, dipakai MCP+agent.
+  assert.ok(aiRs.includes("pub fn consent_summary")
+    && mcpRs.includes("ai::consent_summary(Some(data_dir), name, args)")
+    && agentRs.includes("ai::consent_summary(Some(&dir), name, args)"),
+    "veto2 consent summary target+isi MCP+agent");
+  // 3 Draft terikat teks/hash/tujuan, verifikasi sebelum
+  // kirim, tidak menimpa composer.
+  assert.ok(aiRs.includes("pub struct AiDraft") && aiRs.includes("text_hash")
+    && js.includes("ai_draft_register") && js.includes("read_composer")
+    && js.includes("Chat tujuan berubah dari draft")
+    && agentRs.includes("tidak menimpa diam-diam"),
+    "veto3 draft terikat + verifikasi + anti-timpa composer");
+  // 4 STOP executor GUI + purge antrean lama.
+  assert.ok(js.includes("STOP AI aktif: perintah antrean lama dibatalkan")
+    && aiRs.includes("pub fn purge_queue")
+    && libRs.includes("ai_control::purge_queue(&dir, true)"),
+    "veto4 STOP executor + purge antrean");
+  // 5 show(true) kembali pane/restore + dialog orphan.
+  assert.ok(glueRs.includes("pub fn show_true_action")
+    && glueRs.includes("ShowTrueAction::MoveToPane")
+    && glueRs.includes("raise_excel_dialogs")
+    && harness2.includes("show-true move-hidden -> pane PASS")
+    && harness2.includes("orphan show-true -> restore terlihat PASS"),
+    "veto5 show-true pane/restore + dialog orphan");
+  // 6 Tab + popup lama + focus trap.
+  assert.ok(js.includes('el("xlTabAddBtn")?.addEventListener("click", () => xlFilePopupToggle(true))')
+    && js.includes("Popup Buka file (dialog tab +)")
+    && html.includes('aria-controls="xlFilePopup"'),
+    "veto6 tab+ popup Buka file lama + focus trap");
+  // 7 excel_edit save lurus + workbook terbuka aman.
+  assert.ok(aiRs.includes('"save":{"type":"boolean"}')
+    && aiRs.includes("save=false: pratinjau diff saja")
+    && wsRs.includes("pub fn workbook_open_reason")
+    && mcpRs.includes("preview_edits_file"),
+    "veto7 skema save lurus + guard workbook terbuka");
+  // Non-blocker poll: watcher signature + cache, tanpa
+  // baca disk tiap detik / 60 IPC per menit.
+  assert.ok(aiRs.includes("pub fn poll_signature")
+    && libRs.includes("ai_ensure_watcher") && libRs.includes("ai_poll_cache")
+    && js.includes("setTimeout(tick, 30000)"),
+    "poll event/cache, safety 30 detik");
+  console.log("korektor veto PR29 tests OK");
 }

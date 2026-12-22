@@ -5430,6 +5430,46 @@ mod embed_tests {
     }
 }
 
+/// Pratinjau diff edit file (save=false lokana_excel_edit):
+/// baca saja, file tidak diubah, tanpa backup.
+pub fn preview_edits_file(
+    path: &Path,
+    sheet_name: &str,
+    edits: &[CellEdit],
+) -> Result<Vec<CellDiff>, String> {
+    diff_edits(path, sheet_name, edits)
+}
+
+/// Alasan file workbook dianggap SEDANG TERBUKA (edit file
+/// di disk tidak aman): tab hidup di registry GUI, tab sesi
+/// Lokana (excel-workbook-tabs.json, terlihat proses MCP),
+/// atau file kunci pemilik Excel (~$nama.xlsx). Edit file
+/// tertutup lewat lokana_excel_edit; workbook terbuka diedit
+/// di Excel lalu lokana_excel_save. None = tertutup, aman.
+pub fn workbook_open_reason(data_dir: &Path, target: &Path) -> Option<String> {
+    let key = workbook_path_key(&target.to_string_lossy());
+    let in_registry = lock_recover(workbook_registry())
+        .iter()
+        .any(|o| o.hwnd != 0 && workbook_path_key(&o.tab.path) == key);
+    if in_registry {
+        return Some("workbook sedang terbuka sebagai tab Lokana".into());
+    }
+    if let Ok(text) = std::fs::read_to_string(data_dir.join("excel-workbook-tabs.json")) {
+        if let Ok(saved) = serde_json::from_str::<WorkbookTabs>(&text) {
+            if saved.tabs.iter().any(|t| workbook_path_key(&t.path) == key) {
+                return Some("workbook terdaftar sebagai tab sesi Lokana".into());
+            }
+        }
+    }
+    if let (Some(parent), Some(name)) = (target.parent(), target.file_name()) {
+        let lock = parent.join(format!("~${}", name.to_string_lossy()));
+        if lock.is_file() {
+            return Some("file terkunci Excel (file pemilik ~$ ada, workbook terbuka di Excel)".into());
+        }
+    }
+    None
+}
+
 fn diff_edits(path: &Path, sheet_name: &str, edits: &[CellEdit]) -> Result<Vec<CellDiff>, String> {
     let book = umya_spreadsheet::reader::xlsx::read(path).map_err(|e| format!("Gagal membuka Excel: {e:?}"))?;
     let sheet = book.sheet_by_name(sheet_name).map_err(|_| format!("Sheet '{sheet_name}' tidak ditemukan."))?;

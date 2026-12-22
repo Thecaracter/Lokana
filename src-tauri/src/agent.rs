@@ -2113,18 +2113,31 @@ fn agent_tools_schema() -> serde_json::Value {
 /// layanan sama dengan agent; konfirmasi sudah di depan.
 pub fn ai_page_action(app: &AppHandle, action: &str, service_id: &str,
                       selector: Option<&str>, text: Option<&str>,
-                      url: Option<&str>) -> Result<String, String> {
+                      url: Option<&str>, replace: bool)
+    -> Result<String, String> {
     let sel_json = serde_json::to_string(selector.unwrap_or("")).unwrap();
     let txt_json = serde_json::to_string(text.unwrap_or("")).unwrap();
+    let replace_json = if replace { "true" } else { "false" };
     let js = match action {
         "read" => format!(
             "const sel={sel_json};const root=sel?document.querySelector(sel):document.body;             if(!root) return JSON.stringify({{error:'Selector tidak ditemukan'}});             return JSON.stringify({{url:location.href,title:document.title,             text:(root.innerText||root.textContent||'').replace(/\\s+/g,' ').trim().slice(0,9000)}});"),
         "click" => format!(
             "const el=document.querySelector({sel_json});             if(!el) return 'ERROR: Elemen tidak ditemukan';             el.scrollIntoView({{block:'center'}}); el.click(); return 'clicked';"),
+        // Draft/ketik TIDAK menimpa composer berisi diam-diam:
+        // isi lama yang berbeda = error JSON (kecuali
+        // replace=true eksplisit untuk type_text yang sudah
+        // dinyatakan di consent; draft selalu replace=false).
+        // Hasil JSON membawa chat tujuan (baris pertama header
+        // + URL) untuk ikatan draft.
         "type" | "draft" => format!(
-            "const el=document.querySelector({sel_json});             if(!el) return 'ERROR: Input/composer tidak ditemukan';             el.focus();             if(el.isContentEditable){{document.execCommand('selectAll',false,null);             document.execCommand('insertText',false,{txt_json});}}             else{{const proto=el.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;             const setter=Object.getOwnPropertyDescriptor(proto,'value')?.set;             if(setter) setter.call(el,{txt_json}); else el.value={txt_json};}}             el.dispatchEvent(new InputEvent('input',{{bubbles:true,inputType:'insertText',data:{txt_json}}}));             el.dispatchEvent(new Event('change',{{bubbles:true}}));             return 'typed-draft';"),
+            "const el=document.querySelector({sel_json});             if(!el) return JSON.stringify({{ok:false,error:'Input/composer tidak ditemukan'}});             const norm=s=>(s||'').replace(/\\r/g,'').replace(/[\\s\\u00a0]+$/,'');             const cur=el.isContentEditable?(el.innerText||''):(el.value||'');             if(norm(cur) && norm(cur)!==norm({txt_json}) && !{replace_json}) return JSON.stringify({{ok:false,error:'Composer sudah berisi teks lain; draft tidak menimpa diam-diam. Kosongkan/kirim manual dulu atau buat draft di chat yang benar.',existing_preview:cur.slice(0,120)}});             el.focus();             if(el.isContentEditable){{document.execCommand('selectAll',false,null);             document.execCommand('insertText',false,{txt_json});}}             else{{const proto=el.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;             const setter=Object.getOwnPropertyDescriptor(proto,'value')?.set;             if(setter) setter.call(el,{txt_json}); else el.value={txt_json};}}             el.dispatchEvent(new InputEvent('input',{{bubbles:true,inputType:'insertText',data:{txt_json}}}));             el.dispatchEvent(new Event('change',{{bubbles:true}}));             const hdr=document.querySelector('header');             const label=hdr?((hdr.innerText||'').split('\\n').map(x=>x.trim()).filter(Boolean)[0]||''):document.title;             const after=el.isContentEditable?(el.innerText||''):(el.value||'');             return JSON.stringify({{ok:true,url:location.href,title:document.title,target_label:label,composer_text:norm(after)}});"),
+        // Baca keadaan composer+chat tujuan untuk verifikasi
+        // draft sebelum kirim (executor membandingkan teks,
+        // hash, dan label tujuan dengan draft terikat).
+        "read_composer" => format!(
+            "const el=document.querySelector({sel_json});             if(!el) return JSON.stringify({{ok:false,error:'Composer tidak ditemukan'}});             const norm=s=>(s||'').replace(/\\r/g,'').replace(/[\\s\\u00a0]+$/,'');             const hdr=document.querySelector('header');             const label=hdr?((hdr.innerText||'').split('\\n').map(x=>x.trim()).filter(Boolean)[0]||''):document.title;             const cur=el.isContentEditable?(el.innerText||''):(el.value||'');             return JSON.stringify({{ok:true,url:location.href,title:document.title,target_label:label,composer_text:norm(cur)}});"),
         "send" => format!(
-            "const btn={sel_json}?document.querySelector({sel_json}):null;             if(btn){{btn.click(); return 'sent-button';}}             const el=document.activeElement;             if(!el) return 'ERROR: Composer tidak fokus untuk kirim';             for(const t of ['keydown','keypress','keyup']) el.dispatchEvent(             new KeyboardEvent(t,{{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}}));             return 'sent-enter';"),
+            "const btn={sel_json}?document.querySelector({sel_json}):null;             if({sel_json} && !btn) return 'ERROR: Tombol kirim draft tidak ditemukan; tidak dikirim.';             if(btn){{btn.click(); return 'sent-button';}}             const el={txt_json}?document.querySelector({txt_json}):document.activeElement;             if(!el) return 'ERROR: Composer tidak ditemukan untuk kirim';             el.focus();             for(const t of ['keydown','keypress','keyup']) el.dispatchEvent(             new KeyboardEvent(t,{{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}}));             return 'sent-enter';"),
         "navigate" => {
             let target = url.unwrap_or("");
             let svc = find_allowed_service(app, service_id)?;
@@ -2636,17 +2649,32 @@ fn execute_ai_parity_tool(app: &AppHandle, name: &str, args: &serde_json::Value)
         ai::audit(&dir, "agent", name, args, "blocked-rate-limit");
         return "ERROR: Rate-limit kirim chat: maks 1 per 10 detik, 20 per jam.".into();
     }
+    if name == "lokana_send_chat" {
+        let draft_id = args.get("draft_id").and_then(|v| v.as_str()).unwrap_or("");
+        if ai::get_draft(&dir, draft_id).is_none() {
+            ai::audit(&dir, "agent", name, args, "blocked-draft-missing");
+            return "ERROR: Draft tidak ditemukan/kedaluwarsa. Buat draft baru dengan lokana_draft_chat.".into();
+        }
+    }
     if ai::needs_confirm(name) {
         emit_status(app, "thinking", "Menunggu konfirmasi pengguna…");
-        if !ask_confirmation(app, &format!("AI meminta: {name}"), def.description) {
+        // Consent menampilkan target + isi ringkas persisnya,
+        // sama dengan consent GUI MCP.
+        let summary = ai::consent_summary(Some(&dir), name, args);
+        if !ask_confirmation(app, &format!("AI meminta izin: {name}"), &summary) {
             ai::audit(&dir, "agent", name, args, "cancelled-user");
             return "CANCELLED: Pengguna membatalkan aksi.".into();
         }
     }
+    // STOP recheck sesudah konfirmasi, sebelum eksekusi.
+    if ai::stop_blocks(name, ai::stop_active(&dir)) {
+        ai::audit(&dir, "agent", name, args, "blocked-stop-after-confirm");
+        return "ERROR: STOP AI aktif. Resume manual dari panel AI Lokana.".into();
+    }
     let out: Result<String, String> = if def.backend {
         match name {
             "lokana_stop" => ai::set_stop(&dir, true, "agent")
-                .map(|_| "{\"stopped\":true}".to_string()),
+                .map(|_| format!("{{\"stopped\":true,\"queue_purged\":{}}}", ai::purge_queue(&dir, true))),
             "lokana_audit_list" => Ok(ai::audit_list(&dir,
                 args.get("limit").and_then(|v| v.as_u64()).unwrap_or(20) as usize).to_string()),
             "lokana_excel_read" => {

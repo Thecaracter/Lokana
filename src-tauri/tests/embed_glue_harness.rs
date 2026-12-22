@@ -17,6 +17,15 @@
 // lain): glue/fit panel, hide/show, z-order di atas owner,
 // fokus tidak dicuri, churn nol, popup+captions dipertahankan.
 //
+// Model kolaps ribbon SKENARIO TERPISAH (veto PR #29):
+// A caption-strip -> host MsoCommandBar kolaps h=0 (pulih
+//   bila caption dipulihkan glue), B SW_HIDE->show -> host
+//   kolaps h=0 menetap. Glue produksi wajib menghindari
+//   keduanya (caption dipertahankan + move-hide). Harness
+//   membuktikan glue tidak memicu model A/B dan geometri/
+//   style/switch/churn benar — BUKAN bukti ribbon Excel
+//   asli; itu hanya acceptance PC Papah.
+//
 // Honest limits: DPI scale 1.25/1.5 scenarios simulate the
 // CSS->physical mapping arithmetic (vw = client/scale) on a
 // 100% CI display; they do not prove real per-monitor DPI
@@ -61,6 +70,27 @@ static REJECT: AtomicI32 = AtomicI32::new(0);
 static SHIFT_LEFT: AtomicI32 = AtomicI32::new(0);
 static SHIFTING: AtomicBool = AtomicBool::new(false);
 static STATS_FILE: OnceLock<String> = OnceLock::new();
+// Model kolaps A/B terpisah (lihat header file).
+static MSO_HWND: std::sync::atomic::AtomicIsize =
+    std::sync::atomic::AtomicIsize::new(0);
+static COLLAPSED_CAPTION: AtomicBool = AtomicBool::new(false);
+static COLLAPSED_HIDE: AtomicBool = AtomicBool::new(false);
+static WAS_SW_HIDDEN: AtomicBool = AtomicBool::new(false);
+fn apply_mso_model() {
+    let mso = MSO_HWND.load(Ordering::SeqCst);
+    if mso == 0 {
+        return;
+    }
+    let collapsed = COLLAPSED_CAPTION.load(Ordering::SeqCst)
+        || COLLAPSED_HIDE.load(Ordering::SeqCst);
+    unsafe {
+        let _ = SetWindowPos(
+            HWND(mso as *mut core::ffi::c_void), None, 0, 0, 2000,
+            if collapsed { 0 } else { 110 },
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+}
 
 const WM_HARNESS_MIN: u32 = WM_APP + 2;
 const WM_HARNESS_FRAME: u32 = WM_APP + 3;
@@ -134,18 +164,34 @@ unsafe extern "system" fn dummy_proc(
                 } else {
                     &mut *(lparam.0 as *mut RECT)
                 };
-                // v0.3.17 child-embed: caption dicabut glue,
-                // ribbon host adalah child MsoCommandBar di
-                // dalam window; strip 96 tetap ada tanpa
-                // caption (model NC lama caption-gated sudah
-                // tidak mewakili arsitektur child).
-                let _ = style;
-                client.top = proposed.top + 96;
+                // Skenario A: strip NC 96 HANYA selama
+                // WS_CAPTION ada. Caption dicabut = strip
+                // kolaps ke 0 (model v0.3.10, bukan tautologi
+                // strip-tetap-ada era child caption-strip).
+                client.top = proposed.top
+                    + if style & WS_CAPTION.0 != 0 { 96 } else { 0 };
             }
             return r;
         }
         WM_STYLECHANGED => {
             STYLE_CHANGED.fetch_add(1, Ordering::SeqCst);
+            // Skenario A: caption hilang = host ribbon kolaps;
+            // caption dipulihkan glue = host pulih (kecuali
+            // skenario B sudah mengunci kolaps).
+            let style = embed_win::style(hwnd.0 as isize) as u32;
+            COLLAPSED_CAPTION.store(style & WS_CAPTION.0 == 0, Ordering::SeqCst);
+            apply_mso_model();
+        }
+        WM_SHOWWINDOW => {
+            // Skenario B: SW_HIDE lalu show = host ribbon
+            // kolaps menetap walau caption utuh. Move-hide
+            // tidak mengirim WM_SHOWWINDOW false.
+            if wparam.0 == 0 {
+                WAS_SW_HIDDEN.store(true, Ordering::SeqCst);
+            } else if WAS_SW_HIDDEN.load(Ordering::SeqCst) {
+                COLLAPSED_HIDE.store(true, Ordering::SeqCst);
+                apply_mso_model();
+            }
         }
         WM_GETMINMAXINFO => {
             let r = DefWindowProcW(hwnd, msg, wparam, lparam);
@@ -338,7 +384,7 @@ unsafe extern "system" fn child_proc(
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
-fn create_child(parent: HWND, class: &str, x: i32, y: i32, w: i32, h: i32) {
+fn create_child(parent: HWND, class: &str, x: i32, y: i32, w: i32, h: i32) -> HWND {
     unsafe {
         let class_w = wide(class);
         let instance = HINSTANCE(GetModuleHandleW(PCWSTR::null()).unwrap().0);
@@ -349,7 +395,7 @@ fn create_child(parent: HWND, class: &str, x: i32, y: i32, w: i32, h: i32) {
             ..Default::default()
         };
         RegisterClassW(&wc);
-        let _ = CreateWindowExW(
+        CreateWindowExW(
             WINDOW_EX_STYLE(0),
             PCWSTR(class_w.as_ptr()),
             PCWSTR::null(),
@@ -362,7 +408,8 @@ fn create_child(parent: HWND, class: &str, x: i32, y: i32, w: i32, h: i32) {
             None,
             Some(instance),
             None,
-        );
+        )
+        .expect("CreateWindowExW child")
     }
 }
 
@@ -398,7 +445,8 @@ fn child_main() {
     // host h=110 (verdict source) + EXCEL7 workbook below it.
     // Width 2000 so the host stays >= half the pane at every
     // drag width; height is what the verdict measures.
-    create_child(dummy, "MsoCommandBar", 0, 0, 2000, 110);
+    let mso = create_child(dummy, "MsoCommandBar", 0, 0, 2000, 110);
+    MSO_HWND.store(mso.0 as isize, Ordering::SeqCst);
     create_child(dummy, "EXCEL7", 0, 110, 2000, 400);
     let hwnd_file = std::env::var("LOKANA_HARNESS_HWND_FILE").unwrap();
     std::fs::write(&hwnd_file, format!("{}", dummy.0 as isize)).unwrap();
@@ -690,7 +738,7 @@ fn embed_glue_harness_windows() {
     let ex = embed_win::ex_style(dummy) as u32;
     println!("HARNESS post-glue style={st:#x} exstyle={ex:#x}");
     assert_ne!(st & WS_CHILD.0, 0, "child-embed: WS_CHILD terpasang");
-    assert_eq!(st & WS_CAPTION.0, 0, "child-embed: caption dicabut");
+    assert_ne!(st & WS_CAPTION.0, 0, "child-embed: caption+QAT dipertahankan (skenario A)");
     assert_eq!(st & WS_THICKFRAME.0, 0, "child-embed: thickframe dicabut");
     assert_eq!(st & WS_POPUP.0, 0, "child-embed: popup dicabut");
     assert_eq!(st & WS_MAXIMIZEBOX.0, 0, "child-embed: maxbox dicabut");
@@ -699,7 +747,7 @@ fn embed_glue_harness_windows() {
         && diag.contains(&format!("ownerAktual={}", owner.0 as isize)),
         "child-embed parent=Lokana:\n{diag}");
     assert_eq!(ex & WS_EX_APPWINDOW.0, 0, "APPWINDOW dicabut: taskbar hanya Lokana");
-    assert!(diag.contains("caption=0"), "diag style flags caption=0:\n{diag}");
+    assert!(diag.contains("caption=1"), "diag style flags caption=1:\n{diag}");
     assert!(diag.contains("hideMethod=move-offset"), "hide move-offset:\n{diag}");
     assert!(diag.contains("child Excel:"), "diag child enum:\n{diag}");
     // v0.3.11 veto diag: verdict from top MsoCommandBar h>=100,
@@ -810,7 +858,47 @@ fn embed_glue_harness_windows() {
         let (health, top) = embed_win::ribbon_health_of(dummy);
         assert_eq!(format!("{health:?}"), "Full", "switch {cycle}: ribbon Full top={top:?}");
     }
-    println!("HARNESS switch WA->Excel 5x PASS child+move-hide+ribbon Full");
+    println!("HARNESS switch WA->Excel 5x PASS child+move-hide+model-A/B-tidak-terpicu (bukan bukti ribbon Excel asli)");
+    // show(true) child move-hidden kembali ke pane target
+    // terakhir (veto PR #29), bukan ShowWindow di offset.
+    {
+        let _ = embed_win::glue(dummy, owner.0 as isize, rect, false, 300, GlueIntent::Geometry);
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        assert!(!embed_win::is_visible(dummy), "show-true setup: move-hidden");
+        embed_win::show(dummy, true);
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        assert!(embed_win::is_visible(dummy),
+            "show(true) child move-hidden kembali terlihat di pane");
+        assert!(embed_win::is_child_embedded(dummy), "show(true) tetap child");
+        let win = embed_win::window_rect(embed_win::hwnd(dummy)).unwrap();
+        assert!(win.right > 0 && win.bottom > 0,
+            "show(true) tidak tertinggal di offset move-hide: {win:?}");
+        settle(owner, dummy, rect, "show-true-back-to-pane");
+        println!("HARNESS show-true move-hidden -> pane PASS");
+    }
+    // Orphan: memory glue hilang (target tidak diketahui)
+    // saat move-hidden -> show(true) restore top-level
+    // terlihat, dialog simpan orphan tidak terjebak offset.
+    {
+        let _ = embed_win::glue(dummy, owner.0 as isize, rect, false, 310, GlueIntent::Geometry);
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        embed_win::forget(dummy);
+        embed_win::show(dummy, true);
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        assert!(embed_win::is_visible(dummy), "orphan show(true) terlihat normal");
+        assert!(!embed_win::is_child_embedded(dummy),
+            "orphan show(true) restore top-level, bukan child offset");
+        let st = embed_win::style(dummy) as u32;
+        assert_ne!(st & WS_CAPTION.0, 0, "orphan restore caption native");
+        embed_win::set_orig(
+            dummy,
+            (WS_OVERLAPPEDWINDOW.0 | WS_VISIBLE.0) as isize,
+            (WS_EX_APPWINDOW.0 | WS_EX_WINDOWEDGE.0) as isize,
+        );
+        settle(owner, dummy, rect, "orphan-restore-reembed");
+        assert!(embed_win::is_child_embedded(dummy), "re-embed sesudah orphan restore");
+        println!("HARNESS orphan show-true -> restore terlihat PASS");
+    }
     // Gerak Lokana: child menyatu mengikuti tanpa glue baru.
     {
         let before = embed_win::window_rect(embed_win::hwnd(dummy)).unwrap();
@@ -835,7 +923,7 @@ fn embed_glue_harness_windows() {
     assert_eq!(embed_win::ex_style(dummy) as u32 & WS_EX_APPWINDOW.0, 0,
         "APPWINDOW tetap dicabut sesudah frame-restore");
     let st = embed_win::style(dummy) as u32;
-    assert_eq!(st & WS_CAPTION.0, 0, "child-embed caption tetap dicabut");
+    assert_ne!(st & WS_CAPTION.0, 0, "child-embed caption dipulihkan glue sesudah strip sisa lama");
     assert_ne!(st & WS_CHILD.0, 0, "child-embed WS_CHILD dipulihkan glue");
     assert_eq!(st & WS_POPUP.0, 0, "popup sisa strip dicabut glue");
 
@@ -882,14 +970,14 @@ fn embed_glue_harness_windows() {
         diag.contains("ribbon: strip NC 96px"),
         "fit/diag verdict carries ribbon strip height:\n{diag}"
     );
-    // Child-embed: caption memang dicabut glue dan strip
-    // ribbon child tetap 96 (tidak kolaps oleh strip frame).
-    assert_eq!(embed_win::style(dummy) as u32 & WS_CAPTION.0, 0,
-        "child-embed tanpa caption");
+    // Child-embed: caption dipertahankan glue (skenario A)
+    // dan strip NC 96 ada karena caption itu.
+    assert_ne!(embed_win::style(dummy) as u32 & WS_CAPTION.0, 0,
+        "child-embed caption dipertahankan");
     assert_eq!(
         embed_win::client_top_inset(embed_win::hwnd(dummy)),
         Some(96),
-        "strip ribbon tetap 96 tanpa caption (child host)"
+        "strip NC 96 dengan caption (skenario A tidak terpicu)"
     );
     assert_churn_zero(owner, dummy, make_rect(owner, 1.0, 260.0), &stats_path, "inset-custom");
     post(dummy, WM_HARNESS_INSET_OFF, 0);
@@ -1211,7 +1299,7 @@ fn embed_glue_harness_windows() {
     println!("HARNESS popup-variant post-glue style={st:#x}");
     assert_eq!(st & WS_POPUP.0, 0, "child-embed: WS_POPUP dicabut");
     assert_ne!(st & WS_CHILD.0, 0, "child-embed: WS_CHILD terpasang");
-    assert_eq!(st & WS_CAPTION.0, 0, "child-embed: caption dicabut");
+    assert_ne!(st & WS_CAPTION.0, 0, "child-embed: caption+QAT dipertahankan (skenario A)");
     assert_eq!(st & WS_THICKFRAME.0, 0, "child-embed: thickframe dicabut");
     assert_eq!(st & WS_MAXIMIZEBOX.0, 0, "child-embed: maxbox dicabut");
     assert_eq!(st & WS_MINIMIZEBOX.0, 0, "child-embed: minbox dicabut");

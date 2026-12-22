@@ -5452,23 +5452,97 @@ fn ocr_pick_and_read(language: Option<String>) -> Result<Option<serde_json::Valu
     Ok(Some(value))
 }
 
-// ---- AI parity (v0.3.17): poll gabungan consent+perintah,
-// STOP manual UI, hasil executor. Satu IPC menggantikan
-// poll consent 2 detik yang selalu jalan.
+// ---- AI parity (v0.3.17): consent+perintah executor GUI.
+// Poll 1 detik (60 IPC/menit + baca disk tiap detik saat MCP
+// aktif) DIHAPUS: watcher backend membandingkan signature
+// metadata file (tanpa membaca isi) dan meng-emit event
+// ai-poll-wake hanya bila berubah; frontend poll saat wake/
+// ai-cmd/fokus + safety 30 detik. ai_poll sendiri meng-cache
+// hasil per signature, jadi poll berulang tanpa perubahan
+// tidak membaca isi file consent/antrean/config lagi.
+fn ai_poll_cache() -> &'static std::sync::Mutex<
+    Option<(String, std::time::Instant, serde_json::Value)>,
+> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<Option<(String, std::time::Instant, serde_json::Value)>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(None))
+}
+fn ai_watcher_started() -> &'static std::sync::atomic::AtomicBool {
+    static STARTED: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    &STARTED
+}
+/// Watcher signature: thread ringan, stat metadata 1x/detik
+/// HANYA saat MCP aktif, emit wake hanya saat berubah.
+/// Berhenti sendiri saat MCP dimatikan (dicek dari mtime
+/// config lewat signature + baca config hanya saat berubah).
+fn ai_ensure_watcher(app: &tauri::AppHandle, dir: &std::path::Path) {
+    use std::sync::atomic::Ordering;
+    if ai_watcher_started().swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    let dir = dir.to_path_buf();
+    std::thread::spawn(move || {
+        let mut last = ai_control::poll_signature(&dir);
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(1000));
+            let sig = ai_control::poll_signature(&dir);
+            if sig == last {
+                continue;
+            }
+            last = sig;
+            let _ = app.emit_to(UI_LABEL, "ai-poll-wake", ());
+            if !mcp::load_config(&dir).enabled {
+                ai_watcher_started().store(false, Ordering::SeqCst);
+                break;
+            }
+        }
+    });
+}
 #[tauri::command]
 fn ai_poll(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
     let dir = workspace::data_dir_of(&app).ok_or("app data dir tidak tersedia")?;
+    let stopped = ai_control::stop_active(&dir);
+    if stopped {
+        // Antrean lama tidak jalan: batalkan semua kecuali
+        // context dengan hasil error STOP untuk waiter-nya.
+        ai_control::purge_queue(&dir, true);
+    }
+    let sig = ai_control::poll_signature(&dir);
+    if let Ok(cache) = ai_poll_cache().lock() {
+        if let Some((cached_sig, at, value)) = cache.as_ref() {
+            // TTL 30 detik: consent kedaluwarsa tetap
+            // dibersihkan walau signature tidak berubah.
+            if *cached_sig == sig && at.elapsed().as_secs() < 30 {
+                return Ok(value.clone());
+            }
+        }
+    }
     let _ = mcp::cleanup_expired_consents(&dir);
     let consent = serde_json::to_value(mcp::list_pending_consents(&dir))
         .unwrap_or(serde_json::json!([]));
     let commands = serde_json::to_value(ai_control::pending(&dir))
         .unwrap_or(serde_json::json!([]));
-    Ok(serde_json::json!({
+    let mcp_enabled = mcp::load_config(&dir).enabled;
+    if mcp_enabled {
+        ai_ensure_watcher(&app, &dir);
+    }
+    let value = serde_json::json!({
         "consent": consent,
         "commands": commands,
-        "stopped": ai_control::stop_active(&dir),
-        "mcp_enabled": mcp::load_config(&dir).enabled,
-    }))
+        "stopped": stopped,
+        "mcp_enabled": mcp_enabled,
+    });
+    if let Ok(mut cache) = ai_poll_cache().lock() {
+        *cache = Some((
+            ai_control::poll_signature(&dir),
+            std::time::Instant::now(),
+            value.clone(),
+        ));
+    }
+    Ok(value)
 }
 
 #[tauri::command]
@@ -5483,6 +5557,12 @@ fn ai_cmd_result(app: tauri::AppHandle, id: String, ok: bool, result: String) ->
 fn ai_stop_set(app: tauri::AppHandle, stopped: bool) -> Result<bool, String> {
     let dir = workspace::data_dir_of(&app).ok_or("app data dir tidak tersedia")?;
     ai_control::set_stop(&dir, stopped, "ui-manual")?;
+    if stopped {
+        // Perintah yang sudah antre sebelum STOP dibatalkan
+        // seketika (hasil error ke waiter), tidak dieksekusi
+        // executor sesudahnya.
+        ai_control::purge_queue(&dir, true);
+    }
     ai_control::audit(&dir, "ui", if stopped { "lokana_stop" } else { "ai_resume_manual" },
         &serde_json::json!({}), "ok");
     Ok(stopped)
@@ -5490,14 +5570,45 @@ fn ai_stop_set(app: tauri::AppHandle, stopped: bool) -> Result<bool, String> {
 
 #[tauri::command]
 fn ai_page(app: tauri::AppHandle, action: String, service_id: String,
-           selector: Option<String>, text: Option<String>, url: Option<String>)
+           selector: Option<String>, text: Option<String>, url: Option<String>,
+           replace: Option<bool>)
     -> Result<String, String> {
     // Executor GUI meneruskan baca/klik/ketik/navigasi/kirim
     // draft ke eval agent yang sama (izin layanan sama).
     // Konfirmasi sudah terjadi sebelum antrean (consent MCP
     // / ask_confirmation agent), jadi di sini tidak dobel.
+    // Draft selalu replace=false dari executor: composer
+    // berisi tidak pernah ditimpa diam-diam.
     agent::ai_page_action(&app, &action, &service_id,
-        selector.as_deref(), text.as_deref(), url.as_deref())
+        selector.as_deref(), text.as_deref(), url.as_deref(),
+        replace.unwrap_or(false))
+}
+
+/// Draft terikat backend: executor mendaftarkan draft
+/// sesudah teks masuk composer; consent MCP/agent membaca
+/// tujuan+isi dari store ini; kirim memverifikasi ulang.
+#[tauri::command]
+fn ai_draft_register(app: tauri::AppHandle, id: String, service_id: String,
+                     selector: String, send_selector: Option<String>,
+                     text: String, target_label: String, target_url: String)
+    -> Result<serde_json::Value, String> {
+    let dir = workspace::data_dir_of(&app).ok_or("app data dir tidak tersedia")?;
+    let draft = ai_control::save_draft(&dir, &id, &service_id, &selector,
+        send_selector.as_deref(), &text, &target_label, &target_url)?;
+    Ok(serde_json::to_value(draft).unwrap_or(serde_json::json!({})))
+}
+#[tauri::command]
+fn ai_draft_get(app: tauri::AppHandle, id: String)
+    -> Result<Option<serde_json::Value>, String> {
+    let dir = workspace::data_dir_of(&app).ok_or("app data dir tidak tersedia")?;
+    Ok(ai_control::get_draft(&dir, &id)
+        .and_then(|d| serde_json::to_value(d).ok()))
+}
+#[tauri::command]
+fn ai_draft_delete(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    let dir = workspace::data_dir_of(&app).ok_or("app data dir tidak tersedia")?;
+    ai_control::delete_draft(&dir, &id);
+    Ok(())
 }
 
 #[tauri::command]
@@ -6945,6 +7056,9 @@ pub fn run() {
             ai_cmd_result,
             ai_stop_set,
             ai_page,
+            ai_draft_register,
+            ai_draft_get,
+            ai_draft_delete,
             ocr_status,
             ocr_pick_and_read,
             open_link_popup,

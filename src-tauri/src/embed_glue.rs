@@ -16,6 +16,25 @@
 // berhenti menyentuh Excel hung), COM timeout+kill. Belum
 // terbukti di PC Papah; CI tidak punya Excel berlisensi.
 //
+// MODEL KOLAPS RIBBON — SKENARIO TERPISAH (veto corrector
+// PR #29, jangan dicampur jadi satu akar):
+// A. Caption-strip: Office menggambar caption+QAT+tab ribbon
+//    di strip non-client yang hanya ada selama WS_CAPTION
+//    dipertahankan; mencabut caption mengkolapskan strip itu
+//    (bukti PC Papah v0.3.9/v0.3.10, langsung Name Box).
+// B. SW_HIDE/show: menyembunyikan XLMAIN lalu menampilkannya
+//    lagi mengkolapskan host ribbon saat kembali (bukti
+//    sejenis VirtuaWin + regresi switch WA->Excel v0.3.16),
+//    walau caption utuh.
+// C. Reparent child lintas proses: risiko crash/input/fokus
+//    tersendiri, hanya PC Papah yang membuktikan.
+// Memperbaiki B (move-hide) TIDAK memberi izin melakukan A
+// (strip caption): child-embed wajib menghindari A dan B
+// sekaligus — caption+QAT dipertahankan di dalam child,
+// switch memakai move-hide. Harness dummy memodelkan A dan
+// B secara terpisah dan gagal bila glue memicu salah satu;
+// itu konsistensi model, BUKAN bukti ribbon Excel asli.
+//
 // FREE-NATIVE (arsitektur baru, belum terbukti di PC Papah):
 // COM ribbon sehat (Height~178 Visible True HideRibbon False)
 // tapi child MsoCommandBar h=0 = layout docking atas kolaps,
@@ -833,15 +852,50 @@ pub const WS_CLIPSIBLINGS_BIT: isize = 0x0400_0000;
 pub const WS_EX_TOOLWINDOW_BIT: isize = 0x0000_0080;
 pub const WS_EX_APPWINDOW_BIT: isize = 0x0004_0000;
 /// Style child-embed (murni): WS_CHILD+CLIPSIBLINGS+VISIBLE,
-/// frame top-level dicabut (caption/sysmenu/box/thickframe/
-/// popup/min-max state) supaya Excel tidak bisa digeser/
-/// dimaximize keluar pane. Urutan MSDN SetParent: style
-/// diubah SEBELUM SetParent. Sisa bit native lain utuh.
+/// WS_CAPTION+WS_SYSMENU DIPERTAHANKAN (skenario kolaps A:
+/// caption/QAT/tab ribbon Office hidup di strip non-client
+/// caption; mencabutnya = ribbon hilang, bukti v0.3.10).
+/// Yang dicabut hanya popup/thickframe/min-max box/state
+/// supaya Excel tidak bisa di-resize/minimize/maximize
+/// keluar pane. Caption+QAT tampil di dalam pane seperti
+/// Excel asli; tombol close sysmenu tetap ada (klik =
+/// WM_CLOSE Excel, dialog simpan Excel yang memutuskan),
+/// drag caption dikoreksi glue monitor ke pane. Urutan
+/// MSDN SetParent: style diubah SEBELUM SetParent.
 pub fn child_embed_style(cur: isize) -> isize {
-    (cur | WS_CHILD_BIT | WS_CLIPSIBLINGS_BIT | WS_VISIBLE_BIT)
-        & !(WS_POPUP_BIT | WS_CAPTION_BIT | WS_SYSMENU_BIT
+    (cur | WS_CHILD_BIT | WS_CLIPSIBLINGS_BIT | WS_VISIBLE_BIT
+        | WS_CAPTION_BIT | WS_SYSMENU_BIT)
+        & !(WS_POPUP_BIT
             | WS_MINIMIZEBOX_BIT | WS_MAXIMIZEBOX_BIT
             | WS_THICKFRAME_BIT | WS_MINIMIZE_BIT | WS_MAXIMIZE_BIT)
+}
+
+/// Keputusan show(true) (murni, veto PR #29): child yang
+/// move-hidden TIDAK cukup di-ShowWindow (tetap di offset
+/// -10000, dialog orphan ikut tidak terlihat). Kembali ke
+/// target pane terakhir bila diketahui; tanpa target/parent
+/// mati, restore jadi jendela normal terlihat.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ShowTrueAction {
+    ShowWindow,
+    MoveToPane,
+    RestoreTopLevel,
+}
+pub fn show_true_action(
+    child_embedded: bool,
+    move_hidden: bool,
+    has_pane_target: bool,
+    parent_alive: bool,
+) -> ShowTrueAction {
+    if !child_embedded {
+        ShowTrueAction::ShowWindow
+    } else if move_hidden && has_pane_target && parent_alive {
+        ShowTrueAction::MoveToPane
+    } else if move_hidden {
+        ShowTrueAction::RestoreTopLevel
+    } else {
+        ShowTrueAction::ShowWindow
+    }
 }
 pub fn glued_style_mode(cur: isize, orig: isize, mode: EmbedMode) -> isize {
     match mode {
@@ -1969,6 +2023,72 @@ pub mod embed_win {
     /// Dialog modal Excel (veto): jendela #32770 visible
     /// milik PID Excel tertempel — dialog tersembunyi di
     /// belakang Lokana adalah penyebab COM menggantung.
+    /// HWND dialog #32770 milik PID Excel (visible maupun
+    /// tersembunyi): dialog orphan yang ikut move-hidden/
+    /// SW_HIDE harus bisa ditampilkan lagi, bukan hanya
+    /// dihitung saat visible.
+    pub fn excel_dialog_hwnds(excel: isize) -> Vec<isize> {
+        use windows::core::BOOL;
+        struct Ctx { pid: u32, out: Vec<isize> }
+        unsafe extern "system" fn collect(hwnd_: HWND, lparam: LPARAM) -> BOOL {
+            unsafe {
+                let ctx = &mut *(lparam.0 as *mut Ctx);
+                if ctx.out.len() >= 4 {
+                    return BOOL(0);
+                }
+                let mut pid: u32 = 0;
+                GetWindowThreadProcessId(hwnd_, Some(&mut pid as *mut u32));
+                if pid == ctx.pid {
+                    let mut buf = [0u16; 64];
+                    let n = GetClassNameW(hwnd_, &mut buf);
+                    let class = if n > 0 {
+                        String::from_utf16_lossy(&buf[..n as usize])
+                    } else { String::new() };
+                    if class == "#32770" {
+                        ctx.out.push(hwnd_.0 as isize);
+                    }
+                }
+                BOOL(1)
+            }
+        }
+        let mut ctx = Ctx { pid: excel_pid(excel), out: Vec::new() };
+        if ctx.pid == 0 {
+            return ctx.out;
+        }
+        unsafe {
+            let _ = EnumWindows(Some(collect), LPARAM(&mut ctx as *mut Ctx as isize));
+        }
+        ctx.out
+    }
+    /// Tampilkan dialog Excel yang tersembunyi/di luar layar
+    /// (orphan sesudah move-hide/SW_HIDE): ShowWindow, pindah
+    /// ke area terlihat bila rect-nya di offset, foreground
+    /// best-effort. Dialog yang sudah terlihat normal hanya
+    /// di-raise, tidak digeser.
+    pub fn raise_excel_dialogs(excel: isize) {
+        for dlg in excel_dialog_hwnds(excel) {
+            unsafe {
+                let r = window_rect(hwnd(dlg)).unwrap_or_default();
+                let offscreen = super::move_hidden_rect((r.left, r.top, r.right, r.bottom))
+                    || r.right <= 0 || r.bottom <= 0;
+                if offscreen {
+                    let _ = SetWindowPos(
+                        hwnd(dlg), Some(HWND_TOP), 160, 160,
+                        (r.right - r.left).clamp(320, 900),
+                        (r.bottom - r.top).clamp(200, 700),
+                        SWP_SHOWWINDOW,
+                    );
+                } else {
+                    let _ = ShowWindow(hwnd(dlg), SW_SHOW);
+                    let _ = SetWindowPos(
+                        hwnd(dlg), Some(HWND_TOP), 0, 0, 0, 0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+                    );
+                }
+                let _ = SetForegroundWindow(hwnd(dlg));
+            }
+        }
+    }
     pub fn excel_dialogs(excel: isize) -> Vec<String> {
         use windows::core::BOOL;
         struct Ctx { pid: u32, out: Vec<String> }
@@ -3036,23 +3156,69 @@ pub mod embed_win {
         if !alive(raw) || is_visible(raw) == visible {
             return;
         }
-        unsafe {
-            if !visible && is_child_embedded(raw) {
-                // Move-hide: offset di luar clip parent, ukuran
-                // sama, TANPA SW_HIDE (hide XLMAIN = ribbon
-                // hilang saat kembali, bukti VirtuaWin).
-                let r = window_rect(hwnd(raw)).unwrap_or_default();
-                let _ = SetWindowPos(
-                    hwnd(raw), None,
-                    super::MOVE_HIDE_OFFSET, super::MOVE_HIDE_OFFSET,
-                    (r.right - r.left).max(1), (r.bottom - r.top).max(1),
-                    SWP_NOACTIVATE | SWP_NOZORDER,
-                );
-            } else {
-                let _ = ShowWindow(
-                    hwnd(raw),
-                    if visible { SW_SHOWNOACTIVATE } else { SW_HIDE },
-                );
+        if visible {
+            // Veto PR #29: child move-hidden yang di-show(true)
+            // wajib kembali ke pane target terakhir, atau
+            // restore top-level bila target/parent tidak ada
+            // (orphan). ShowWindow saja meninggalkannya di
+            // offset -10000 dan dialog simpan orphan tidak
+            // pernah terlihat user.
+            let child = is_child_embedded(raw);
+            let r = window_rect(hwnd(raw)).unwrap_or_default();
+            let move_hidden = super::move_hidden_rect((r.left, r.top, r.right, r.bottom));
+            let parent = get_long(raw, GWLP_HWNDPARENT);
+            let target = super::lock_recover(glue_memory())
+                .get(&raw).map(|m| m.target)
+                .filter(|t| t.2 > 0 && t.3 > 0);
+            match super::show_true_action(child, move_hidden, target.is_some(), alive(parent)) {
+                super::ShowTrueAction::MoveToPane => {
+                    let (tx, ty, tw, th) = target.unwrap();
+                    unsafe {
+                        let mut origin = POINT { x: 0, y: 0 };
+                        let _ = ClientToScreen(hwnd(parent), &mut origin);
+                        let _ = SetWindowPos(
+                            hwnd(raw), Some(HWND_TOP),
+                            tx - origin.x, ty - origin.y, tw, th,
+                            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                        );
+                    }
+                }
+                super::ShowTrueAction::RestoreTopLevel => {
+                    // Lepas child + pulihkan frame native +
+                    // posisi terlihat (jalur restore yang sama
+                    // dengan detach/exit, tanpa rebut fokus di
+                    // sini; pemanggil orphan memanggil focus).
+                    let (orig, orig_ex) = orig_of(raw);
+                    // restore_focus mengambil serializer sendiri:
+                    // lepas serializer show dulu supaya tidak
+                    // deadlock (Mutex tidak reentrant).
+                    drop(_serializer);
+                    restore_focus(raw, orig, orig_ex, false);
+                    raise_excel_dialogs(raw);
+                    return;
+                }
+                super::ShowTrueAction::ShowWindow => unsafe {
+                    let _ = ShowWindow(hwnd(raw), SW_SHOWNOACTIVATE);
+                },
+            }
+            raise_excel_dialogs(raw);
+        } else {
+            unsafe {
+                if is_child_embedded(raw) {
+                    // Move-hide: offset di luar clip parent,
+                    // ukuran sama, TANPA SW_HIDE (skenario
+                    // kolaps B: hide XLMAIN = ribbon hilang
+                    // saat kembali).
+                    let r = window_rect(hwnd(raw)).unwrap_or_default();
+                    let _ = SetWindowPos(
+                        hwnd(raw), None,
+                        super::MOVE_HIDE_OFFSET, super::MOVE_HIDE_OFFSET,
+                        (r.right - r.left).max(1), (r.bottom - r.top).max(1),
+                        SWP_NOACTIVATE | SWP_NOZORDER,
+                    );
+                } else {
+                    let _ = ShowWindow(hwnd(raw), SW_HIDE);
+                }
             }
         }
         let mut mem = super::lock_recover(glue_memory());
@@ -4313,11 +4479,30 @@ mod tests {
         assert_ne!(child & WS_CHILD_BIT, 0);
         assert_ne!(child & WS_CLIPSIBLINGS_BIT, 0);
         assert_ne!(child & WS_VISIBLE_BIT, 0, "move-hide butuh tetap visible");
-        for bit in [WS_POPUP_BIT, WS_CAPTION_BIT, WS_SYSMENU_BIT,
-                    WS_MINIMIZEBOX_BIT, WS_MAXIMIZEBOX_BIT,
+        for bit in [WS_POPUP_BIT, WS_MINIMIZEBOX_BIT, WS_MAXIMIZEBOX_BIT,
                     WS_THICKFRAME_BIT, WS_MAXIMIZE_BIT, WS_MINIMIZE_BIT] {
             assert_eq!(child & bit, 0, "frame top-level dicabut {bit:#x}");
         }
+        // Skenario kolaps A: caption+sysmenu WAJIB utuh di
+        // child (QAT/tab ribbon Office di strip caption).
+        assert_ne!(child & WS_CAPTION_BIT, 0, "caption dipertahankan di child");
+        assert_ne!(child & WS_SYSMENU_BIT, 0, "sysmenu/QAT dipertahankan di child");
+        // Caption yang sudah ter-strip versi lama dipulihkan.
+        let stripped = excel & !(WS_CAPTION_BIT | WS_SYSMENU_BIT);
+        assert_ne!(child_embed_style(stripped) & WS_CAPTION_BIT, 0,
+            "caption ter-strip dipulihkan glue child");
+        // show(true) child move-hidden: kembali pane/restore,
+        // tidak pernah ShowWindow di offset.
+        assert_eq!(show_true_action(true, true, true, true),
+            ShowTrueAction::MoveToPane);
+        assert_eq!(show_true_action(true, true, false, true),
+            ShowTrueAction::RestoreTopLevel);
+        assert_eq!(show_true_action(true, true, true, false),
+            ShowTrueAction::RestoreTopLevel);
+        assert_eq!(show_true_action(true, false, true, true),
+            ShowTrueAction::ShowWindow);
+        assert_eq!(show_true_action(false, true, false, false),
+            ShowTrueAction::ShowWindow);
         assert_eq!(child_embed_style(child), child, "idempotent");
         // Taskbar satu Lokana: APPWINDOW cabut di child/free.
         let ex = WS_EX_APPWINDOW_BIT | 0x200;
