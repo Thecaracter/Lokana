@@ -470,7 +470,7 @@ console.log("v0.3.5 panel open/closed/drag refit tests OK");
 
 // v0.3.6 Excel fit persis pane WA + diagnostics rect
 assert.ok(wsRs.includes("$excel.WindowState = -4143"), "application window xlNormal");
-assert.ok(wsRs.includes("$wb.Windows.Item(1).WindowState = -4137"), "workbook fills Excel frame");
+assert.ok(!wsRs.includes("WindowState = -4137"), "free-native: workbook xlMaximized tidak dipaksa");
 assert.ok(glueRs.includes("DWMWA_EXTENDED_FRAME_BOUNDS") && glueRs.includes("visible_bounds"), "DWM visible bounds compensation");
 assert.ok(glueRs.includes("rect.drawer_w") && glueRs.includes("Authoritative pane"), "backend computes WA pane minus drawer strip");
 assert.ok(wsRs.includes("xl_excel_embed_diag") && glueRs.includes("Excel sesudah"), "screenshot-able rect diagnostics");
@@ -503,7 +503,7 @@ console.log("v0.3.7 glue harness + B1-B9 tests OK");
 assert.ok(glueRs.includes("verified_clamp") && glueRs.includes("retry berkala backoff"), "B3 memory only verified, unverified retries backoff");
 assert.ok(glueRs.includes("CLAMP_RECHECK_MS") && glueRs.includes("terverifikasi clamp"), "B3 verified clamp rechecked, not permanent");
 assert.ok(glueRs.includes("inset frame terukur") && glueRs.includes("bukan 0"), "tick skip reports measured inset, never fake 0");
-assert.ok(!glueRs.includes("ShowWindow(ex, SW_RESTORE)"), "un-maximize without SW_RESTORE focus steal");
+assert.ok(glueRs.includes("SW_RESTORE") && glueRs.includes("DetachedDecision"), "SW_RESTORE hanya reattach eksplisit, maximize user detached");
 assert.ok(glueRs.includes("SW_SHOWNOACTIVATE"), "show without activation");
 const manifestXml = readFileSync("src-tauri/windows-app-manifest.xml", "utf8");
 assert.ok(manifestXml.includes("<dpiAwareness") && manifestXml.includes(">PerMonitorV2</dpiAwareness>"), "B5 manifest dpiAwareness=PerMonitorV2");
@@ -527,7 +527,7 @@ const harness2 = readFileSync("src-tauri/tests/embed_glue_harness.rs", "utf8");
 assert.ok(harness2.includes("WM_NCCALCSIZE") && harness2.includes("ribbon-nc-top96"), "harness ribbon NC top inset scenario");
 assert.ok(harness2.includes("reject-once-recover") && harness2.includes("self-shift-recover"), "harness wrong-landing recovery");
 assert.ok(harness2.includes("race hammer") && harness2.includes("negative-target"), "harness race hammer + true negative target");
-assert.ok(harness2.includes("un-maximize does not steal focus") && harness2.includes("minimize/restore visible="), "harness focus/z-order + minimize fit");
+assert.ok(harness2.includes("reattach explicit fokus dikembalikan") && harness2.includes("minimize/restore visible="), "harness focus/z-order + minimize fit");
 console.log("v0.3.7 iterasi 2 veto tests OK");
 
 // v0.3.8 ribbon utuh + ikon Muse sidebar kiri + 6 skill .agents
@@ -822,18 +822,19 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   const openAt2 = wsN2.indexOf("pub async fn xl_excel_embed_open", reassertAt);
   const reassertSeg = wsN2.slice(reassertAt, openAt2);
   assert.ok(reassertAt > 0 && openAt2 > reassertAt
-    && reassertSeg.includes("if ($appState0 -ne -4143) { $excel.WindowState = -4143 }")
-    && reassertSeg.includes("if ($wbState0 -ne -4137) { $wb.Windows.Item(1).WindowState = -4137 }")
+    && !reassertSeg.includes("WindowState = -4143")
+    && !reassertSeg.includes("WindowState = -4137")
+    && reassertSeg.includes("windowStateDipaksa=tidak")
     && reassertSeg.includes("appWindowState=") && reassertSeg.includes("wbWindowState="),
-    "reassert WindowState app xlNormal + workbook xlMaximized + diag");
-  assert.ok(wsRs.includes("excel_com_ribbon_reassert(hwnd, &target_s, true)"),
-    "Reopen lewat reassert (WindowState ikut ter-reassert)");
+    "free-native: reassert/watchdog tidak paksa WindowState, hanya diag");
+  assert.ok(wsRs.includes("excel_com_ribbon_reassert(focus_hwnd, &target_s, true)"),
+    "reassert hanya sesudah target visible (post-glue)");
   // 3 Gate HideRibbon absent None jangan jadi h0.
-  assert.ok(glueRs.includes("hide_ribbon_gate_child_h")
+  assert.ok(glueRs.includes("hide_ribbon_gate")
     && glueRs.includes("hide_ribbon_gate_absent_is_minus_one_not_zero"),
-    "unit kunci gate absent = -1");
-  assert.ok(wsRs.includes("hide_ribbon_gate_child_h(embed_win::ribbon_health_of(expect_hwnd).1)"),
-    "reassert gate childH dari fungsi murni");
+    "unit kunci gate absent = -1, health Hilang saja");
+  assert.ok(wsRs.includes("hide_ribbon_gate(top, health)"),
+    "reassert gate childH/childVis dari fungsi murni");
   assert.ok(!wsN2.includes(".map(|(h, _, _)| h)\n        .unwrap_or(0)"),
     "absent tidak lagi unwrap_or(0) jadi h0");
   // 4 Harness dummy WS_POPUP varian glue/hide/fit/z-order.
@@ -894,7 +895,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // Veto korektor hang: steady-state nol sentuhan, token
 // bucket/circuit, COM single-flight, tanpa polling frontend.
 {
-  assert.ok(glueRs.includes("pub fn settled") && glueRs.includes("jangan sentuh Excel sama sekali"),
+  assert.ok(glueRs.includes("pub fn settled") && glueRs.includes("nol sentuhan rect/style/owner"),
     "monitor settled = nol SetWindowPos/ShowWindow/style/owner/COM");
   assert.ok(glueRs.includes("glue_retry_wait_ms") && glueRs.includes("glue_token_bucket_and_circuit_30s"),
     "token bucket 1/2dtk + circuit 30dtk sesudah 3 gagal");
@@ -904,7 +905,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && glueRs.includes("frameChanged=") && glueRs.includes("dialogModalExcel="),
     "counter churn per menit + dialog modal di diag");
   assert.ok(glueRs.includes("LOKANA_EXCEL_NO_OWNER") && glueRs.includes("ab_no_owner_keeps_max_min_box"),
-    "A/B ownership flag diag, default tidak berubah");
+    "env NO_OWNER kompatibel: free-native default, =0 fallback legacy");
   assert.ok(wsRs.includes("com_gate_acquire") && wsRs.includes("COM_TIMEOUT_MS: u64 = 20_000")
     && wsRs.includes("COM_WATCHDOG_TIMEOUT_MS: u64 = 8_000"),
     "COM single-flight global + timeout open 20dtk reassert 8dtk");
@@ -916,7 +917,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(js.includes("MutationObserver") && js.includes("xlEmbedSync(false)"),
     "sync modal event-driven MutationObserver");
   assert.ok(glueRs.includes("RIBBON_REASSERT_COOLDOWN_MS: u64 = 15_000"),
-    "watchdog cooldown >=15dtk, maks 2/open, show tidak reset");
+    "watchdog cooldown >=15dtk, maks 2/open, show reset budget+backoff");
   console.log("veto korektor hang tests OK");
 }
 
@@ -1679,7 +1680,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   const glueArmSlice = wsRs.slice(glueArmStart, glueArmEnd);
   const regAt = glueArmSlice.indexOf("registry_upsert(tab.clone(), hwnd_raw, orig, orig_ex)");
   const persistAt = glueArmSlice.indexOf("persist_tabs(&app)", regAt);
-  const glueAt = glueArmSlice.indexOf("embed_win::glue(excel, owner, rect, show, gen, true)");
+  const glueAt = glueArmSlice.indexOf("embed_win::glue(excel, owner, rect, show, gen, GlueIntent::Explicit)");
   const reassertAt = glueArmSlice.indexOf("excel_com_ribbon_reassert(focus_hwnd");
   const verifyAt = glueArmSlice.indexOf("Verifikasi jendela bertahan");
   assert.ok(regAt > 0 && persistAt > regAt && glueAt > persistAt
@@ -1801,4 +1802,43 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
       "veto2 V2: aktif sesi asli pulih sesudah terputus");
   }
   console.log("veto2 V2 restore behavior OK");
+}
+
+// Free-native ribbon architecture (belum terbukti PC):
+// tanpa owner transfer/strip default, rect intent-only,
+// detached user tidak dilawan, tab lama hide sesudah
+// target visible, reassert sesudah visible, wait Full.
+{
+  assert.ok(glueRs.includes("free_native_style") && glueRs.includes("free_native_from_env")
+    && glueRs.includes("owner_cleanup_once_free_native"),
+    "free-native default + owner lama dibersihkan sekali");
+  assert.ok(glueRs.includes("mode={}") && glueRs.includes("\"free-native\"") && glueRs.includes("ownerAktual=")
+    && glueRs.includes("ribbonHealthPost="),
+    "diag mode/owner aktual/health post");
+  assert.ok(glueRs.includes("select_top_mso") && glueRs.includes("top_mso_only_top_strip_not_status_bar")
+    && glueRs.includes("mso_wait_satisfied"),
+    "top strip saja bukan status bar, wait kriteria Full");
+  assert.ok(glueRs.includes("detached_decision") && glueRs.includes("user_detach_not_fought_reattach_explicit")
+    && glueRs.includes("raise_once_if_owner_foreground")
+    && glueRs.includes("raise_once_on_owner_focus_not_over_dialog")
+    && glueRs.includes("HWND_TOPMOST") && glueRs.includes("HWND_NOTOPMOST")
+    && glueRs.includes("z_above_owner") && glueRs.includes("below_owner")
+    && glueRs.includes("Fokus dikembalikan SEBELUM pulse-down"),
+    "detached tidak dilawan, raise topmost-pulse di bawah owner tanpa dialog");
+  assert.ok(wsRs.includes("prev_hide_hwnd") && wsRs.includes("Target visible terverifikasi")
+    && wsRs.includes("reassert sesudah visible"),
+    "tab lama hide + reassert hanya sesudah target visible");
+  assert.ok(wsRs.includes("msoPreHealth=") && wsRs.includes("msoWaitTimeout=")
+    && wsRs.includes("visibleSebelumOpen=$visSebelumOpen"),
+    "diag pre-health + visibleSebelumOpen aktual");
+  assert.ok(!wsRs.includes("visibleSebelumOpen=1"),
+    "visibleSebelumOpen tidak hardcode");
+  assert.ok(glueRs.includes("owner_ours_or_stale")
+    && glueRs.includes("maxbox sisa strip dipulihkan"),
+    "adopsi orphan: owner Lokana lama stale + box strip dipulihkan");
+  assert.ok(wsRs.includes("msoPostWaitMs=") && wsRs.includes("reassert=dilewati-ribbon-full"),
+    "switch tab tunggu Full sesudah visible sebelum reassert COM");
+  assert.ok(existsSync("docs/REVIEW-free-native-ribbon.md"),
+    "REVIEW free-native ada");
+  console.log("free-native ribbon tests OK");
 }

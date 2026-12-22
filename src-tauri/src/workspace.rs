@@ -21,12 +21,12 @@ use tauri::{AppHandle, Manager};
 
 use crate::embed_glue::{
     apply_hide, apply_resize, com_rpc_rejected, exit_restore_started,
-    hide_ribbon_gate_child_h, hung_circuit_open, mark_exit_restore_started,
+    hide_ribbon_gate, hung_circuit_open, mark_exit_restore_started,
     hung_recovery_decision, lock_recover, monitor_sleep_ms, monitor_spawn_decision, monitor_tick,
     oleacc_dll_name, ribbon_backoff_ms, ribbon_reassert_due, watchdog_probe_due,
     watchdog_should_stop,
     watchdog_stop_reason, watchdog_tick_decision, workbook_path_key, BoolGuard, EmbedRect,
-    EmbedState, HungRecovery, RibbonHealth, TickOutcome, WatchdogTick, WorkbookTab,
+    EmbedState, GlueIntent, HungRecovery, RibbonHealth, TickOutcome, WatchdogTick, WorkbookTab,
     WorkbookTabs, HUNG_RECOVERY_COOLDOWN_MS,
 };
 #[cfg(target_os = "windows")]
@@ -1265,7 +1265,8 @@ fn xl_excel_com_edit_sync(
             r#"
 $wb = $null; $alerts0 = $true; $wbSudahTerbuka = $false
 try {
-  if ($attach -eq 'new') { $excel.Visible = $true }
+  $visSebelumOpen = try { if ([bool]$excel.Visible) { 1 } else { 0 } } catch { '?' }
+if ($attach -eq 'new') { $excel.Visible = $true }
   $alerts0 = $excel.DisplayAlerts
   $markerHwnd = if ($attach -eq 'new') { [string]$excel.Hwnd } else { $env:LOKANA_XL_HWND }
   try { Set-Content -LiteralPath $env:LOKANA_COM_MARKER -Value ($markerHwnd + '|' + $(if ($alerts0) { '1' } else { '0' })) } catch {}
@@ -3115,7 +3116,7 @@ fn ribbon_watchdog_tick(excel_hwnd: isize) {
                 None // settled: nol sentuhan, diag lama tetap
             } else {
                 Some(embed_win::glue(
-                    snap.excel_hwnd, snap.owner_hwnd, snap.rect, show, snap.gen, false,
+                    snap.excel_hwnd, snap.owner_hwnd, snap.rect, show, snap.gen, GlueIntent::Monitor,
                 ))
             };
             // Diag watchdog (EnumWindows) + hide di LUAR
@@ -3321,7 +3322,7 @@ fn next_open_id() -> u64 {
 /// never modified or deleted by Lokana.
 #[cfg(target_os = "windows")]
 const RIBBON_PS: &str = r#"
-function Restore-LokanaRibbon($excel, $childH) {
+function Restore-LokanaRibbon($excel, $childH, $childVis) {
   $errs = @()
   $h0 = try { [int]$excel.CommandBars.Item('Ribbon').Height } catch { $errs += "height0:$($_.Exception.Message)"; '?' }
   $v0 = try { [bool]$excel.CommandBars.Item('Ribbon').Visible } catch { $errs += "visible0:$($_.Exception.Message)"; '?' }
@@ -3347,7 +3348,7 @@ function Restore-LokanaRibbon($excel, $childH) {
   # terukur h=0: ExecuteMso adalah toggle, toggle buta saat
   # child sehat/belum terukur bisa justru menyembunyikan
   # ribbon. $childH -1 = belum terukur (sebelum glue).
-  if ($hide0 -eq $true -and $childH -eq 0) { try { $excel.CommandBars.ExecuteMso('HideRibbon') } catch { $errs += "hideRibbonToggle:$($_.Exception.Message)" } }
+  if ($hide0 -eq $true -and ($childH -eq 0 -or $childVis -eq 0)) { try { $excel.CommandBars.ExecuteMso('HideRibbon') } catch { $errs += "hideRibbonToggle:$($_.Exception.Message)" } }
   if ($m0 -eq $true) { try { $excel.CommandBars.ExecuteMso('MinimizeRibbon') } catch { $errs += "unminimize:$($_.Exception.Message)" } }
   # Tanpa sleep settle (veto): re-probe langsung.
   $h1 = try { [int]$excel.CommandBars.Item('Ribbon').Height } catch { $errs += "height1:$($_.Exception.Message)"; '?' }
@@ -3356,7 +3357,7 @@ function Restore-LokanaRibbon($excel, $childH) {
   $hide1 = try { [bool]$excel.CommandBars.GetPressedMso('HideRibbon') } catch { $errs += "hideRibbon1:$($_.Exception.Message)"; '?' }
   $f1 = try { [bool]$excel.DisplayFullScreen } catch { $errs += "fs1:$($_.Exception.Message)"; '?' }
   $errText = (($errs -join '; ') -replace '[|\r\n]', ' ')
-  return ("ribbonHeight={0}->{1} ribbonVisible={2}->{3} ribbonMinimized={4}->{5} hideRibbon={6}->{7} hideRibbonGateChildH={8} fullscreen={9}->{10} showToolbarRet={11} settleMs=0 ribbonErr=[{12}]" -f $h0, $h1, $v0, $v1, $m0, $m1, $hide0, $hide1, $childH, $f0, $f1, $showRet, $errText)
+  return ("ribbonHeight={0}->{1} ribbonVisible={2}->{3} ribbonMinimized={4}->{5} hideRibbon={6}->{7} hideRibbonGateChildH={8} hideRibbonGateChildVis={13} fullscreen={9}->{10} showToolbarRet={11} settleMs=0 ribbonErr=[{12}]" -f $h0, $h1, $v0, $v1, $m0, $m1, $hide0, $hide1, $childH, $f0, $f1, $showRet, $errText, $childVis)
 }
 function Get-LokanaWorkbookDiag($excel, $wb) {
   # Diag workbook TARGET, bukan ActiveWorkbook: workbook
@@ -3487,14 +3488,21 @@ if ($wbWinHwndEarly -ne 0) {
 # sesudah ini mengenai ribbon workbook tab ini.
 try { $wb.Windows.Item(1).Activate() } catch {}
 try { $wb.Activate() } catch {}
-# v0.3.6: APPLICATION window xlNormal (SetWindowPos must stick),
-# WORKBOOK window xlMaximized so it fills the Excel frame.
-try { if ($excel.WindowState -ne -4143) { $excel.WindowState = -4143 } } catch {}
-try { if ($wb.Windows.Item(1).WindowState -ne -4137) { $wb.Windows.Item(1).WindowState = -4137 } } catch {}
+# Free-native WindowState MINIMAL saat open saja, dicatat:
+# hanya pulihkan minimized (xlMinimized -4140) ke xlNormal
+# supaya window bisa tampil; maximized/normal dibiarkan
+# apa adanya (position-sync glue yang mengatur rect,
+# maximize user = detached). TIDAK paksa xlMaximized
+# workbook / xlNormal app berulang.
+$appState0 = try { [int]$excel.WindowState } catch { '?' }
+$wbState0 = try { [int]$wb.Windows.Item(1).WindowState } catch { '?' }
+$windowStateDipaksa = 'tidak'
+try { if ($appState0 -eq -4140) { $excel.WindowState = -4143; $windowStateDipaksa = 'appMinimized->xlNormal' } } catch {}
+try { if ($wbState0 -eq -4140) { $wb.Windows.Item(1).WindowState = -4143; $windowStateDipaksa = "$windowStateDipaksa wbMinimized->xlNormal" } } catch {}
 # Ribbon restore UNGATED (veto v0.3.11), childH=-1 belum
 # terukur sebelum glue: HideRibbon tidak di-toggle di sini,
 # reassert pasca-glue yang mengukur child h=0 yang boleh.
-$ribbonDiag = Restore-LokanaRibbon $excel -1
+$ribbonDiag = Restore-LokanaRibbon $excel -1 -1
 $wbDiag = Get-LokanaWorkbookDiag $excel $wb
 $regDiag = Get-LokanaRibbonRegistry $excel
 $appState = try { $excel.WindowState } catch { '?' }
@@ -3506,7 +3514,7 @@ $wbState = try { $wb.Windows.Item(1).WindowState } catch { '?' }
 $wbWinHwnd = try { [int64]$wb.Windows.Item(1).Hwnd } catch { 0 }
 if ($wbWinHwnd -eq 0) { $wbWinHwnd = [int64]$excel.Hwnd }
 try { Set-Content -LiteralPath $env:LOKANA_COM_MARKER -Value ([string]$wbWinHwnd + '|' + $(if ($alerts0) { '1' } else { '0' }) + '|wb') } catch {}
-Write-Output ("{0}|{1}|appHwnd={2} wbWindowHwnd={0} attach={8} wbSudahTerbuka={9} appWindowState={3} wbWindowState={4} visibleSebelumOpen=1 {5} {6} {7}" -f $wbWinHwnd, $excel.Version, $excel.Hwnd, $appState, $wbState, $ribbonDiag, $wbDiag, $regDiag, $attach, $wbSudahTerbuka)
+Write-Output ("{0}|{1}|appHwnd={2} wbWindowHwnd={0} attach={8} wbSudahTerbuka={9} appWindowState={3} wbWindowState={4} visibleSebelumOpen=$visSebelumOpen appWindowStateSebelum=$appState0 wbWindowStateSebelum=$wbState0 windowStateDipaksa=[$windowStateDipaksa] {5} {6} {7}" -f $wbWinHwnd, $excel.Version, $excel.Hwnd, $appState, $wbState, $ribbonDiag, $wbDiag, $regDiag, $attach, $wbSudahTerbuka)
 "#
     );
     let envs = com_attach_envs(attach_hwnd, vec![(
@@ -3795,7 +3803,8 @@ fn excel_com_ribbon_reassert(expect_hwnd: isize, target_path: &str, activate: bo
     // terukur, BUKAN 0. unwrap_or(0) lama mengubah absent
     // jadi "terukur h=0" dan membuka gate toggle
     // HideRibbon — bertentangan desain childH=-1.
-    let child_h = hide_ribbon_gate_child_h(embed_win::ribbon_health_of(expect_hwnd).1);
+    let (health, top) = embed_win::ribbon_health_of(expect_hwnd);
+    let (child_h, child_vis) = hide_ribbon_gate(top, health);
     let body = r#"
 $wb = $null
 foreach ($cand in $excel.Workbooks) {
@@ -3810,27 +3819,21 @@ if ($env:LOKANA_XL_ACTIVATE -eq '1') {
   try { if ($null -ne $wb) { $wb.Windows.Item(1).Activate() } elseif ($null -ne $win) { $win.Activate() } } catch { $actErr = "windowActivate:$($_.Exception.Message)" }
   try { if ($null -ne $wb) { $wb.Activate() } } catch { $actErr = "$actErr wbActivate:$($_.Exception.Message)" }
 }
-# Korektor iterasi 2: WindowState di-reassert di SETIAP
-# reassert (Reopen file sama, Fresh pasca-glue, watchdog):
-# application xlNormal (-4143, SetWindowPos pane harus
-# menempel) + workbook target xlMaximized (-4137, mengisi
-# frame Excel). Fresh open memang memasangnya, tapi Reopen
-# lama hanya aktivasi + ribbon restore — state yang drift
-# (app maximized/minimized, workbook normal kecil di dalam
-# frame) tidak pernah dipulihkan pada jalur Reopen.
+# Free-native: WindowState TIDAK dipaksa di reassert/
+# watchdog (dulu xlNormal+xlMaximized tiap reassert =
+# deviasi layout berulang). Hanya dibaca untuk diag;
+# pemaksaan minimal hanya saat open (minimized saja).
 $stateErrs = @()
 $appState0 = try { [int]$excel.WindowState } catch { $stateErrs += "appState0:$($_.Exception.Message)"; '?' }
 $wbState0 = if ($null -ne $wb) { try { [int]$wb.Windows.Item(1).WindowState } catch { $stateErrs += "wbState0:$($_.Exception.Message)"; '?' } } else { 'target-tidak-ditemukan' }
-try { if ($appState0 -ne -4143) { $excel.WindowState = -4143 } } catch { $stateErrs += "appXlNormal:$($_.Exception.Message)" }
-if ($null -ne $wb) { try { if ($wbState0 -ne -4137) { $wb.Windows.Item(1).WindowState = -4137 } } catch { $stateErrs += "wbXlMaximized:$($_.Exception.Message)" } }
-$appState1 = try { [int]$excel.WindowState } catch { $stateErrs += "appState1:$($_.Exception.Message)"; '?' }
-$wbState1 = if ($null -ne $wb) { try { [int]$wb.Windows.Item(1).WindowState } catch { $stateErrs += "wbState1:$($_.Exception.Message)"; '?' } } else { 'target-tidak-ditemukan' }
+$appState1 = $appState0
+$wbState1 = $wbState0
 $stateErrText = (($stateErrs -join '; ') -replace '[|\r\n]', ' ')
 $actErr = ($actErr -replace '[|\r\n]', ' ')
-$ribbonDiag = Restore-LokanaRibbon $excel ([int]$env:LOKANA_XL_CHILD_H)
+$ribbonDiag = Restore-LokanaRibbon $excel ([int]$env:LOKANA_XL_CHILD_H) ([int]$env:LOKANA_XL_CHILD_VIS)
 $wbDiag = Get-LokanaWorkbookDiag $excel $wb
 $wbWinHwnd = if ($null -ne $wb) { try { [int64]$wb.Windows.Item(1).Hwnd } catch { 0 } } else { 0 }
-Write-Output ("attach={0} hwndCOM={1} hwndTertempel={2} wbWindowHwnd={3} excel7={4} activate={5} activateErr=[{6}] appWindowState={7}->{8} wbWindowState={9}->{10} windowStateErr=[{11}] {12} {13} attachErr=[{14}]" -f $attach, $hwndCOM, $env:LOKANA_XL_HWND, $wbWinHwnd, $env:LOKANA_XL_EXCEL7, $env:LOKANA_XL_ACTIVATE, $actErr, $appState0, $appState1, $wbState0, $wbState1, $stateErrText, $ribbonDiag, $wbDiag, $attachErr)
+Write-Output ("attach={0} hwndCOM={1} hwndTertempel={2} wbWindowHwnd={3} excel7={4} activate={5} activateErr=[{6}] appWindowState={7}->{8} wbWindowState={9}->{10} windowStateDipaksa=tidak windowStateErr=[{11}] {12} {13} attachErr=[{14}]" -f $attach, $hwndCOM, $env:LOKANA_XL_HWND, $wbWinHwnd, $env:LOKANA_XL_EXCEL7, $env:LOKANA_XL_ACTIVATE, $actErr, $appState0, $appState1, $wbState0, $wbState1, $stateErrText, $ribbonDiag, $wbDiag, $attachErr)
 "#;
     let script = format!("{}\n{}\n{}", RIBBON_PS, attach_ps(), body);
     // Watchdog/open reassert: timeout lebih pendek (8s)
@@ -3843,6 +3846,7 @@ Write-Output ("attach={0} hwndCOM={1} hwndTertempel={2} wbWindowHwnd={3} excel7=
             ("LOKANA_XL_EXCEL7", excel7.to_string()),
             ("LOKANA_XL_PATH", target_path.to_string()),
             ("LOKANA_XL_CHILD_H", child_h.to_string()),
+            ("LOKANA_XL_CHILD_VIS", child_vis.to_string()),
             ("LOKANA_XL_ACTIVATE", if activate { "1".into() } else { "0".into() }),
             ("LOKANA_OLEACC_DLL", oleacc_dll_file_name()),
             ("LOKANA_OLEACC_SRC", OLEACC_SRC.to_string()),
@@ -4157,7 +4161,7 @@ fn rollback_failed_open(
     persist_tabs(app);
     embed_win::reset_fight(excel);
     let show = visible && embed_win::owner_usable(owner);
-    let diag = embed_win::glue(excel, owner, rect, show, gen, true);
+    let diag = embed_win::glue(excel, owner, rect, show, gen, GlueIntent::Explicit);
     let mut guard = lock_recover(embed_state());
     if let Some(st) = guard.as_mut() {
         if st.excel_hwnd == excel && st.gen == gen {
@@ -4302,21 +4306,23 @@ fn xl_excel_embed_open_sync(
                 }
             }
         };
-        if hide_hwnd != 0 {
-            embed_win::show(hide_hwnd, false);
-        }
+        // Free-native multi-tab: tab lama TIDAK disembunyikan
+        // sebelum target visible terverifikasi (dulu SW_HIDE
+        // inactive sebelum COM = deviasi + pane kosong bila
+        // gagal). Hide tab lama sesudah verify di bawah.
+        let prev_hide_hwnd = hide_hwnd;
         // COM di luar lock; hide/resize/detach/close selama
         // COM memutasi placeholder dan menang di completion.
         // Reopen/switch tab TIDAK open ulang (copy kedua =
         // read-only); Fresh membuka workbook baru di instance
         // yang sama (SDI: window + ribbon sendiri per file).
         let com = match plan {
+            // Switch tab: reassert COM HANYA sesudah target
+            // visible terverifikasi (post-glue di bawah),
+            // bukan saat window target masih hidden.
             Plan::Reopen(hwnd) => Ok((
                 hwnd,
-                format!(
-                    "switch tab tanpa open ulang (window workbook persis) | {}",
-                    excel_com_ribbon_reassert(hwnd, &target_s, true)
-                ),
+                "switch tab tanpa open ulang (window workbook persis); reassert sesudah visible".to_string(),
             )),
             Plan::Fresh(_) => {
                 // Blocker 7+3: deteksi workbook yatim/existing
@@ -4334,19 +4340,15 @@ fn xl_excel_embed_open_sync(
                         "File sudah terbuka READ-ONLY di instance Excel lain (hwnd={hwnd}); tab read-only tidak ditempel. Tutup instance itu lalu coba lagi; tab lama dipulihkan."
                     )),
                     Ok(Some((hwnd, false, was_visible))) => {
-                        let (mso_h, waited) =
+                        // Adopsi: tunggu ribbon Full sebelum
+                        // glue; reassert COM sesudah visible.
+                        let (health, top, waited, timed_out) =
                             embed_win::wait_top_mso(hwnd, 2500);
                         Ok((
                             hwnd,
                             format!(
-                                "orphanAdopt=1 visibleSebelumAdopt={} msoWaitMs={waited} msoTopH={} | {}",
-                                was_visible as u8,
-                                mso_h
-                                    .map(|h| h.to_string())
-                                    .unwrap_or_else(|| "absent".into()),
-                                excel_com_ribbon_reassert(
-                                    hwnd, &target_s, true
-                                )
+                                "orphanAdopt=1 visibleSebelumAdopt={} msoWaitMs={waited} msoWaitTimeout={} msoPreHealth={health:?} msoPreTop={top:?}; reassert sesudah visible",
+                                was_visible as u8, timed_out as u8,
                             ),
                         ))
                     }
@@ -4355,15 +4357,13 @@ fn xl_excel_embed_open_sync(
                         com_attach_hwnd_any(),
                     )
                     .map(|(hwnd, diag)| {
-                        let (mso_h, waited) =
+                        let (health, top, waited, timed_out) =
                             embed_win::wait_top_mso(hwnd, 2500);
                         (
                             hwnd,
                             format!(
-                                "{diag} msoWaitMs={waited} msoTopH={}",
-                                mso_h
-                                    .map(|h| h.to_string())
-                                    .unwrap_or_else(|| "absent".into())
+                                "{diag} msoWaitMs={waited} msoWaitTimeout={} msoPreHealth={health:?} msoPreTop={top:?}",
+                                timed_out as u8,
                             ),
                         )
                     }),
@@ -4568,7 +4568,7 @@ fn xl_excel_embed_open_sync(
                     }
                 };
                 let show = visible && embed_win::owner_usable(owner);
-                let diag = embed_win::glue(excel, owner, rect, show, gen, true);
+                let diag = embed_win::glue(excel, owner, rect, show, gen, GlueIntent::Explicit);
                 let mut hide_hwnd = 0;
                 {
                     let mut guard = lock_recover(embed_state());
@@ -4605,10 +4605,40 @@ fn xl_excel_embed_open_sync(
         // ribbon workbook ini belum penuh (acceptance:
         // ribbon penuh terlihat+klikable di TIAP tab);
         // snapshot/glue di luar lock, cek intent lagi.
+        // Tunggu Full DULU sesudah target visible (switch:
+        // window baru saja di-show, layout docking belum
+        // tentu selesai): reassert COM di tengah layout
+        // adalah deviasi yang dihilangkan free-native.
+        // Timeout jujur di diag; reassert hanya bila
+        // sesudah tunggu ribbon tetap belum Full.
+        let post_wait = if focus_hwnd != 0 {
+            Some(embed_win::wait_top_mso(focus_hwnd, 1500))
+        } else {
+            None
+        };
+        if let Some((health, top, waited, timed_out)) = post_wait {
+            if health == RibbonHealth::Full && waited >= 100 {
+                let mut guard = lock_recover(embed_state());
+                if let Some(st) = guard.as_mut() {
+                    if st.open_id == open_id {
+                        st.com_diag = format!(
+                            "{} | msoPostWaitMs={waited} msoPostWaitTimeout={} msoPostHealth={health:?} msoPostTop={top:?} reassert=dilewati-ribbon-full",
+                            st.com_diag, timed_out as u8,
+                        );
+                        st.diag = format!("{}\nCOM: {}", st.diag, st.com_diag);
+                    }
+                }
+            }
+        }
         if focus_hwnd != 0
-            && embed_win::ribbon_health_of(focus_hwnd).0 != RibbonHealth::Full
+            && post_wait.map(|(health, _, _, _)| health) != Some(RibbonHealth::Full)
         {
-            let reassert = excel_com_ribbon_reassert(focus_hwnd, &target_s, true);
+            let (health, top, waited, timed_out) = post_wait.unwrap();
+            let reassert = format!(
+                "msoPostWaitMs={waited} msoPostWaitTimeout={} msoPostHealth={health:?} msoPostTop={top:?} | {}",
+                timed_out as u8,
+                excel_com_ribbon_reassert(focus_hwnd, &target_s, true),
+            );
             let snapshot = {
                 let guard = lock_recover(embed_state());
                 guard.as_ref()
@@ -4617,7 +4647,7 @@ fn xl_excel_embed_open_sync(
             };
             if let Some((excel, owner, rect, visible, gen)) = snapshot {
                 let show = visible && embed_win::owner_usable(owner);
-                let diag = embed_win::glue(excel, owner, rect, show, gen, true);
+                let diag = embed_win::glue(excel, owner, rect, show, gen, GlueIntent::Explicit);
                 let mut hide_hwnd = 0;
                 {
                     let mut guard = lock_recover(embed_state());
@@ -4663,7 +4693,7 @@ fn xl_excel_embed_open_sync(
                 break;
             }
             let show = visible && embed_win::owner_usable(owner);
-            let diag = embed_win::glue(excel, owner, rect, show, gen, true);
+            let diag = embed_win::glue(excel, owner, rect, show, gen, GlueIntent::Explicit);
             let mut guard = lock_recover(embed_state());
             if let Some(st) = guard.as_mut() {
                 if st.open_id == open_id && st.gen == gen {
@@ -4705,6 +4735,11 @@ fn xl_excel_embed_open_sync(
             rollback_failed_open(&app, open_id, prev_state.clone(), e);
             return Err(e.into());
         }
+        // Target visible terverifikasi: BARU sekarang tab
+        // lama disembunyikan (satu sentuhan SW_HIDE).
+        if prev_hide_hwnd != 0 && prev_hide_hwnd != hwnd_raw {
+            embed_win::show(prev_hide_hwnd, false);
+        }
         // Reset watchdog Fresh + Reopen; monitor registry
         // menolak spawn ganda per hwnd (Reopen memakai
         // monitor lama, atau spawn bila sudah mati).
@@ -4739,7 +4774,7 @@ fn xl_excel_embed_open_sync(
             }
         }
         audit(&app, &ws.name, "excel_embed_open", &rel,
-              "Microsoft Excel asli ditempel di pane tengah Lokana (owned window frame utuh + COM)");
+              "Microsoft Excel asli ditempel di pane tengah Lokana (free-native tanpa owner/strip + COM)");
         Ok(embed_status_of(&lock_recover(embed_state()).clone()))
     }
 }
