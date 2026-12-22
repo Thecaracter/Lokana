@@ -76,6 +76,12 @@ static MSO_HWND: std::sync::atomic::AtomicIsize =
 static COLLAPSED_CAPTION: AtomicBool = AtomicBool::new(false);
 static COLLAPSED_HIDE: AtomicBool = AtomicBool::new(false);
 static WAS_SW_HIDDEN: AtomicBool = AtomicBool::new(false);
+static MODEL_LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
+fn model_log(msg: String) {
+    if let Ok(mut log) = MODEL_LOG.lock() {
+        if log.len() < 40 { log.push(msg); }
+    }
+}
 fn apply_mso_model() {
     let mso = MSO_HWND.load(Ordering::SeqCst);
     if mso == 0 {
@@ -114,12 +120,17 @@ unsafe fn set_long_harness(hwnd: HWND, idx: WINDOW_LONG_PTR_INDEX, val: isize) {
 
 fn write_stats() {
     if let Some(path) = STATS_FILE.get() {
+        let log = MODEL_LOG.lock().map(|l| l.join(" | ")).unwrap_or_default();
         let _ = std::fs::write(
             path,
             format!(
-                "poschanged={} stylechanged={}",
+                "poschanged={} stylechanged={} collapsedCaption={} collapsedHide={} wasSwHidden={} modelLog=[{}]",
                 POS_CHANGED.load(Ordering::SeqCst),
-                STYLE_CHANGED.load(Ordering::SeqCst)
+                STYLE_CHANGED.load(Ordering::SeqCst),
+                COLLAPSED_CAPTION.load(Ordering::SeqCst),
+                COLLAPSED_HIDE.load(Ordering::SeqCst),
+                WAS_SW_HIDDEN.load(Ordering::SeqCst),
+                log
             ),
         );
     }
@@ -179,6 +190,7 @@ unsafe extern "system" fn dummy_proc(
             // caption dipulihkan glue = host pulih (kecuali
             // skenario B sudah mengunci kolaps).
             let style = embed_win::style(hwnd.0 as isize) as u32;
+            model_log(format!("stylechanged w={} style={style:#x}", wparam.0));
             COLLAPSED_CAPTION.store(style & WS_CAPTION.0 == 0, Ordering::SeqCst);
             apply_mso_model();
         }
@@ -189,6 +201,7 @@ unsafe extern "system" fn dummy_proc(
             // window lain (termasuk recalculation SetParent),
             // BUKAN SW_HIDE XLMAIN, jadi tidak dihitung.
             // Move-hide tidak mengirim WM_SHOWWINDOW false.
+            model_log(format!("showwindow w={} l={}", wparam.0, lparam.0));
             if wparam.0 == 0 && lparam.0 == 0 {
                 WAS_SW_HIDDEN.store(true, Ordering::SeqCst);
             } else if wparam.0 != 0 && lparam.0 == 0
@@ -735,6 +748,9 @@ fn embed_glue_harness_windows() {
     );
     move_owner(owner, 60, 40, 1400, 900);
     let diag = settle(owner, dummy, make_rect(owner, 1.0, 0.0), "panel-closed s1.0");
+    let _ = child_stats(dummy, &stats_file.to_string_lossy());
+    println!("HARNESS model stats: {}",
+        std::fs::read_to_string(&stats_file).unwrap_or_default());
     println!("HARNESS-DIAG\n{diag}");
     // Frame native persis: caption/thickframe/sysmenu/popup/
     // APPWINDOW/max/min box tidak disentuh (free-native).
