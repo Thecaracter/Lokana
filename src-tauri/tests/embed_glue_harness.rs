@@ -445,6 +445,7 @@ fn make_rect(owner: HWND, scale: f64, drawer_w: f64) -> EmbedRect {
         drawer_w,
         hide_sidebar: false,
         hide_header: false,
+        tab_h: 0.0,
     }
 }
 

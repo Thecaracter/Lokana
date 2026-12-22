@@ -444,7 +444,7 @@ console.log("v0.3.3 Muse/API Key switch tests OK");
 assert.ok(wsRs.includes("$excel.WindowState = -4143"), "application xlNormal, workbook fills frame");
 assert.ok(glueRs.includes("WS_MAXIMIZE.0") && glueRs.includes("IsZoomed") && glueRs.includes("SW_RESTORE"), "glue un-maximizes Excel");
 assert.ok(glueRs.includes("same_rect") && glueRs.includes("fight_gate") && glueRs.includes("FightDecision::Settled"), "monitor does not churn frame/rect every tick");
-assert.ok(js.includes("return { x: panel.left, y: panel.top, w, h"), "Excel rect top-aligns to pane, ribbon at pane top");
+assert.ok(js.includes("return { x: panel.left, y: panel.top + tab_h, w, h"), "Excel rect di bawah tab bar workbook, ribbon utuh di pane");
 assert.ok(js.includes("[200, 600]"), "re-glue after login dialog closes and layout settles");
 assert.ok(!html.includes("Excel asli") && !js.includes("Excel asli"), "no Excel asli text label in chrome");
 assert.ok(!html.includes('<span class="svcName">Excel</span>'), "sidebar Excel is icon only");
@@ -455,7 +455,7 @@ console.log("v0.3.4 ribbon top-align + icon-only tests OK");
 
 // v0.3.5 Excel fills the whole pane: no right/bottom dark gap
 assert.ok(js.includes("let w = window.innerWidth - panel.left"), "Excel width to window edge, not drawer-shrunk pane");
-assert.ok(js.includes("const h = window.innerHeight - panel.top"), "Excel height to window bottom");
+assert.ok(js.includes("const h = window.innerHeight - panel.top - tab_h"), "Excel height to window bottom minus tab bar");
 assert.ok(js.includes("vw: window.innerWidth, vh: window.innerHeight"), "viewport sent for backend DPI mapping");
 assert.ok(css.includes("body.drawerOccupied .excelMain{right:0}"), "drawer strip does not shrink Excel pane");
 assert.ok(glueRs.includes("GetClientRect") && glueRs.includes("rect.vw") && glueRs.includes("rect.vh"), "backend maps CSS to physical from client area");
@@ -519,7 +519,7 @@ assert.ok(!js.includes("xlEmbedQueuedForce"), "B2 queued force is last value, no
 assert.ok(js.includes("forceHide = !!forceHide; // last value wins"), "B2 last queued force wins");
 assert.ok(wsRs.includes("opening: true, open_id") && glueRs.includes("hide selama Excel dibuka"), "B1 placeholder state before COM, hide during open wins");
 assert.ok(wsRs.includes("excel_com_open") && wsRs.includes("reassert"), "B7 reopen reasserts WindowState via COM");
-assert.ok(wsRs.includes("prev_orig_style") && wsRs.includes("embed_win::restore(prev_hwnd"), "B8 yatim ganti-file restored before WM_CLOSE, orig_style carried");
+assert.ok(wsRs.includes("embed_win::show(hide_hwnd, false)") && wsRs.includes("registry_upsert(tab.clone()"), "multi-workbook: ganti file menyembunyikan tab lama, tidak menutupnya");
 assert.ok(js.includes("xlPanelMaxW") && js.includes("Math.min(640"), "drag panel clamp 640 consistent restore/resize");
 assert.ok(!css.includes(".drawer{width:min(360px,calc(100vw - 92px))}"), "cascade .drawer 360px <=900px removed");
 assert.ok(js.includes("closing panel still occupies the strip"), "panel closing 110ms strip handled");
@@ -757,10 +757,10 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "diag FullName/WriteReserved/owner ~$/Zone");
   assert.ok(!wsRs.includes("$excel.ActiveWorkbook.ReadOnly"),
     "diag bukan ActiveWorkbook");
-  assert.ok(wsRs.includes("reopen tanpa open ulang (instance persis)"),
-    "Reopen tidak open ulang instance kedua");
-  assert.ok(wsRs.includes("tungguLockLepasMs="),
-    "ganti file tunggu lock lepas");
+  assert.ok(wsRs.includes("switch tab tanpa open ulang (window workbook persis)"),
+    "switch tab tidak open ulang instance kedua");
+  assert.ok(wsRs.includes("tab lama disembunyikan") || wsRs.includes("Window tab lama disembunyikan"),
+    "ganti file = tab lama disembunyikan, bukan ditutup/tunggu lock");
   assert.ok(js.includes("xlEmbedOpenKey") && js.includes("if (!manual && window.__xlEmbedded"),
     "dedupe xlEmbedOpen ganda di JS");
   assert.ok(wsRs.includes('s.com_diag.contains("wbReadOnly=True")'),
@@ -777,9 +777,9 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(!glueRs.includes("cur_ex & !ex_strip"),
     "APPWINDOW tidak di-strip lagi");
   const wsN = wsRs.replace(/\r\n/g, "\n"); // checkout Windows CRLF
-  const visAt = wsN.indexOf("$excel.Visible = $true\ntry { $excel.Interactive");
-  const openAt = wsN.indexOf("$wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH, 0, $false, 5, '', '', $true)\n} finally {");
-  assert.ok(visAt > 0 && openAt > visAt, "Visible sebelum Workbooks.Open (embed)");
+  const visAt = wsN.lastIndexOf("if ($attach -eq 'new') { $excel.Visible = $true }\ntry { $excel.Interactive");
+  const openAt = wsN.lastIndexOf("if ($null -eq $wb) { $wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH, 0, $false, 5, '', '', $true) }");
+  assert.ok(visAt > 0 && openAt > visAt, "Visible sebelum Workbooks.Open instance baru; instance existing tidak di-Visible paksa");
   assert.ok(wsRs.includes("wait_top_mso") && wsRs.includes("msoWaitMs="),
     "tunggu MsoCommandBar terukur sebelum glue");
   assert.ok(wsRs.includes("hideRibbonGateChildH=") && wsRs.includes("$childH -eq 0"),
@@ -1526,4 +1526,279 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(libRs.includes("forget_destroyed_webview_clears_every_slot"),
     "unit test Rust forget_destroyed_webview ada");
   console.log("rekonsiliasi impor split + idle reaper tests OK");
+}
+
+// ---- Multi-workbook tabs + ribbon per workbook ----
+{
+  assert.ok(html.includes('id="xlTabBar"') && html.includes('id="xlTabs"') && html.includes('id="xlTabAddBtn"'),
+    "tab bar workbook terlihat di area Excel");
+  assert.ok(html.indexOf('id="xlTabBar"') < html.indexOf('id="xlExcelHost"'),
+    "tab bar di atas host Excel");
+  assert.ok(html.includes('id="xlCloseTabPanel"') && html.includes('id="xlCloseTabSave"')
+    && html.includes('id="xlCloseTabDiscard"') && html.includes('id="xlCloseTabCancel"'),
+    "dialog tutup tab Simpan/Buang/Batal");
+  assert.ok(css.includes(".xlTabBar{flex:none;height:40px") && css.includes("overflow-x:auto"),
+    "tab bar 40px tetap, overflow scroll horizontal");
+  assert.ok(css.includes('.xlTab[aria-selected="true"]'), "tab aktif jelas");
+  assert.ok(js.includes("const XL_TAB_H = 40") && js.includes("tab_h"),
+    "rect embed membawa tab_h, pane Excel di bawah tab bar");
+  assert.ok(js.includes('invoke("xl_workbook_tabs")') && js.includes('invoke("xl_workbook_activate"')
+    && js.includes('invoke("xl_workbook_close"'), "UI tab terhubung command backend");
+  assert.ok(js.includes("xlTabsRestore") && js.includes("workbook dibuka sebagai tab"),
+    "restore sesi + multi-pick jadi banyak tab");
+  assert.ok(glueRs.includes("pub tab_h: f64") && glueRs.includes("workbook_tabs_dedupe_same_file")
+    && glueRs.includes("tab_bar_shifts_excel_pane_down_ribbon_stays_inside"),
+    "geometry tab_h + logika tab murni teruji");
+  assert.ok(wsRs.includes("excel-workbook-tabs.json") && wsRs.includes("ensure_tabs_session_loaded"),
+    "sesi tab persisten + restore");
+  assert.ok(wsRs.includes("$wb.Windows.Item(1).Hwnd") && wsRs.includes("wbWindowHwnd"),
+    "HWND per window workbook SDI, bukan Application.Hwnd");
+  assert.ok(wsRs.includes("instanceBenar") && wsRs.includes("$winHwnds -contains"),
+    "reassert menerima instance SDI multi-window yang benar");
+  assert.ok(wsRs.includes("$wb.Saved") && wsRs.includes("$wb.Close($env:LOKANA_XL_CLOSE_MODE -eq 'save')"),
+    "tutup tab cek Saved + Close SaveChanges");
+  assert.ok(wsRs.includes("needs_confirm") && wsRs.includes("switch tab tanpa open ulang"),
+    "konfirmasi unsaved + dedupe switch tanpa open ulang");
+  assert.ok(!wsRs.includes("restore/close jendela lama"),
+    "buka file lain tidak lagi menutup workbook lama");
+  assert.ok(wsRs.includes("keepWb") && wsRs.includes("wbSudahTerbuka"),
+    "COM edit/action tidak menutup workbook tab / Quit instance berisi tab lain");
+  console.log("multi-workbook tabs tests OK");
+}
+
+// ---- Veto PR #27: 7 blocker regresi ----
+{
+  const libRs2 = readFileSync("src-tauri/src/lib.rs", "utf8");
+  // 1 Fresh gagal: rollback tab lama + UI pulih, klik aktif retry.
+  assert.ok(wsRs.includes("rollback_failed_open") && wsRs.includes("prev_snapshot"),
+    "blocker1: snapshot tab lama + rollback semua error Fresh");
+  assert.ok(wsRs.includes("candidates.first()") && wsRs.includes("Tab tetangga belum bisa dibuka"),
+    "blocker1: tutup-tetangga gagal mencoba kandidat berikut");
+  assert.ok(js.includes("xlTabsRecoverUi") && js.includes("!tab.active || !window.__xlEmbedded"),
+    "blocker1: UI pulih dari state backend, klik tab aktif bukan no-op");
+  // 2 Detach simpan HWND.
+  assert.ok(wsRs.includes("detached: bool") && wsRs.includes("detach_all_windows")
+    && !wsRs.includes("registry_set_hwnd(&open_wb.tab.path, 0)"),
+    "blocker2: detach menyimpan HWND, re-glue/close COM window sama");
+  assert.ok(wsRs.includes("detached_tab_action") && js.includes("tab.detached"),
+    "blocker2: rencana detached teruji + label lepas di tab");
+  // 3 Satu instance SDI nyata.
+  assert.ok(wsRs.includes("com_excel_acquire_ps") && wsRs.includes("fresh_attach_target")
+    && wsRs.includes("wbSudahTerbuka = $true; break"),
+    "blocker3: Fresh/edit/action attach instance existing, keepWb hidup");
+  assert.equal((wsRs.match(/New-Object -ComObject Excel\.Application/g) || []).length, 1,
+    "blocker3: New-Object hanya di acquire instance pertama");
+  assert.ok(wsRs.includes("$keepInstance") && wsRs.includes("($attach -ne 'new')"),
+    "blocker3: instance existing tidak pernah di-Quit");
+  // 4 Timeout close tanpa orphan cleanup, hidden unsaved aman.
+  assert.ok(wsRs.includes("excel_com_powershell_attached") && wsRs.includes("orphan_timeout_action")
+    && wsRs.includes("OrphanTimeoutAction::ShowHidden"),
+    "blocker4: close varian attached, hidden unsaved ditampilkan bukan WM_CLOSE");
+  assert.ok(wsRs.includes("displayAlertsDipulihkan=") && wsRs.includes("attach=nativeOM"),
+    "blocker4: DisplayAlerts dipulihkan ke instance persis nativeOM");
+  // 5 Multi-pick/drop serial.
+  assert.ok(js.includes("xlEnqueueOpen") && js.includes("await xlOpenFileNow")
+    && js.includes("await xlAddPickedNow(item)"),
+    "blocker5: antrean serial await, semua file jadi tab deterministik");
+  assert.ok(!js.includes("150 && xlEmbedBusy"),
+    "blocker5: polling xlEmbedBusy balapan dibuang");
+  // 6 Tetangga kanan/kiri.
+  assert.ok(glueRs.includes("neighbour_candidates")
+    && glueRs.includes("workbook_tabs_neighbour_right_then_left_skip_missing"),
+    "blocker6: tetangga kanan lalu kiri, file hilang dilewati");
+  assert.ok(js.includes("st.tabs.find(t => t.active && t.exists)"),
+    "blocker6: workbook ditutup dari Excel mengaktifkan tetangga, bukan tab pertama");
+  // 7 Exit/crash.
+  assert.ok(wsRs.includes("restore_workbook_windows_on_exit")
+    && libRs2.includes("workspace::restore_workbook_windows_on_exit(app)"),
+    "blocker7: exit normal memulihkan window tab");
+  assert.ok(wsRs.includes("excel_com_probe_workbook") && wsRs.includes("orphanAdopt=1")
+    && glueRs.includes("excel_main_windows"),
+    "blocker7: restore deteksi yatim XLMAIN/nativeOM sebelum glue, adopsi bukan read-only");
+  assert.ok(wsRs.includes("veto_pr27_blocker_decisions"),
+    "regresi murni tiap blocker teruji di Rust");
+  console.log("veto PR27 7-blocker tests OK");
+}
+
+// ---- Veto2 PR #27: V1 marker/error, V2 restore atomik, V3 exit glue/verify ----
+{
+  // V1: marker HWND workbook segera sesudah Open lolos
+  // read-only, sebelum Activate/ribbon/diag.
+  const openStart = wsRs.indexOf("fn excel_com_open(");
+  const openEnd = wsRs.indexOf("fn excel_com_ribbon_reassert", openStart);
+  assert.ok(openStart > 0 && openEnd > openStart, "veto2 V1: slice excel_com_open ditemukan");
+  const openSlice = wsRs.slice(openStart, openEnd);
+  const wbOpenAt = openSlice.indexOf("$excel.Workbooks.Open($env:LOKANA_XL_PATH");
+  const earlyMarkerAt = openSlice.indexOf("$wbWinHwndEarly");
+  const activateAt = openSlice.indexOf("$wb.Windows.Item(1).Activate()");
+  const ribbonAt = openSlice.indexOf("Restore-LokanaRibbon $excel");
+  assert.ok(wbOpenAt > 0 && earlyMarkerAt > wbOpenAt && activateAt > earlyMarkerAt && ribbonAt > earlyMarkerAt,
+    "veto2 V1: marker workbook sesudah Open, sebelum Activate/ribbon");
+  assert.ok(openSlice.includes("+ '|wb')") && wsRs.includes("parse_com_marker_workbook")
+    && wsRs.includes("com_error_workbook_hwnd") && wsRs.includes("lokanaWbHwnd="),
+    "veto2 V1: marker |wb dipropagasikan lewat token error");
+  assert.ok(wsRs.includes("cleanup.close_orphan = false"),
+    "veto2 V1: window workbook hidup tidak di-orphan-close cleanup");
+  // V1: registrasi jalur error SEBELUM rollback tab lama,
+  // probe fallback bila marker tidak sampai.
+  const errStart = wsRs.indexOf("let (hwnd_raw, com_diag) = match com");
+  const errEnd = wsRs.indexOf("if !embed_win::alive(hwnd_raw)", errStart);
+  assert.ok(errStart > 0 && errEnd > errStart, "veto2 V1: slice jalur error open ditemukan");
+  const errSlice = wsRs.slice(errStart, errEnd);
+  assert.ok(errSlice.indexOf("register_error_workbook(") > 0
+    && errSlice.indexOf("register_error_workbook(") < errSlice.indexOf("rollback_failed_open("),
+    "veto2 V1: window hidup terdaftar tab sebelum rollback");
+  assert.ok(errSlice.includes("excel_com_probe_workbook(&target_s)")
+    && errSlice.includes("lokanaFreshOpenError=1"),
+    "veto2 V1: probe+register fallback jalur error Fresh");
+  assert.ok(wsRs.includes("veto2_marker_error_registration_decisions"),
+    "veto2 V1: regresi parse marker/error-registration nyata di Rust");
+  // V2: restore satu job antrean, *Now langsung, flag
+  // hanya bila tuntas, resume show berikut.
+  const restoreStart = js.indexOf("function xlTabsRestore()");
+  const restoreEnd = js.indexOf('el("xlEmbedBtn")', restoreStart);
+  assert.ok(restoreStart > 0 && restoreEnd > restoreStart, "veto2 V2: slice xlTabsRestore ditemukan");
+  const restoreSlice = js.slice(restoreStart, restoreEnd);
+  assert.ok(restoreSlice.includes("xlEnqueueOpen(() => xlTabsRestoreNow())")
+    && restoreSlice.includes("await xlTabActivateNow(tab)")
+    && !restoreSlice.includes("await xlTabActivate(tab)"),
+    "veto2 V2: restore atomik satu job, anti-deadlock *Now langsung");
+  assert.ok(restoreSlice.includes("xlTabsRestoreJob")
+    && /if \(complete\) \{\s+xlTabsRestored = true;/.test(restoreSlice)
+    && !/xlTabsRestored = true;\s+let st/.test(restoreSlice),
+    "veto2 V2: flag restored hanya bila tuntas, job dedupe");
+  assert.ok(restoreSlice.includes("existing.filter(t => !t.open && t.path !== xlTabsRestoreTargetPath)")
+    && restoreSlice.includes("finExisting.every(t => t.open)"),
+    "veto2 V2: resume hanya tab belum terbuka, tuntas terverifikasi backend");
+  // V3: registry+persist completion sebelum glue/
+  // reassert/verify; exit flag sebelum detach; glue
+  // cek flag di dalam serializer.
+  const glueArmStart = wsRs.indexOf("Completion::Glue {");
+  const glueArmEnd = wsRs.indexOf("ribbon_watchdog_reset()", glueArmStart);
+  assert.ok(glueArmStart > 0 && glueArmEnd > glueArmStart, "veto2 V3: slice completion glue ditemukan");
+  const glueArmSlice = wsRs.slice(glueArmStart, glueArmEnd);
+  const regAt = glueArmSlice.indexOf("registry_upsert(tab.clone(), hwnd_raw, orig, orig_ex)");
+  const persistAt = glueArmSlice.indexOf("persist_tabs(&app)", regAt);
+  const glueAt = glueArmSlice.indexOf("embed_win::glue(excel, owner, rect, show, gen, true)");
+  const reassertAt = glueArmSlice.indexOf("excel_com_ribbon_reassert(focus_hwnd");
+  const verifyAt = glueArmSlice.indexOf("Verifikasi jendela bertahan");
+  assert.ok(regAt > 0 && persistAt > regAt && glueAt > persistAt
+    && reassertAt > glueAt && verifyAt > reassertAt,
+    "veto2 V3: registry+persist sebelum glue/reassert/verify");
+  assert.ok(glueArmSlice.includes("completion_cancel_status("),
+    "veto2 V3: cancel/exit fase glue-verify ditangani completion");
+  const exitStart = wsRs.indexOf("pub fn restore_workbook_windows_on_exit");
+  const exitEnd = wsRs.indexOf("pub async fn xl_excel_embed_close", exitStart);
+  assert.ok(exitStart > 0 && exitEnd > exitStart, "veto2 V3: slice exit ditemukan");
+  const exitSlice = wsRs.slice(exitStart, exitEnd);
+  assert.ok(exitSlice.indexOf("mark_exit_restore_started()") > 0
+    && exitSlice.indexOf("mark_exit_restore_started()") < exitSlice.indexOf("detach_all_windows"),
+    "veto2 V3: flag exit ditandai sebelum detach/restore");
+  const glueFnStart = glueRs.indexOf("pub fn glue(");
+  const glueFnSlice = glueRs.slice(glueFnStart, glueFnStart + 1600);
+  assert.ok(glueFnSlice.indexOf("lock_serializer()") > 0
+    && glueFnSlice.indexOf("glue_allowed_during_exit") > glueFnSlice.indexOf("lock_serializer()"),
+    "veto2 V3: glue cek flag exit di dalam serializer restore");
+  console.log("veto2 PR27 V1/V2/V3 tests OK");
+}
+
+// Veto2 V2 perilaku sungguhan: eval slice produksi
+// xlEnqueueOpen + xlTabsRestore dengan backend stub.
+{
+  const queueStart = js.indexOf("let xlOpenChain");
+  const queueEnd = js.indexOf("function xlOpenFile(", queueStart);
+  const restoreStart = js.indexOf("let xlTabsRestoreJob");
+  const restoreEnd = js.indexOf('el("xlEmbedBtn")', restoreStart);
+  assert.ok(queueStart > 0 && queueEnd > queueStart
+    && restoreStart > 0 && restoreEnd > restoreStart,
+    "veto2 V2 behavior: slice antrean+restore ditemukan");
+  const slice = js.slice(queueStart, queueEnd) + "\n" + js.slice(restoreStart, restoreEnd);
+  const makeRestore = (tabs, opts = {}) => {
+    const order = [];
+    const backend = { tabs, embedded: false };
+    const failOnce = new Set(opts.failOnce || []);
+    let api;
+    const factory = new Function(
+      "invoke", "xlTabsRender", "xlTabsRefresh", "xlEmbedSync", "xlTabActivateNow",
+      "let xlTabsRestored = false; let xlTabsRestoreTargetPath = null; let excelMainOpen = true;\n" + slice
+        + "\nreturn { xlTabsRestore, xlEnqueueOpen,"
+        + " get restored() { return xlTabsRestored; },"
+        + " setOpen(v) { excelMainOpen = v; } };"
+    );
+    api = factory(
+      async (cmd) => {
+        assert.equal(cmd, "xl_workbook_tabs");
+        return { tabs: backend.tabs.map(t => ({ ...t })), embedded: backend.embedded };
+      },
+      () => {},
+      async () => {},
+      () => {},
+      async (tab) => {
+        order.push(tab.path);
+        await new Promise(r => setTimeout(r, 5));
+        if (failOnce.has(tab.path)) { failOnce.delete(tab.path); return false; }
+        const real = backend.tabs.find(t => t.path === tab.path);
+        if (real) {
+          real.open = true;
+          backend.tabs.forEach(t => { t.active = t.path === tab.path; });
+          backend.embedded = true;
+        }
+        if (opts.closeAfter === tab.path) api.setOpen(false);
+        return true;
+      }
+    );
+    return { api, order, backend };
+  };
+  const tab = (path, active) => ({ path, exists: true, open: false, active, detached: false });
+  // Atomik: pick user yang masuk sesudah show antre di
+  // belakang SELURUH restore, aktif akhir = pick.
+  {
+    const { api, order, backend } = makeRestore([tab("A", false), tab("B", true), tab("P", false)]);
+    backend.tabs[2].open = true;
+    const restore = api.xlTabsRestore();
+    const pick = api.xlEnqueueOpen(async () => {
+      order.push("pick");
+      backend.tabs.forEach(t => { t.active = t.path === "P"; });
+    });
+    await Promise.all([restore, pick]);
+    assert.deepEqual(order, ["A", "B", "pick"],
+      "veto2 V2: pick tidak menyela restore atomik");
+    assert.equal(backend.tabs.find(t => t.active).path, "P",
+      "veto2 V2: aktif akhir pilihan user");
+    assert.equal(api.restored, true, "veto2 V2: restored sesudah tuntas");
+  }
+  // Gagal satu tab: flag tidak diset, aktif sesi tetap
+  // akhir, show berikut resume tab gagal + aktif terakhir.
+  {
+    const { api, order, backend } = makeRestore(
+      [tab("A", false), tab("B", true)], { failOnce: ["A"] });
+    await api.xlTabsRestore();
+    assert.deepEqual(order, ["A", "B"], "veto2 V2: aktif sesi terakhir walau tab lain gagal");
+    assert.equal(api.restored, false, "veto2 V2: gagal = flag restored tidak diset");
+    assert.equal(backend.tabs.find(t => t.active).path, "B");
+    order.length = 0;
+    await api.xlTabsRestore();
+    assert.deepEqual(order, ["A", "B"],
+      "veto2 V2: resume membuka tab gagal lalu aktif sesi terakhir lagi");
+    assert.equal(api.restored, true, "veto2 V2: resume tuntas = restored");
+    assert.equal(backend.tabs.find(t => t.active).path, "B",
+      "veto2 V2: aktif akhir sesi sesudah resume");
+  }
+  // Terputus panel ditutup di tengah: resume show berikut
+  // hanya tab yang belum terbuka.
+  {
+    const { api, order, backend } = makeRestore(
+      [tab("A", false), tab("B", true)], { closeAfter: "A" });
+    await api.xlTabsRestore();
+    assert.deepEqual(order, ["A"], "veto2 V2: terputus berhenti sebelum tab berikut");
+    assert.equal(api.restored, false, "veto2 V2: terputus = belum restored");
+    api.setOpen(true);
+    order.length = 0;
+    await api.xlTabsRestore();
+    assert.deepEqual(order, ["B"], "veto2 V2: resume hanya tab belum terbuka");
+    assert.equal(api.restored, true);
+    assert.equal(backend.tabs.find(t => t.active).path, "B",
+      "veto2 V2: aktif sesi asli pulih sesudah terputus");
+  }
+  console.log("veto2 V2 restore behavior OK");
 }

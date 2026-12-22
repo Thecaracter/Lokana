@@ -619,9 +619,14 @@
 
 
   <main id="excelPanel" class="excelMain xlDesktop xlSimple" aria-label="Excel" hidden>
-    <button type="button" id="xlOpenFileBtn" class="xlOpenFileBtn" aria-haspopup="dialog" aria-expanded="false" title="Buka file Excel">＋ Buka file</button>
-    <button type="button" id="xlCopilotBtn" class="xlCopilotToggle" title="Buka/tutup AI controller Muse">Muse</button>
-    <button type="button" id="xlFocusBtn" class="xlFocusToggle" aria-pressed="false" title="Mode Fokus (Ctrl+Shift+M, Esc untuk keluar)">⛶</button>
+    <div id="xlTabBar" class="xlTabBar" aria-label="Workbook Excel terbuka">
+      <div id="xlTabs" class="xlTabs" role="tablist" aria-label="Tab workbook"></div>
+      <button type="button" id="xlTabAddBtn" class="xlTabAddBtn" title="Buka workbook lain" aria-label="Buka workbook lain">＋</button>
+      <span class="xlTabBarSpacer"></span>
+      <button type="button" id="xlOpenFileBtn" class="xlOpenFileBtn" aria-haspopup="dialog" aria-expanded="false" title="Buka file Excel">＋ Buka file</button>
+      <button type="button" id="xlCopilotBtn" class="xlCopilotToggle" title="Buka/tutup AI controller Muse">Muse</button>
+      <button type="button" id="xlFocusBtn" class="xlFocusToggle" aria-pressed="false" title="Mode Fokus (Ctrl+Shift+M, Esc untuk keluar)">⛶</button>
+    </div>
     <div class="excelBody xlSimpleBody">
       <div class="xlFilePopup" id="xlFilePopup" role="dialog" aria-label="Buka file Excel" hidden>
         <div class="xlSimpleHead"><strong>Buka file</strong><button type="button" id="xlFilePopupClose" class="toolBtn" aria-label="Tutup popup file">×</button></div>
@@ -792,6 +797,16 @@
     <div class="pickerFoot">
       <button id="confirmCancel" class="btnGhost">Batal</button>
       <button id="confirmOk" class="btnDanger">Hapus</button>
+    </div>
+  </div>
+
+  <div id="xlCloseTabPanel" class="picker" role="alertdialog" aria-modal="true" aria-labelledby="xlCloseTabTitle" aria-describedby="xlCloseTabBody" hidden>
+    <div class="pickerHead"><h2 id="xlCloseTabTitle">Tutup workbook?</h2></div>
+    <p id="xlCloseTabBody" class="confirmBody"></p>
+    <div class="pickerFoot">
+      <button id="xlCloseTabCancel" class="btnGhost">Batal</button>
+      <button id="xlCloseTabDiscard" class="btnDanger">Buang perubahan</button>
+      <button id="xlCloseTabSave" class="btnPrimary">Simpan</button>
     </div>
   </div>
 
