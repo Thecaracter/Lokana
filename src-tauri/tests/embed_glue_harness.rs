@@ -27,7 +27,8 @@
 
 use sodium_lib::embed_glue::embed_win;
 use sodium_lib::embed_glue::{
-    apply_hide, apply_resize, monitor_tick, pane_target, EmbedRect, EmbedState, TickOutcome,
+    apply_hide, apply_resize, monitor_tick, pane_target, EmbedRect, EmbedState, GlueIntent,
+    TickOutcome,
 };
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -461,7 +462,7 @@ fn settle(owner: HWND, dummy: isize, rect: EmbedRect, label: &str) -> String {
     let mut ticks = 0;
     for tick in 1..=8 {
         ticks = tick;
-        diag = embed_win::glue(dummy, owner.0 as isize, rect, true, tick, false);
+        diag = embed_win::glue(dummy, owner.0 as isize, rect, true, tick, GlueIntent::Monitor);
         pump();
         std::thread::sleep(std::time::Duration::from_millis(60));
         pump();
@@ -563,7 +564,7 @@ fn recover(owner: HWND, dummy: isize, rect: EmbedRect, label: &str, max_ticks: u
     let target = pane_target(&rect, origin.x, origin.y, cw, ch);
     let mut diag = String::new();
     for tick in 1..=max_ticks {
-        diag = embed_win::glue(dummy, owner.0 as isize, rect, true, 1000 + tick, false);
+        diag = embed_win::glue(dummy, owner.0 as isize, rect, true, 1000 + tick, GlueIntent::Monitor);
         std::thread::sleep(std::time::Duration::from_millis(60));
         pump();
         let (vis, src) = embed_win::visible_bounds(embed_win::hwnd(dummy)).unwrap();
@@ -597,7 +598,7 @@ fn assert_churn_zero(owner: HWND, dummy: isize, rect: EmbedRect, stats_path: &st
     let (pos1, style1) = child_stats(dummy, stats_path);
     let fg1 = foreground();
     for tick in 0..5 {
-        let _ = embed_win::glue(dummy, owner.0 as isize, rect, true, 2000 + tick, false);
+        let _ = embed_win::glue(dummy, owner.0 as isize, rect, true, 2000 + tick, GlueIntent::Monitor);
         std::thread::sleep(std::time::Duration::from_millis(60));
     }
     let (pos2, style2) = child_stats(dummy, stats_path);
@@ -685,15 +686,17 @@ fn embed_glue_harness_windows() {
     let diag = settle(owner, dummy, make_rect(owner, 1.0, 0.0), "panel-closed s1.0");
     println!("HARNESS-DIAG\n{diag}");
     // Frame native persis: caption/thickframe/sysmenu/popup/
-    // APPWINDOW tidak disentuh; hanya max/min box dicabut.
+    // APPWINDOW/max/min box tidak disentuh (free-native).
     let st = embed_win::style(dummy) as u32;
     let ex = embed_win::ex_style(dummy) as u32;
     println!("HARNESS post-glue style={st:#x} exstyle={ex:#x}");
     assert_ne!(st & WS_CAPTION.0, 0, "caption KEPT (ribbon frame)");
     assert_ne!(st & WS_THICKFRAME.0, 0, "thickframe KEPT");
     assert_eq!(st & WS_POPUP.0, 0, "popup native dummy memang tidak ada");
-    assert_eq!(st & WS_MAXIMIZEBOX.0, 0, "maxbox dicabut");
-    assert_eq!(st & WS_MINIMIZEBOX.0, 0, "minbox dicabut");
+    assert_ne!(st & WS_MAXIMIZEBOX.0, 0, "free-native: maxbox native UTUH");
+    assert_ne!(st & WS_MINIMIZEBOX.0, 0, "free-native: minbox native UTUH");
+    assert!(diag.contains("mode=free-native") && diag.contains("ownerAktual=0"),
+        "free-native tanpa owner transfer:\n{diag}");
     assert_ne!(ex & WS_EX_APPWINDOW.0, 0, "APPWINDOW native dibiarkan (deviasi strip dihapus)");
     assert!(diag.contains("caption=1"), "diag style flags caption=1:\n{diag}");
     assert!(diag.contains("child Excel:"), "diag child enum:\n{diag}");
@@ -716,7 +719,7 @@ fn embed_glue_harness_windows() {
     // Drag simulation: 20 steps 260 -> 640, final must win (B2).
     for step in 0..20 {
         let drawer = 260.0 + (640.0 - 260.0) * step as f64 / 19.0;
-        let _ = embed_win::glue(dummy, owner.0 as isize, make_rect(owner, 1.0, drawer), true, step, true);
+        let _ = embed_win::glue(dummy, owner.0 as isize, make_rect(owner, 1.0, drawer), true, step, GlueIntent::Geometry);
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     settle(owner, dummy, make_rect(owner, 1.0, 640.0), "drag20-final640 s1.0");
@@ -767,7 +770,7 @@ fn embed_glue_harness_windows() {
 
     // Hide/show (popup/modal path).
     let rect = make_rect(owner, 1.0, 380.0);
-    let _ = embed_win::glue(dummy, owner.0 as isize, rect, false, 90, true);
+    let _ = embed_win::glue(dummy, owner.0 as isize, rect, false, 90, GlueIntent::Explicit);
     std::thread::sleep(std::time::Duration::from_millis(100));
     assert!(!embed_win::is_visible(dummy), "hidden after glue show=false");
     println!("HARNESS hide ok visible=false");
@@ -786,28 +789,42 @@ fn embed_glue_harness_windows() {
     assert_eq!(fg_before, fg_after, "show does not steal focus");
     assert!(z_dummy >= 0 && z_owner >= 0 && z_dummy < z_owner, "glued Excel above owner in z-order");
 
-    // Maximized dummy -> glue restores + fits.
+    // Maximize oleh user sesudah settled idle = detached:
+    // monitor TIDAK melawan; klik tab (Explicit) reattach.
+    std::thread::sleep(std::time::Duration::from_millis(1700));
     unsafe {
         let _ = PostMessageW(Some(embed_win::hwnd(dummy)), WM_HARNESS_MAXIMIZE, WPARAM(0), LPARAM(0));
     }
     std::thread::sleep(std::time::Duration::from_millis(200));
     pump();
-    // Un-maximize inside glue must not steal focus (no
-    // SW_RESTORE activation) and must keep z-order above owner.
+    let det_diag = embed_win::glue(
+        dummy, owner.0 as isize, make_rect(owner, 1.0, 380.0),
+        true, 95, GlueIntent::Monitor);
+    assert!(embed_win::is_detached(dummy), "maximize user = detached:\n{det_diag}");
+    assert!(det_diag.contains("detached=1"), "diag detached:\n{det_diag}");
+    unsafe {
+        assert!(IsZoomed(embed_win::hwnd(dummy)).as_bool(),
+            "monitor tidak melawan maximize user");
+    }
+    // Reattach eksplisit (klik tab): SW_RESTORE sekali +
+    // position-sync, fokus dikembalikan, z-order di atas.
     unsafe {
         let _ = SetForegroundWindow(owner);
     }
     pump();
     std::thread::sleep(std::time::Duration::from_millis(120));
     let fg_before = foreground();
-    settle(owner, dummy, make_rect(owner, 1.0, 380.0), "after-maximized");
+    let _ = embed_win::glue(
+        dummy, owner.0 as isize, make_rect(owner, 1.0, 380.0),
+        true, 96, GlueIntent::Explicit);
+    settle(owner, dummy, make_rect(owner, 1.0, 380.0), "after-maximized-reattach");
     let fg_after = foreground();
     let (z_dummy, z_owner) = (z_index(dummy), z_index(owner.0 as isize));
     println!("HARNESS un-maximize focus fg {fg_before}->{fg_after} z dummy={z_dummy} owner={z_owner}");
-    assert_eq!(fg_before, fg_after, "un-maximize does not steal focus");
-    assert!(z_dummy >= 0 && z_owner >= 0 && z_dummy < z_owner, "z-order above owner after un-maximize");
+    assert_eq!(fg_before, fg_after, "reattach explicit fokus dikembalikan");
+    assert!(z_dummy >= 0 && z_owner >= 0 && z_dummy < z_owner, "z-order above owner after reattach");
     unsafe {
-        assert!(!IsZoomed(embed_win::hwnd(dummy)).as_bool(), "un-maximized by glue");
+        assert!(!IsZoomed(embed_win::hwnd(dummy)).as_bool(), "un-maximized by explicit reattach");
     }
 
     // v0.3.9 stripped leftover -> glue restores frame + fits.
@@ -897,7 +914,7 @@ fn embed_glue_harness_windows() {
     move_owner(owner, 120, 90, 1400, 900);
     post(dummy, WM_HARNESS_REJECT, 1);
     let reject_rect = make_rect(owner, 1.0, 260.0);
-    let first = embed_win::glue(dummy, owner.0 as isize, reject_rect, true, 3001, false);
+    let first = embed_win::glue(dummy, owner.0 as isize, reject_rect, true, 3001, GlueIntent::Monitor);
     println!(
         "HARNESS reject-once first fit=[{}] inset=[{}]",
         first.lines().find(|l| l.starts_with("fit:")).unwrap_or("-"),
@@ -936,7 +953,7 @@ fn embed_glue_harness_windows() {
     let clamp_rect = make_rect(owner, 1.0, 640.0);
     let mut clamp_diag = String::new();
     for tick in 1..=4 {
-        clamp_diag = embed_win::glue(dummy, owner.0 as isize, clamp_rect, true, tick, false);
+        clamp_diag = embed_win::glue(dummy, owner.0 as isize, clamp_rect, true, tick, GlueIntent::Monitor);
         std::thread::sleep(std::time::Duration::from_millis(60));
     }
     let (cvis, _) = embed_win::visible_bounds(embed_win::hwnd(dummy)).unwrap();
@@ -956,7 +973,7 @@ fn embed_glue_harness_windows() {
     let (pos1, style1) = child_stats(dummy, &stats_path);
     let fg1 = unsafe { GetForegroundWindow().0 as isize };
     for tick in 5..=9 {
-        let _ = embed_win::glue(dummy, owner.0 as isize, clamp_rect, true, tick, false);
+        let _ = embed_win::glue(dummy, owner.0 as isize, clamp_rect, true, tick, GlueIntent::Monitor);
         std::thread::sleep(std::time::Duration::from_millis(60));
     }
     let (pos2, style2) = child_stats(dummy, &stats_path);
@@ -1208,8 +1225,8 @@ fn embed_glue_harness_windows() {
     assert_ne!(st & WS_POPUP.0, 0, "WS_POPUP native DIPERTAHANKAN glue");
     assert_ne!(st & WS_CAPTION.0, 0, "caption popup dipertahankan");
     assert_ne!(st & WS_THICKFRAME.0, 0, "thickframe popup dipertahankan");
-    assert_eq!(st & WS_MAXIMIZEBOX.0, 0, "maxbox popup dicabut");
-    assert_eq!(st & WS_MINIMIZEBOX.0, 0, "minbox popup dicabut");
+    assert_ne!(st & WS_MAXIMIZEBOX.0, 0, "free-native maxbox popup UTUH");
+    assert_ne!(st & WS_MINIMIZEBOX.0, 0, "free-native minbox popup UTUH");
     assert!(popup_diag.contains("popup=1"), "diag popup=1:\n{popup_diag}");
     assert!(popup_diag.contains("popup=ADA(native)"),
         "deviasi popup ADA(native):\n{popup_diag}");
@@ -1222,12 +1239,12 @@ fn embed_glue_harness_windows() {
     // Hide (service switch/modal): popup harus benar-benar
     // hilang, bukan tembus di atas layanan lain.
     let popup_rect = make_rect(owner, 1.0, 380.0);
-    let _ = embed_win::glue(popup_dummy, owner.0 as isize, popup_rect, false, 910, true);
+    let _ = embed_win::glue(popup_dummy, owner.0 as isize, popup_rect, false, 910, GlueIntent::Explicit);
     std::thread::sleep(std::time::Duration::from_millis(100));
     assert!(!embed_win::is_visible(popup_dummy), "popup hidden after glue show=false");
     println!("HARNESS popup-variant hide ok visible=false");
     // Show lagi: fit persis, fokus tidak dicuri, z-order
-    // popup di atas owner (owned window) tanpa foreground.
+    // popup di atas owner (raise NOACTIVATE) tanpa foreground.
     unsafe {
         let _ = SetForegroundWindow(owner);
     }
