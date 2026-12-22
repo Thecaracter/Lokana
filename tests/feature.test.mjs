@@ -1664,8 +1664,8 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && !restoreSlice.includes("await xlTabActivate(tab)"),
     "veto2 V2: restore atomik satu job, anti-deadlock *Now langsung");
   assert.ok(restoreSlice.includes("xlTabsRestoreJob")
-    && restoreSlice.includes("if (complete) {\n    xlTabsRestored = true;")
-    && !restoreSlice.includes("xlTabsRestored = true;\n  let st"),
+    && /if \(complete\) \{\s+xlTabsRestored = true;/.test(restoreSlice)
+    && !/xlTabsRestored = true;\s+let st/.test(restoreSlice),
     "veto2 V2: flag restored hanya bila tuntas, job dedupe");
   assert.ok(restoreSlice.includes("existing.filter(t => !t.open && t.path !== xlTabsRestoreTargetPath)")
     && restoreSlice.includes("finExisting.every(t => t.open)"),
