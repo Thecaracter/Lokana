@@ -1138,6 +1138,84 @@ async function clearCompanion() {
   layoutSplitChrome();
   if (splitOn) renderSplitPicker();
 }
+// Reconcile Rust's split state with the split prefs an import
+// (or an import rollback) just loaded into memory/storage.
+// reloadSplitPrefs alone only moved the JS side: a companion
+// or bottom pane the import changed, dropped (null), or
+// re-URLed never reached Rust, so the old webview kept its
+// slot (or the cleared slot stayed empty), and an imported
+// layoutMode/splitOn change was never pushed at all. Push
+// unconditionally instead of diffing against the pre-import
+// state — re-pushing an unchanged pane is a no-op slot
+// assignment in Rust, while a changed/absent/re-URLed one
+// (its webview already closed by reloadImportedState) is
+// created fresh at the imported URL.
+async function reconcileImportedSplit() {
+  splitPicking = false;
+  // Bottom-pane choices whose service the import removed or
+  // disabled are dropped from memory + storage first, so the
+  // pushes below can only target live services.
+  pruneStaleGridPanes();
+  let comp = companionId ? services.find(s => s.id === companionId) : null;
+  if (companionId && (!comp || disabled.has(comp.id) || comp.id === activeId)) {
+    companionId = null;
+    comp = null;
+    try { localStorage.removeItem("lokana.splitCompanion"); } catch {}
+    scheduleConfigSave();
+  }
+  const wantSplit = localStorage.getItem("lokana.splitOn") === "1" && !!activeId;
+  if (!wantSplit || !splitGateOk) {
+    // Split stays (or goes) off: empty every Rust slot so no
+    // stale companion/bottom pane stays protected or
+    // resurrects, but keep the stored choices (companionId,
+    // paneIds, layoutMode, and a stored splitOn the gate or a
+    // lost main service merely suspended) for re-entry.
+    // saveSplitPrefs is deliberately not called: it would
+    // rewrite the suspended splitOn/layoutMode preference.
+    splitOn = false;
+    try { await invoke("layout_set_mode", { mode: 1, ratioX: splitRatio, ratioY: gridRatioY }); } catch {}
+    try { await invoke("split_set_companion", { id: null, url: null }); } catch {}
+    for (const slot of [2, 3]) {
+      try { await invoke("layout_set_pane", { slot, id: null, url: null }); } catch {}
+    }
+    refreshSplitBtn();
+    layoutSplitChrome();
+    return;
+  }
+  if (layoutMode < 2) layoutMode = 2;
+  splitOn = true;
+  saveSplitPrefs();
+  try { await invoke("layout_set_mode", { mode: layoutMode, ratioX: splitRatio, ratioY: gridRatioY }); } catch {}
+  // Companion changed, absent, or re-URLed: all three land
+  // here — setCompanion (re)creates it at the imported URL,
+  // absence clears the Rust slot so the picker owns the pane.
+  if (comp) await setCompanion(comp);
+  else {
+    try { await invoke("split_set_companion", { id: null, url: null }); } catch {}
+  }
+  if (layoutMode === 4) {
+    // Both bottom slots, including a null choice: the old
+    // Rust slot must not outlive an imported empty pane.
+    for (const slot of [2, 3]) {
+      const svc = services.find(x => x.id === paneIds[slot]);
+      await setGridPane(slot, svc && !disabled.has(svc.id) ? svc : null, false);
+    }
+  } else {
+    // Mode 2: bottom panes are not on screen, so their Rust
+    // slots are emptied (an imported 4 -> 2 must not leave
+    // the old grid panes parked in extra_panes) while the
+    // paneIds choices stay stored for a return to mode 4,
+    // which re-pushes them in setLayoutMode. setGridPane is
+    // not used here: it would either create hidden webviews
+    // or null the stored choice.
+    for (const slot of [2, 3]) {
+      try { await invoke("layout_set_pane", { slot, id: null, url: null }); } catch {}
+    }
+  }
+  refreshSplitBtn();
+  layoutSplitChrome();
+  if (!companionId) renderSplitPicker();
+}
 // "Ganti" on the companion header strip (v0.9.1): re-open the
 // picker in the right pane to choose a different companion.
 // The current companion is PARKED by Rust (split_set_picking),
@@ -7495,20 +7573,13 @@ async function reloadImportedState(oldUrls, oldPinned) {
     el("welcome").style.display = "";
     showZoom();
   }
-  // Split view follows the imported snapshot: a companion that
-  // no longer exists (or is now the main service) is cleared,
-  // and losing the main service collapses split.
-  if (companionId && (!services.some(s => s.id === companionId) || companionId === activeId)) {
-    companionId = null;
-    splitPicking = false;
-    saveSplitPrefs();
-    invoke("split_set_companion", { id: null, url: null }).catch(() => {});
-  }
-  if (activeGone && splitOn) await exitSplit();
   // A service the import disabled must not stay alive behind
   // its parked icon (v0.19.0): close its webview (profile
   // kept), clear crash state, and hand the screen back to the
-  // welcome view if it was the active one.
+  // welcome view if it was the active one. Split slots are
+  // not touched here — reconcileImportedSplit below settles
+  // companion/bottom panes/layout mode against Rust in one
+  // pass, including a disabled companion or bottom pane.
   for (const s of services) {
     if (!disabled.has(s.id)) continue;
     crashedServices.delete(s.id);
@@ -7518,20 +7589,16 @@ async function reloadImportedState(oldUrls, oldPinned) {
       el("activeName").textContent = "Lokana";
       el("welcome").style.display = "";
       showZoom();
-      if (splitOn) await exitSplit();
-    }
-    if (companionId === s.id) {
-      companionId = null;
-      splitPicking = false;
-      saveSplitPrefs();
-      invoke("split_set_companion", { id: null, url: null }).catch(() => {});
     }
   }
-  // Bottom panes follow the imported snapshot too: reloadSplitPrefs
-  // loaded the imported paneIds, and any choice whose service the
-  // import removed or disabled is dropped (memory, storage and
-  // the Rust slot) before the zoom sync below can target it.
-  await clearStaleGridPanes();
+  // Split view follows the imported snapshot in Rust too,
+  // not just in JS memory: imported splitOn/layoutMode are
+  // pushed (layout_set_mode), the companion and — in mode 4
+  // — both bottom slots are re-pushed through
+  // setCompanion/setGridPane including null, changed, and
+  // re-URLed choices, and a split that ends up off empties
+  // the Rust slots while the stored choices survive.
+  await reconcileImportedSplit();
   layoutSplitChrome();
   // The import replaced the zoom map wholesale: push the
   // (possibly new) scale to every visible pane so the
