@@ -1146,6 +1146,42 @@ fn touch_last_used(state: &AppState, label: &str) {
         .insert(label.to_string(), unix_ms() / 1000);
 }
 
+/// Forget a destroyed service webview's bookkeeping: MRU and
+/// idle-reaper timestamps, plus every layout slot that may
+/// point at it (active, split companion, both grid bottom
+/// panes). One shared helper for destroy_webview,
+/// close_service, eviction, and the idle reaper, so no path
+/// can leave a dead label in a slot to resurrect as an empty
+/// pane (or stay eviction-protected) when the service is
+/// recreated. Returns whether the label held a visible slot,
+/// which eviction uses to decide its service-evicted emit.
+fn forget_destroyed_webview(state: &AppState, label: &str) -> bool {
+    state.alive_mru.lock().unwrap().retain(|l| l != label);
+    state.last_used.lock().unwrap().remove(label);
+    let mut was_visible = false;
+    {
+        let mut active = state.active.lock().unwrap();
+        if active.as_deref() == Some(label) {
+            *active = None;
+            was_visible = true;
+        }
+    }
+    {
+        let mut comp = state.companion.lock().unwrap();
+        if comp.as_deref() == Some(label) {
+            *comp = None;
+            was_visible = true;
+        }
+    }
+    for slot in state.extra_panes.lock().unwrap().iter_mut() {
+        if slot.as_deref() == Some(label) {
+            *slot = None;
+            was_visible = true;
+        }
+    }
+    was_visible
+}
+
 /// Idle webview reaper (v0.1.3): every minute, destroy
 /// non-pinned services that have been idle past the policy
 /// limit (heavy services sooner, battery saver sooner still).
@@ -1178,6 +1214,15 @@ fn spawn_idle_webview_reaper(app: tauri::AppHandle) {
         for label in alive {
             let id = id_from_label(&label).to_string();
             let visible = active.as_deref() == Some(label.as_str()) || protected.contains(&label);
+            if visible {
+                // On screen counts as used: without this a
+                // companion/grid pane (never switched to, so
+                // never touched by switch_service) would look
+                // idle since creation and be reaped the minute
+                // split closes, however long it was watched.
+                touch_last_used(&state, &label);
+                continue;
+            }
             let idle = now.saturating_sub(last_used.get(&label).copied().unwrap_or(now));
             let heavy = urls
                 .get(&id)
@@ -1193,15 +1238,15 @@ fn spawn_idle_webview_reaper(app: tauri::AppHandle) {
                 hints.battery_saver,
             );
             if action == efficiency::IdleAction::Evict {
-                if let Some(wv) = app.get_webview(&label) {
-                    let _ = wv.close();
-                }
-                let _ = app.emit_to(UI_LABEL, "unread-changed", (id.clone(), 0usize));
-                clear_bridge_state(&state, &id);
-                clear_download_state(&app, &state, &label, &id);
-                clear_crash_state(&app, &state, &id);
-                state.alive_mru.lock().unwrap().retain(|l| l != &label);
-                state.last_used.lock().unwrap().remove(&label);
+                // Same cleanup as destroy_webview, not a
+                // hand-copied subset: the visible check above
+                // only protects slots while split is on, so a
+                // parked companion/grid pane from an earlier
+                // split can be reaped here — its active/
+                // companion/extra_panes slot and last_used
+                // entry must be emptied too, or the dead label
+                // resurrects as an empty pane on re-entry.
+                destroy_webview(&app, &state, &id);
                 let _ = app.emit_to(UI_LABEL, "service-evicted", id);
             }
         }
@@ -1343,7 +1388,14 @@ fn companion_rect(
 
 fn grid_ratio_y(state: &AppState) -> f64 {
     let r = *state.grid_ratio_y.lock().unwrap();
-    if r > 0.05 && r < 0.95 { r } else { 0.5 }
+    // Inclusive bounds: the setters clamp INTO 0.05..=0.95, so a
+    // splitter dragged to either end stores exactly 0.05 or 0.95.
+    // A strict check here rejected those exact values and fell
+    // back to 0.5, while the JS chrome (gridTopH) honoured them:
+    // at 900px content the divider sat ~207px away from the
+    // native panes. 0.0 (unset) and non-finite values still mean
+    // "no ratio stored" and fall back to an even split.
+    if r.is_finite() && (0.05..=0.95).contains(&r) { r } else { 0.5 }
 }
 
 /// Four quadrant rects for grid mode. Slot 0 main (no strip),
@@ -2235,6 +2287,13 @@ fn create_service_webview(
     // channel as the bridge — see attach_download_observer
     // for the observe-only discipline.
     attach_download_observer(app, &wv, id, Some(incarnation));
+    // Creation counts as use for the idle reaper: companion,
+    // grid-pane, and hidden starts never pass switch_service's
+    // touch, and a destroyed webview's last_used is forgotten
+    // (forget_destroyed_webview), so without this a recreated
+    // pane would have no timestamp and never be reaped. The
+    // reaper refreshes visible panes itself.
+    touch_last_used(state, &label);
     Ok(())
 }
 
@@ -4311,7 +4370,6 @@ fn evict_down_to(app: &tauri::AppHandle, state: &AppState, target: usize) {
                 // too — a crashed victim must not keep its rail
                 // marker or recovery panel after eviction.
                 clear_crash_state(app, state, id_from_label(&v));
-                state.alive_mru.lock().unwrap().retain(|l| l != &v);
                 // (T7) The victim can be the active service or
                 // the split companion: MRU order does not always
                 // put the active service first
@@ -4319,37 +4377,12 @@ fn evict_down_to(app: &tauri::AppHandle, state: &AppState, target: usize) {
                 // the front; split_swap swaps the panes without
                 // touching MRU), and split_exit leaves both
                 // panes alive above the limit. A destroyed
-                // webview must not stay the active or companion
-                // slot — clear it and tell the UI, mirroring
-                // close_service / close_webview.
+                // webview must not stay in any layout slot —
+                // forget_destroyed_webview clears MRU,
+                // last_used, and active/companion/extra_panes,
+                // and the UI is told when a visible slot died.
                 let victim_id = id_from_label(&v).to_string();
-                let was_active = {
-                    let mut active = state.active.lock().unwrap();
-                    let hit = active.as_deref() == Some(v.as_str());
-                    if hit {
-                        *active = None;
-                    }
-                    hit
-                };
-                let was_companion = {
-                    let mut comp = state.companion.lock().unwrap();
-                    let hit = comp.as_deref() == Some(v.as_str());
-                    if hit {
-                        *comp = None;
-                    }
-                    hit
-                };
-                let mut was_extra = false;
-                {
-                    let mut extras = state.extra_panes.lock().unwrap();
-                    for slot in extras.iter_mut() {
-                        if slot.as_deref() == Some(v.as_str()) {
-                            *slot = None;
-                            was_extra = true;
-                        }
-                    }
-                }
-                if was_active || was_companion || was_extra {
+                if forget_destroyed_webview(state, &v) {
                     let _ = app.emit_to(UI_LABEL, "service-evicted", victim_id);
                 }
             }
@@ -4812,20 +4845,12 @@ async fn close_service(app: tauri::AppHandle, state: State<'_, AppState>, id: St
     // itself (v0.18.3) — destroy_webview keeps it, because
     // crash recovery recreates from it.
     state.service_urls.lock().unwrap().remove(&id);
-    state.alive_mru.lock().unwrap().retain(|l| l != &label);
-    let mut active = state.active.lock().unwrap();
-    if active.as_deref() == Some(label.as_str()) {
-        *active = None;
-    }
-    drop(active);
-    // A destroyed webview cannot stay the split companion; the
-    // UI keeps its own stored choice and re-creates it on the
-    // next split entry if it still wants this service there.
-    let mut comp = state.companion.lock().unwrap();
-    if comp.as_deref() == Some(label.as_str()) {
-        *comp = None;
-    }
-    drop(comp);
+    // A destroyed webview cannot stay in any layout slot
+    // (active/companion/grid bottom panes), or recreating the
+    // service later (re-add under the same id) would resurrect
+    // it even though the UI already dropped the choice; MRU
+    // and last_used go with it.
+    forget_destroyed_webview(&state, &label);
     // The per-service settings die with the service (v0.16.3):
     // a service re-added later under the same id starts from
     // the same defaults as a brand-new one — no inherited
@@ -4911,18 +4936,13 @@ fn destroy_webview(app: &tauri::AppHandle, state: &AppState, id: &str) {
     // (v0.18.3); a marked service reports recovered so the
     // UI marker and panel clear with it.
     clear_crash_state(app, state, id);
-    state.alive_mru.lock().unwrap().retain(|l| l != &label);
-    let mut active = state.active.lock().unwrap();
-    if active.as_deref() == Some(label.as_str()) {
-        *active = None;
-    }
-    drop(active);
-    // Same companion cleanup as close_service: a destroyed
-    // webview cannot stay the split companion.
-    let mut comp = state.companion.lock().unwrap();
-    if comp.as_deref() == Some(label.as_str()) {
-        *comp = None;
-    }
+    // Same slot cleanup as close_service: a destroyed webview
+    // cannot stay the active service, the split companion, or
+    // a grid bottom pane (disable / delete / import / idle
+    // reaper all land here), and its MRU + last_used entries
+    // die with it. A still-chosen pane (URL edit, import) is
+    // re-pushed by the UI.
+    forget_destroyed_webview(state, &label);
 }
 
 #[tauri::command]
@@ -7019,11 +7039,12 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        clamp_split_ratio, companion_rect, grid_rects, crash_action, layout_order, load_tick,
+        clamp_split_ratio, companion_rect, forget_destroyed_webview, grid_ratio_y, grid_rects, crash_action, layout_order, load_tick,
         load_transition, main_pane_size, modal_park_active, pane_rect_for, parse_unread,
         muse_login_is_auth_url, muse_login_is_done, split_pane_widths,
         unresponsive_should_mark, valid_id, valid_url, CrashAction,
-        LoadEvent, LoadPhase, LoadState, LogicalPosition, LogicalSize, PaneRect, PARK_POS,
+        AppState, LoadEvent, LoadPhase, LoadState, LogicalPosition, LogicalSize, PaneRect, PARK_POS,
+        COMPANION_STRIP_H, DIVIDER_W,
     };
     use std::collections::{HashMap, HashSet};
 
@@ -7107,6 +7128,136 @@ mod tests {
         assert_eq!(rects[2].w, rects[0].w);
         assert!(rects[3].x + rects[3].w <= 76.0 + 1600.0 - 380.0 + 0.01);
         assert!(rects.iter().all(|r| r.w > 300.0 && r.h > 300.0));
+    }
+
+    #[test]
+    fn forget_destroyed_webview_clears_every_slot() {
+        // The idle reaper / eviction / destroy cleanup: a dead
+        // label must leave MRU, last_used, and every layout
+        // slot (active, companion, both grid bottom panes),
+        // while other services' slots stay untouched.
+        let state = AppState::default();
+        let dead = "service-yt".to_string();
+        let other = "service-wa".to_string();
+        *state.alive_mru.lock().unwrap() = vec![dead.clone(), other.clone()];
+        state.last_used.lock().unwrap().insert(dead.clone(), 10);
+        state.last_used.lock().unwrap().insert(other.clone(), 20);
+        *state.active.lock().unwrap() = Some(dead.clone());
+        *state.companion.lock().unwrap() = Some(dead.clone());
+        *state.extra_panes.lock().unwrap() = [Some(dead.clone()), Some(other.clone())];
+        assert!(forget_destroyed_webview(&state, &dead), "visible slot held");
+        assert_eq!(*state.alive_mru.lock().unwrap(), vec![other.clone()]);
+        assert!(!state.last_used.lock().unwrap().contains_key(&dead));
+        assert_eq!(state.last_used.lock().unwrap().get(&other), Some(&20));
+        assert_eq!(*state.active.lock().unwrap(), None);
+        assert_eq!(*state.companion.lock().unwrap(), None);
+        assert_eq!(
+            *state.extra_panes.lock().unwrap(),
+            [None, Some(other.clone())]
+        );
+        // A parked label holding no slot: bookkeeping still
+        // goes, slots of others survive, no visible emit owed.
+        *state.active.lock().unwrap() = Some(other.clone());
+        assert!(!forget_destroyed_webview(&state, "service-tg"));
+        assert_eq!(*state.active.lock().unwrap(), Some(other));
+    }
+
+    #[test]
+    fn grid_ratio_y_keeps_exact_bounds() {
+        // Through the state getter the layout actually reads, not
+        // grid_rects alone: the setters clamp into 0.05..=0.95, so
+        // a splitter at either end stores the exact bound and the
+        // getter must hand it back. The old strict check turned
+        // both bounds into 0.5 while JS gridTopH honoured them.
+        let state = AppState::default();
+        for (stored, want) in [
+            (0.05, 0.05),
+            (0.95, 0.95),
+            (0.5, 0.5),
+            (0.0, 0.5),   // unset (Default)
+            (0.049, 0.5), // below the clamp range: not a stored ratio
+            (0.951, 0.5),
+            (f64::NAN, 0.5),
+            (f64::INFINITY, 0.5),
+            (f64::NEG_INFINITY, 0.5),
+        ] {
+            *state.grid_ratio_y.lock().unwrap() = stored;
+            assert_eq!(grid_ratio_y(&state), want, "stored {stored}");
+        }
+        // JS/Rust expectation, same numbers the feature test
+        // asserts for gridTopH(900, ratio): top row 240 at 0.05,
+        // 654 at 0.95, 447 at 0.5. Rect 0's height IS that top
+        // row, fed through grid_ratio_y(state) exactly as
+        // layout_services feeds it.
+        for (stored, want_top_h) in [(0.05, 240.0), (0.95, 654.0), (0.5, 447.0)] {
+            *state.grid_ratio_y.lock().unwrap() = stored;
+            let rects = grid_rects(
+                LogicalPosition::new(76.0, 44.0),
+                LogicalSize::new(1600.0, 900.0),
+                0.0,
+                0.5,
+                grid_ratio_y(&state),
+            );
+            assert_eq!(rects[0].h, want_top_h, "ratio_y {stored} top row");
+        }
+    }
+
+    #[test]
+    fn grid_rects_tile_exactly_at_extreme_ratios() {
+        // Splitter dragged to either end (ratio_y 0.05/0.95,
+        // ratio_x likewise), with and without the drawer
+        // strip: the four quadrants must still tile the
+        // content area exactly — divider + 32px header strips
+        // accounted, no overlap, no gap at the right/bottom
+        // edges. The JS chrome mirrors this via gridTopH;
+        // its old clamp disagreed here and overlapped panes.
+        for (drawer_w, ratio_x, ratio_y) in [
+            (0.0, 0.05, 0.05),
+            (0.0, 0.95, 0.95),
+            (380.0, 0.05, 0.95),
+            (380.0, 0.95, 0.05),
+            (380.0, 0.5, 0.5),
+        ] {
+            let content = LogicalSize::new(1600.0, 900.0);
+            let rects = grid_rects(
+                LogicalPosition::new(76.0, 44.0),
+                content,
+                drawer_w,
+                ratio_x,
+                ratio_y,
+            );
+            // No pairwise overlap.
+            for i in 0..4 {
+                for j in (i + 1)..4 {
+                    let (a, b) = (rects[i], rects[j]);
+                    let overlap = a.x < b.x + b.w
+                        && b.x < a.x + a.w
+                        && a.y < b.y + b.h
+                        && b.y < a.y + a.h;
+                    assert!(!overlap, "pane {i} overlaps {j}: {a:?} vs {b:?}");
+                }
+            }
+            // Columns share x/width; rows share the divider line.
+            assert_eq!(rects[0].x, 76.0);
+            assert_eq!(rects[2].x, rects[0].x);
+            assert_eq!(rects[1].x, rects[3].x);
+            assert_eq!(rects[0].w, rects[2].w);
+            assert_eq!(rects[1].w, rects[3].w);
+            // Right edge ends exactly where the drawer begins.
+            assert!((rects[1].x + rects[1].w - (76.0 + content.width - drawer_w)).abs() < 0.01);
+            assert!((rects[3].x + rects[3].w - (76.0 + content.width - drawer_w)).abs() < 0.01);
+            // Top row bottoms align (main has no strip, the
+            // companion's strip makes up the difference), the
+            // horizontal divider sits right below them, bottom
+            // panes start under their strips, and the bottom
+            // edge is the content bottom exactly.
+            assert!((rects[0].y + rects[0].h - (rects[1].y + rects[1].h)).abs() < 0.01);
+            assert!((rects[2].y - (rects[0].y + rects[0].h + DIVIDER_W + COMPANION_STRIP_H)).abs() < 0.01);
+            assert_eq!(rects[2].y, rects[3].y);
+            assert!((rects[2].y + rects[2].h - (44.0 + content.height)).abs() < 0.01);
+            assert!((rects[3].y + rects[3].h - (44.0 + content.height)).abs() < 0.01);
+            assert!(rects.iter().all(|r| r.w > 0.0 && r.h > 0.0));
+        }
     }
 
     #[test]

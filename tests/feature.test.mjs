@@ -1085,3 +1085,445 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "body hanya childList anak langsung");
   console.log("veto ronde2 observer behavior OK");
 }
+
+// Zoom bersama 2/4 pane (foto Pak: mode 4 WhatsApp/Muse/
+// YouTube/LinkedIn di 70%, yang mengecil hanya pane 1).
+// Perilaku sungguhan: eval slice produksi visiblePaneIds/
+// gridTopH + blok zoom dengan stub invoke/localStorage,
+// bukan string-match.
+{
+  const hStart = js.indexOf("function visiblePaneIds");
+  const hEnd = js.indexOf("// Replace-picking");
+  assert.ok(hStart > 0 && hEnd > hStart, "slice visiblePaneIds/gridTopH ditemukan");
+  const zStart = js.indexOf("const ZOOM_STEPS");
+  const zEnd = js.indexOf('el("zoomIn")');
+  assert.ok(zStart > 0 && zEnd > zStart, "slice blok zoom ditemukan");
+  const store = new Map([
+    ["lokana.zoom", "1"],
+    ["lokana.zoomByService", JSON.stringify({ wa: 0.8, Muse: 1.25, yt: 1.0, in: 0.9 })],
+  ]);
+  const localStorageStub = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+  let calls = [];
+  const failIds = new Set();
+  const state = {
+    layoutMode: 4, splitOn: true, activeId: "wa", companionId: "Muse",
+    paneIds: [null, null, "yt", "in"], SPLIT_DIVIDER_W: 6,
+    services: ["wa", "Muse", "yt", "in", "tg"].map(id => ({ id })),
+    disabled: new Set(),
+  };
+  const factory = new Function(
+    "state", "invoke", "localStorage", "scheduleConfigSave", "el",
+    "with (state) {\n" + js.slice(hStart, hEnd) + "\n" + js.slice(zStart, zEnd) +
+    "\nreturn { visiblePaneIds, gridTopH, setZoomIdx, syncVisiblePaneZoom, applyZoomToVisiblePanes, livePaneService, pruneStaleGridPanes, clearStaleGridPanes };\n}"
+  );
+  const api = factory(
+    state,
+    async (cmd, args) => {
+      calls.push([cmd, args]);
+      if (failIds.has(args.id)) throw new Error("invoke gagal: " + args.id);
+    },
+    localStorageStub,
+    () => {},
+    () => ({ textContent: "" })
+  );
+  const persisted = () => JSON.parse(store.get("lokana.zoomByService"));
+  const zoomCalls = () => calls.filter(([c]) => c === "set_service_zoom").map(([, a]) => a);
+
+  // Set pane terlihat: mode 1/2/4, split mati, dedupe, tanpa aktif.
+  assert.deepEqual(api.visiblePaneIds(1, true, "wa", "Muse", [null, null, "yt", "in"]), ["wa"]);
+  assert.deepEqual(api.visiblePaneIds(2, true, "wa", "Muse", [null, null, "yt", "in"]), ["wa", "Muse"]);
+  assert.deepEqual(api.visiblePaneIds(4, true, "wa", "Muse", [null, null, "yt", "in"]),
+    ["wa", "Muse", "yt", "in"]);
+  assert.deepEqual(api.visiblePaneIds(4, false, "wa", "Muse", [null, null, "yt", "in"]), ["wa"],
+    "split mati: hanya pane utama yang terlihat");
+  assert.deepEqual(api.visiblePaneIds(4, true, "wa", "wa", [null, null, "yt", "yt"]), ["wa", "yt"],
+    "layanan sama di dua slot: satu entri");
+  assert.deepEqual(api.visiblePaneIds(4, true, null, "Muse", [null, null, "yt", "in"]), []);
+  assert.deepEqual(api.visiblePaneIds(4, true, "wa", null, [null, null, null, "in"]), ["wa", "in"],
+    "slot kosong dilewati");
+
+  // Geometri divider horizontal = cermin grid_rects Rust.
+  assert.equal(api.gridTopH(900, 0.5), 447);
+  assert.equal(api.gridTopH(900, 0.05), 240, "rasio ekstrem bawah: baris atas min 240");
+  assert.equal(api.gridTopH(900, 0.95), 654, "rasio ekstrem atas: baris bawah min 240");
+  assert.equal(api.gridTopH(556, 0.5), 275);
+  assert.equal(api.gridTopH(556, 0.95), 310);
+
+  // Mode 4: satu klik zoom-out ke 70% mengenai KEEMPAT pane,
+  // persist per-service, invoke per id. (Bug asal: hanya wa.)
+  calls = [];
+  await api.setZoomIdx(2); // 0.7
+  assert.deepEqual(zoomCalls().map(a => a.id).sort(), ["Muse", "in", "wa", "yt"],
+    "mode 4: invoke set_service_zoom untuk 4 pane unik");
+  assert.ok(zoomCalls().every(a => a.scale === 0.7), "mode 4: skala sama 70% untuk semua");
+  assert.deepEqual(persisted(), { wa: 0.7, Muse: 0.7, yt: 0.7, in: 0.7 },
+    "mode 4: persist per-service semua pane");
+
+  // Dedupe hidup: companion = main, pane3 = pane2.
+  state.companionId = "wa";
+  state.paneIds = [null, null, "yt", "yt"];
+  calls = [];
+  await api.setZoomIdx(3); // 0.8
+  assert.deepEqual(zoomCalls().map(a => a.id), ["wa", "yt"], "dedupe: invoke sekali per layanan");
+  state.companionId = "Muse";
+  state.paneIds = [null, null, "yt", "in"];
+
+  // Mode 2: hanya main + companion, pane bawah tidak disentuh.
+  state.layoutMode = 2;
+  calls = [];
+  await api.setZoomIdx(4); // 0.9
+  assert.deepEqual(zoomCalls().map(a => a.id), ["wa", "Muse"], "mode 2: dua pane saja");
+  assert.equal(persisted().yt, 0.8, "mode 2: zoom pane bawah tidak berubah");
+
+  // Mode 1: perilaku lama, hanya layanan aktif.
+  state.layoutMode = 1;
+  calls = [];
+  await api.setZoomIdx(5); // 1.0
+  assert.deepEqual(zoomCalls(), [{ id: "wa", scale: 1.0 }], "mode 1: hanya aktif");
+  assert.equal(persisted().Muse, 0.9, "mode 1: zoom companion tidak berubah");
+
+  // Split mati walau layoutMode tersimpan 4: hanya aktif.
+  state.layoutMode = 4;
+  state.splitOn = false;
+  calls = [];
+  await api.setZoomIdx(4); // 0.9
+  assert.deepEqual(zoomCalls().map(a => a.id), ["wa"], "split mati: hanya aktif");
+  assert.equal(await api.syncVisiblePaneZoom(), false, "sync lapor tidak multi-pane saat split mati");
+
+  // Pane baru bergabung: companion pengganti yang belum punya
+  // zoom tersimpan diselaraskan ke skala main (0.9) beserta
+  // pane bawah, persist + invoke.
+  state.splitOn = true;
+  state.companionId = "tg";
+  calls = [];
+  assert.equal(await api.syncVisiblePaneZoom(), true);
+  assert.deepEqual(zoomCalls().map(a => a.id), ["wa", "tg", "yt", "in"],
+    "pane baru: semua pane terlihat diselaraskan");
+  assert.ok(zoomCalls().every(a => a.scale === 0.9), "pane baru: skala main untuk semua");
+  assert.equal(persisted().tg, 0.9, "pane baru: skala bersama ter-persist");
+
+  // Satu invoke gagal tidak menelantarkan pane lain.
+  failIds.add("yt");
+  calls = [];
+  await api.setZoomIdx(2); // 0.7
+  assert.equal(zoomCalls().length, 4, "invoke gagal di satu pane: pane lain tetap di-zoom");
+  failIds.clear();
+
+  // Pane bawah basi (VETO): layanan di-disable / dihapus /
+  // hilang lewat impor tidak boleh tetap di-zoom, ter-persist,
+  // atau tersimpan sebagai pilihan pane2/pane3.
+  state.layoutMode = 4;
+  state.splitOn = true;
+  state.companionId = "Muse";
+  state.paneIds = [null, null, "yt", "in"];
+  store.set("lokana.pane2", "yt");
+  store.set("lokana.pane3", "in");
+  const ytZoomBefore = persisted().yt;
+  // Disable pane2 (yt): pilihan + storage + slot Rust dibersihkan.
+  state.disabled.add("yt");
+  calls = [];
+  assert.deepEqual(await api.clearStaleGridPanes(), [2], "disable pane2: slot 2 dibersihkan");
+  assert.equal(state.paneIds[2], null, "disable pane2: paneIds[2] kosong");
+  assert.equal(store.has("lokana.pane2"), false, "disable pane2: lokana.pane2 terhapus");
+  assert.deepEqual(calls, [["layout_set_pane", { slot: 2, id: null, url: null }]],
+    "disable pane2: slot Rust extra_panes dikosongkan");
+  calls = [];
+  await api.setZoomIdx(4); // 0.9
+  assert.deepEqual(zoomCalls().map(a => a.id), ["wa", "Muse", "in"],
+    "disable pane2: zoom tidak menyentuh yt lagi");
+  assert.equal(persisted().yt, ytZoomBefore, "disable pane2: zoom yt tidak ter-persist ulang");
+  // Delete pane3 (in): sama, lewat daftar services yang menyusut.
+  state.services = state.services.filter(x => x.id !== "in");
+  calls = [];
+  assert.deepEqual(await api.clearStaleGridPanes(), [3], "delete pane3: slot 3 dibersihkan");
+  assert.equal(state.paneIds[3], null, "delete pane3: paneIds[3] kosong");
+  assert.equal(store.has("lokana.pane3"), false, "delete pane3: lokana.pane3 terhapus");
+  calls = [];
+  await api.setZoomIdx(5); // 1.0
+  assert.deepEqual(zoomCalls().map(a => a.id), ["wa", "Muse"],
+    "delete pane3: zoom hanya pane yang masih ada");
+  // Basi yang lolos dari semua jalur mutasi (mis. impor lama):
+  // applyZoom sendiri memangkas + memfilter sebelum persist/invoke.
+  state.paneIds = [null, null, "ghost", "yt"]; // ghost tidak ada, yt disabled
+  store.set("lokana.pane2", "ghost");
+  store.set("lokana.pane3", "yt");
+  calls = [];
+  await api.setZoomIdx(2); // 0.7
+  assert.deepEqual(zoomCalls().map(a => a.id), ["wa", "Muse"],
+    "applyZoom: pane basi tidak di-invoke");
+  assert.equal(persisted().ghost, undefined, "applyZoom: pane basi tidak ter-persist");
+  assert.equal(persisted().yt, ytZoomBefore, "applyZoom: pane disabled tidak ter-persist ulang");
+  assert.deepEqual(state.paneIds, [null, null, null, null], "applyZoom: paneIds basi dibersihkan");
+  assert.equal(store.has("lokana.pane2"), false, "applyZoom: lokana.pane2 basi terhapus");
+  assert.equal(store.has("lokana.pane3"), false, "applyZoom: lokana.pane3 basi terhapus");
+  assert.deepEqual(
+    calls.filter(([c]) => c === "layout_set_pane").map(([, a]) => a.slot), [2, 3],
+    "applyZoom: kedua slot Rust basi dikosongkan");
+  // Companion basi juga difilter, pane bawah yang hidup tetap kena.
+  state.disabled.delete("yt");
+  state.companionId = "ghost2";
+  state.paneIds = [null, null, "yt", null];
+  calls = [];
+  await api.setZoomIdx(3); // 0.8
+  assert.deepEqual(zoomCalls().map(a => a.id), ["wa", "yt"],
+    "companion basi difilter, pane hidup tetap di-zoom");
+  assert.equal(persisted().ghost2, undefined, "companion basi tidak ter-persist");
+  assert.equal(api.livePaneService("yt"), true);
+  state.disabled.add("yt");
+  assert.equal(api.livePaneService("yt"), false, "disabled bukan pane hidup");
+  assert.equal(api.livePaneService("ghost"), false, "tidak ada bukan pane hidup");
+  assert.equal(api.livePaneService(null), false);
+
+  // Jalur masuk layout/pane baru semuanya menyelaraskan zoom,
+  // dan chrome memakai geometri gridTopH yang sama dgn Rust.
+  assert.ok((js.match(/await syncVisiblePaneZoom\(\)/g) || []).length >= 6,
+    "enterSplit/setLayoutMode/setGridPane/setCompanion/swap/import menyelaraskan zoom");
+  assert.ok(js.includes('invoke("layout_set_mode", { mode: 4'),
+    "restore boot mode 4 mendorong mode grid + pane bawah");
+  assert.ok(js.includes("const topH = gridTopH(contentH, gridRatioY)"),
+    "divider/pane bar memakai gridTopH cermin Rust");
+  assert.ok(libRs.includes("grid_rects_tile_exactly_at_extreme_ratios"),
+    "unit test Rust geometri grid rasio ekstrem ada");
+  // Batas rasio persis: getter Rust inklusif + test lewat state,
+  // angka top-row sama dengan gridTopH di atas (240/654/447).
+  assert.ok(libRs.includes("(0.05..=0.95).contains(&r)"),
+    "grid_ratio_y Rust inklusif di 0.05/0.95");
+  assert.ok(libRs.includes("grid_ratio_y_keeps_exact_bounds"),
+    "unit test Rust grid_ratio_y batas persis ada");
+  // Wiring pembersihan pane basi di semua jalur mutasi:
+  // enterSplit, setLayoutMode, disable, delete,
+  // applyConfigFromRust, applyZoom. Impor kini lewat
+  // reconcileImportedSplit (prune + push kedua slot).
+  assert.ok((js.match(/await clearStaleGridPanes\(\)/g) || []).length >= 6,
+    "clearStaleGridPanes di enterSplit/setLayoutMode/disable/delete/boot/applyZoom");
+  assert.ok(js.includes('for (const key of ["lokana.pane2", "lokana.pane3"])'),
+    "validateImport membuang pane2/pane3 basi");
+  assert.ok(js.includes('paneIds = [null, null, localStorage.getItem("lokana.pane2")'),
+    "reloadSplitPrefs memuat ulang paneIds (impor tidak memakai pane lama)");
+  console.log("zoom bersama 2/4 pane + geometri grid tests OK");
+}
+
+// Rekonsiliasi impor ke Rust (VETO2): reloadImportedState
+// memuat prefs impor ke JS, tapi companion/pane bawah yang
+// berubah, absen (null), atau ganti URL, plus layoutMode/
+// splitOn impor, harus benar-benar di-push ke Rust — bukan
+// hanya dibersihkan kalau basi. Perilaku sungguhan: eval
+// slice produksi prune/setGridPane/setCompanion/
+// reconcileImportedSplit dengan stub invoke/localStorage.
+{
+  const hStart = js.indexOf("function visiblePaneIds");
+  const hEnd = js.indexOf("// Replace-picking");
+  const pStart = js.indexOf("async function setGridPane");
+  const pEnd = js.indexOf('// "Ganti" on the companion');
+  assert.ok(hStart > 0 && hEnd > hStart && pStart > 0 && pEnd > pStart,
+    "slice rekonsiliasi impor ditemukan");
+  const store = new Map();
+  const localStorageStub = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+  let calls = [];
+  let pickerRenders = 0;
+  const state = {
+    layoutMode: 4, splitOn: true, splitGateOk: true, splitPicking: false,
+    activeId: "wa", companionId: "Muse", paneIds: [null, null, "yt", "in"],
+    splitRatio: 0.5, gridRatioY: 0.5, SPLIT_DIVIDER_W: 6,
+    services: [], disabled: new Set(),
+    // Double setia saveSplitPrefs produksi: menulis state
+    // split saat ini ke storage, supaya test menangkap
+    // penimpaan preferensi tersimpan yang tidak sah.
+    saveSplitPrefs: () => {
+      store.set("lokana.splitOn", state.splitOn ? "1" : "0");
+      store.set("lokana.layoutMode", String(state.layoutMode));
+      if (state.companionId) store.set("lokana.splitCompanion", state.companionId);
+      else store.delete("lokana.splitCompanion");
+      if (state.paneIds[2]) store.set("lokana.pane2", state.paneIds[2]);
+      else store.delete("lokana.pane2");
+      if (state.paneIds[3]) store.set("lokana.pane3", state.paneIds[3]);
+      else store.delete("lokana.pane3");
+    },
+    layoutSplitChrome: () => {},
+    refreshSplitBtn: () => {},
+    renderSplitPicker: () => { pickerRenders++; },
+    openPermDialog: () => {},
+    showToast: () => {},
+    syncVisiblePaneZoom: async () => true,
+  };
+  const factory = new Function(
+    "state", "invoke", "localStorage", "scheduleConfigSave",
+    "with (state) {\n" + js.slice(hStart, hEnd) + "\n" + js.slice(pStart, pEnd) +
+    "\nreturn { reconcileImportedSplit };\n}"
+  );
+  const api = factory(
+    state,
+    async (cmd, args) => { calls.push([cmd, args]); },
+    localStorageStub,
+    () => {}
+  );
+  const svc = (id, url) => ({ id, url: url || ("https://" + id + ".example/"), permAsked: true });
+  const baseServices = () => ["wa", "Muse", "yt", "in", "tg"].map(id => svc(id));
+  function reset(o = {}) {
+    state.services = o.services || baseServices();
+    state.companionId = o.companionId === undefined ? "Muse" : o.companionId;
+    state.paneIds = o.paneIds || [null, null, "yt", "in"];
+    state.layoutMode = o.layoutMode === undefined ? 4 : o.layoutMode;
+    state.splitOn = true; // live sebelum impor: mode 4 jalan
+    state.splitGateOk = o.splitGateOk === undefined ? true : o.splitGateOk;
+    state.activeId = o.activeId === undefined ? "wa" : o.activeId;
+    state.disabled = new Set(o.disabled || []);
+    store.clear();
+    if (o.splitOnStore !== null) store.set("lokana.splitOn", o.splitOnStore || "1");
+    store.set("lokana.layoutMode", String(state.layoutMode));
+    if (state.companionId) store.set("lokana.splitCompanion", state.companionId);
+    if (state.paneIds[2]) store.set("lokana.pane2", state.paneIds[2]);
+    if (state.paneIds[3]) store.set("lokana.pane3", state.paneIds[3]);
+    calls = [];
+    pickerRenders = 0;
+  }
+  const modeCalls = () => calls.filter(([c]) => c === "layout_set_mode").map(([, a]) => a);
+  const compCalls = () => calls.filter(([c]) => c === "split_set_companion").map(([, a]) => a);
+  const paneCalls = () => calls.filter(([c]) => c === "layout_set_pane").map(([, a]) => a);
+
+  // Mode 4, pane2 absen (null di impor): slot Rust lama
+  // dikosongkan eksplisit, pane3 tetap di-push.
+  reset({ paneIds: [null, null, null, "in"] });
+  await api.reconcileImportedSplit();
+  assert.deepEqual(modeCalls(), [{ mode: 4, ratioX: 0.5, ratioY: 0.5 }],
+    "impor mode4 pane2 absen: layout_set_mode 4 di-push");
+  assert.deepEqual(compCalls(), [{ id: "Muse", url: "https://Muse.example/" }],
+    "impor mode4 pane2 absen: companion di-push");
+  assert.deepEqual(paneCalls(), [
+    { slot: 2, id: null, url: null },
+    { slot: 3, id: "in", url: "https://in.example/" },
+  ], "impor mode4 pane2 absen: slot2 null + slot3 di-push");
+  assert.equal(state.splitOn, true);
+
+  // Mode 4, pane2 basi (layanan hilang di impor): pilihan
+  // dibuang dari memori+storage, slot Rust dikosongkan.
+  reset({ services: baseServices().filter(s => s.id !== "yt") });
+  await api.reconcileImportedSplit();
+  assert.deepEqual(paneCalls(), [
+    { slot: 2, id: null, url: null },
+    { slot: 3, id: "in", url: "https://in.example/" },
+  ], "impor mode4 pane2 basi: slot2 dikosongkan");
+  assert.equal(state.paneIds[2], null, "impor pane2 basi: paneIds dibuang");
+  assert.equal(store.has("lokana.pane2"), false, "impor pane2 basi: storage dibuang");
+
+  // Mode 4, pane2 berubah yt -> tg: layout_set_mode dulu,
+  // lalu kedua slot dengan layanan impor.
+  reset({ paneIds: [null, null, "tg", "in"] });
+  await api.reconcileImportedSplit();
+  assert.equal(calls[0][0], "layout_set_mode", "impor mode4: mode di-push sebelum pane");
+  assert.deepEqual(paneCalls(), [
+    { slot: 2, id: "tg", url: "https://tg.example/" },
+    { slot: 3, id: "in", url: "https://in.example/" },
+  ], "impor mode4 pane2 berubah: slot2 layanan baru");
+
+  // Mode 4, URL pane2 berubah (webview lama sudah ditutup
+  // reloadImportedState): di-push ulang dengan URL impor
+  // supaya Rust membuat ulang di URL baru.
+  reset({
+    services: baseServices().map(s => s.id === "yt" ? svc("yt", "https://yt.example/baru") : s),
+  });
+  await api.reconcileImportedSplit();
+  assert.deepEqual(paneCalls()[0], { slot: 2, id: "yt", url: "https://yt.example/baru" },
+    "impor mode4 URL pane2 berubah: push URL baru");
+
+  // layoutMode berubah 4 -> 2 saat splitOn: mode 2 di-push,
+  // companion di-push, slot bawah Rust dikosongkan tapi
+  // pilihan paneIds tetap tersimpan untuk kembali ke 4.
+  reset({ layoutMode: 2 });
+  await api.reconcileImportedSplit();
+  assert.deepEqual(modeCalls(), [{ mode: 2, ratioX: 0.5, ratioY: 0.5 }],
+    "impor layoutMode 4->2: layout_set_mode 2");
+  assert.deepEqual(compCalls(), [{ id: "Muse", url: "https://Muse.example/" }],
+    "impor layoutMode 4->2: companion tetap di-push");
+  assert.deepEqual(paneCalls(), [
+    { slot: 2, id: null, url: null },
+    { slot: 3, id: null, url: null },
+  ], "impor layoutMode 4->2: slot bawah Rust dikosongkan");
+  assert.deepEqual(state.paneIds, [null, null, "yt", "in"],
+    "impor layoutMode 4->2: paneIds tersimpan");
+  assert.equal(store.get("lokana.pane2"), "yt", "impor 4->2: lokana.pane2 tersimpan");
+  assert.equal(store.get("lokana.pane3"), "in", "impor 4->2: lokana.pane3 tersimpan");
+
+  // Split mati di impor: semua slot Rust dikosongkan, tapi
+  // companion + paneIds pilihan tetap tersimpan.
+  reset({ splitOnStore: "0" });
+  await api.reconcileImportedSplit();
+  assert.deepEqual(modeCalls(), [{ mode: 1, ratioX: 0.5, ratioY: 0.5 }],
+    "impor split mati: layout_set_mode 1");
+  assert.deepEqual(compCalls(), [{ id: null, url: null }],
+    "impor split mati: slot companion Rust dikosongkan");
+  assert.deepEqual(paneCalls(), [
+    { slot: 2, id: null, url: null },
+    { slot: 3, id: null, url: null },
+  ], "impor split mati: slot bawah Rust dikosongkan");
+  assert.equal(state.splitOn, false);
+  assert.equal(state.companionId, "Muse", "impor split mati: companion tersimpan");
+  assert.deepEqual(state.paneIds, [null, null, "yt", "in"],
+    "impor split mati: paneIds tersimpan");
+  assert.equal(store.get("lokana.pane2"), "yt", "impor split mati: storage pane2 utuh");
+
+  // Companion berubah / absen / basi saat mode 4.
+  reset({ companionId: "tg" });
+  await api.reconcileImportedSplit();
+  assert.deepEqual(compCalls(), [{ id: "tg", url: "https://tg.example/" }],
+    "impor companion berubah: companion baru di-push");
+  reset({ companionId: null });
+  await api.reconcileImportedSplit();
+  assert.deepEqual(compCalls(), [{ id: null, url: null }],
+    "impor companion absen: slot Rust dikosongkan");
+  assert.ok(pickerRenders >= 1, "impor companion absen: picker ditampilkan");
+  reset({ companionId: "ghost" });
+  await api.reconcileImportedSplit();
+  assert.deepEqual(compCalls(), [{ id: null, url: null }],
+    "impor companion basi: slot Rust dikosongkan");
+  assert.equal(state.companionId, null, "impor companion basi: pilihan dibuang");
+  assert.equal(store.has("lokana.splitCompanion"), false,
+    "impor companion basi: storage dibuang");
+
+  // Layanan utama hilang di impor: split tersuspensi, slot
+  // Rust dikosongkan, tapi preferensi splitOn/paneIds di
+  // storage tidak ditimpa.
+  reset({ activeId: null });
+  await api.reconcileImportedSplit();
+  assert.deepEqual(modeCalls(), [{ mode: 1, ratioX: 0.5, ratioY: 0.5 }],
+    "impor aktif hilang: layout_set_mode 1");
+  assert.deepEqual(paneCalls(), [
+    { slot: 2, id: null, url: null },
+    { slot: 3, id: null, url: null },
+  ], "impor aktif hilang: slot bawah Rust dikosongkan");
+  assert.equal(store.get("lokana.splitOn"), "1",
+    "impor aktif hilang: preferensi splitOn tersimpan");
+  assert.deepEqual(state.paneIds, [null, null, "yt", "in"],
+    "impor aktif hilang: paneIds tersimpan");
+
+  // Wiring: reloadImportedState memanggil rekonsiliasi ini
+  // (bukan exitSplit yang menimpa preferensi), dan reaper
+  // Rust memakai cleanup destroy_webview yang sama.
+  const rStart = js.indexOf("async function reloadImportedState");
+  const rEnd = js.indexOf("// Keyboard:", rStart);
+  assert.ok(rStart > 0 && rEnd > rStart, "slice reloadImportedState ditemukan");
+  const reloadSlice = js.slice(rStart, rEnd);
+  assert.ok(reloadSlice.includes("await reconcileImportedSplit()"),
+    "reloadImportedState merekonsiliasi split ke Rust");
+  assert.ok(!reloadSlice.includes("exitSplit()"),
+    "reloadImportedState tidak menimpa preferensi via exitSplit");
+  const reaperStart = libRs.indexOf("fn spawn_idle_webview_reaper");
+  const reaperEnd = libRs.indexOf("fn set_power_hints", reaperStart);
+  assert.ok(reaperStart > 0 && reaperEnd > reaperStart, "slice idle reaper ditemukan");
+  const reaperSlice = libRs.slice(reaperStart, reaperEnd);
+  assert.ok(reaperSlice.includes("destroy_webview(&app, &state, &id)"),
+    "idle reaper memakai cleanup destroy_webview");
+  assert.ok(reaperSlice.includes('"service-evicted"'),
+    "idle reaper tetap emit service-evicted");
+  assert.ok(libRs.includes("forget_destroyed_webview_clears_every_slot"),
+    "unit test Rust forget_destroyed_webview ada");
+  console.log("rekonsiliasi impor split + idle reaper tests OK");
+}
