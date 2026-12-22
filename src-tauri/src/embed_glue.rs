@@ -16,6 +16,25 @@
 // berhenti menyentuh Excel hung), COM timeout+kill. Belum
 // terbukti di PC Papah; CI tidak punya Excel berlisensi.
 //
+// MODEL KOLAPS RIBBON — SKENARIO TERPISAH (veto corrector
+// PR #29, jangan dicampur jadi satu akar):
+// A. Caption-strip: Office menggambar caption+QAT+tab ribbon
+//    di strip non-client yang hanya ada selama WS_CAPTION
+//    dipertahankan; mencabut caption mengkolapskan strip itu
+//    (bukti PC Papah v0.3.9/v0.3.10, langsung Name Box).
+// B. SW_HIDE/show: menyembunyikan XLMAIN lalu menampilkannya
+//    lagi mengkolapskan host ribbon saat kembali (bukti
+//    sejenis VirtuaWin + regresi switch WA->Excel v0.3.16),
+//    walau caption utuh.
+// C. Reparent child lintas proses: risiko crash/input/fokus
+//    tersendiri, hanya PC Papah yang membuktikan.
+// Memperbaiki B (move-hide) TIDAK memberi izin melakukan A
+// (strip caption): child-embed wajib menghindari A dan B
+// sekaligus — caption+QAT dipertahankan di dalam child,
+// switch memakai move-hide. Harness dummy memodelkan A dan
+// B secara terpisah dan gagal bila glue memicu salah satu;
+// itu konsistensi model, BUKAN bukti ribbon Excel asli.
+//
 // FREE-NATIVE (arsitektur baru, belum terbukti di PC Papah):
 // COM ribbon sehat (Height~178 Visible True HideRibbon False)
 // tapi child MsoCommandBar h=0 = layout docking atas kolaps,
@@ -802,6 +821,135 @@ pub fn glued_style_ab(cur: isize, orig: isize, free_native: bool) -> isize {
     } else {
         glued_style(cur, orig)
     }
+}
+
+/// Arsitektur embed (v0.3.17, koreksi Papah: free-native
+/// ngambang DITOLAK sebagai pengalaman akhir). Default
+/// Child: XLMAIN benar-benar child HWND Lokana (SetParent,
+/// WS_CHILD), gerak/resize/minimize menyatu, taskbar/Alt-Tab
+/// hanya Lokana. Switch layanan/modal TIDAK SW_HIDE (bukti
+/// VirtuaWin: hide XLMAIN = ribbon hilang saat kembali;
+/// hide-by-moving menyembuhkan) melainkan move-hide offset
+/// di luar clip parent, ribbon layout tidak disentuh.
+/// FreeNative/LegacyOwned hanya fallback env eksplisit bila
+/// PC membuktikan child crash/input mati (restart wajib).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EmbedMode {
+    Child,
+    FreeNative,
+    LegacyOwned,
+}
+pub fn embed_mode_from_env(embed: Option<&str>, no_owner: Option<&str>) -> EmbedMode {
+    match embed {
+        Some("free") | Some("free-native") => EmbedMode::FreeNative,
+        Some("legacy") | Some("owned") => EmbedMode::LegacyOwned,
+        Some("child") => EmbedMode::Child,
+        _ if no_owner == Some("0") => EmbedMode::LegacyOwned,
+        _ => EmbedMode::Child,
+    }
+}
+pub const WS_CLIPSIBLINGS_BIT: isize = 0x0400_0000;
+pub const WS_EX_TOOLWINDOW_BIT: isize = 0x0000_0080;
+pub const WS_EX_APPWINDOW_BIT: isize = 0x0004_0000;
+/// Style child-embed (murni): WS_CHILD+CLIPSIBLINGS+VISIBLE,
+/// WS_CAPTION+WS_SYSMENU DIPERTAHANKAN (skenario kolaps A:
+/// caption/QAT/tab ribbon Office hidup di strip non-client
+/// caption; mencabutnya = ribbon hilang, bukti v0.3.10).
+/// Yang dicabut hanya popup/thickframe/min-max box/state
+/// supaya Excel tidak bisa di-resize/minimize/maximize
+/// keluar pane. Caption+QAT tampil di dalam pane seperti
+/// Excel asli; tombol close sysmenu tetap ada (klik =
+/// WM_CLOSE Excel, dialog simpan Excel yang memutuskan),
+/// drag caption dikoreksi glue monitor ke pane. Urutan
+/// MSDN SetParent: style diubah SEBELUM SetParent.
+pub fn child_embed_style(cur: isize) -> isize {
+    (cur | WS_CHILD_BIT | WS_CLIPSIBLINGS_BIT | WS_VISIBLE_BIT
+        | WS_CAPTION_BIT | WS_SYSMENU_BIT)
+        & !(WS_POPUP_BIT
+            | WS_MINIMIZEBOX_BIT | WS_MAXIMIZEBOX_BIT
+            | WS_THICKFRAME_BIT | WS_MINIMIZE_BIT | WS_MAXIMIZE_BIT)
+}
+
+/// Keputusan show(true) (murni, veto PR #29): child yang
+/// move-hidden TIDAK cukup di-ShowWindow (tetap di offset
+/// -10000, dialog orphan ikut tidak terlihat). Kembali ke
+/// target pane terakhir bila diketahui; tanpa target/parent
+/// mati, restore jadi jendela normal terlihat.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ShowTrueAction {
+    ShowWindow,
+    MoveToPane,
+    RestoreTopLevel,
+}
+pub fn show_true_action(
+    child_embedded: bool,
+    move_hidden: bool,
+    has_pane_target: bool,
+    parent_alive: bool,
+) -> ShowTrueAction {
+    if !child_embedded {
+        ShowTrueAction::ShowWindow
+    } else if move_hidden && has_pane_target && parent_alive {
+        ShowTrueAction::MoveToPane
+    } else if move_hidden {
+        ShowTrueAction::RestoreTopLevel
+    } else {
+        ShowTrueAction::ShowWindow
+    }
+}
+pub fn glued_style_mode(cur: isize, orig: isize, mode: EmbedMode) -> isize {
+    match mode {
+        EmbedMode::Child => child_embed_style(cur),
+        EmbedMode::FreeNative => free_native_style(cur, orig),
+        EmbedMode::LegacyOwned => glued_style(cur, orig),
+    }
+}
+/// Exstyle per mode (murni): child tidak punya taskbar/
+/// Alt-Tab sendiri; APPWINDOW dicabut sebagai sabuk bila
+/// shell sempat mendaftarkan tombol sebelum reparent.
+/// Free-native fallback: TOOLWINDOW + cabut APPWINDOW
+/// (satu taskbar Lokana, tanpa Alt-Tab Excel terpisah).
+/// Legacy owned: native utuh (owned tanpa APPWINDOW memang
+/// tidak dapat tombol; APPWINDOW native dibiarkan).
+pub fn glued_exstyle(cur: isize, mode: EmbedMode) -> isize {
+    match mode {
+        EmbedMode::Child => cur & !WS_EX_APPWINDOW_BIT,
+        EmbedMode::FreeNative => (cur | WS_EX_TOOLWINDOW_BIT) & !WS_EX_APPWINDOW_BIT,
+        EmbedMode::LegacyOwned => cur,
+    }
+}
+/// Move-hide offset (koordinat client parent): jauh di luar
+/// clip parent, ukuran dipertahankan supaya layout ribbon
+/// Excel tidak berubah selama switch WA/modal/lock.
+pub const MOVE_HIDE_OFFSET: i32 = -10_000;
+pub fn move_hidden_rect(win: (i32, i32, i32, i32)) -> bool {
+    win.2 < -5_000 || win.3 < -5_000
+}
+/// Aktivasi saat kembali (murni): jalur awal open =
+/// COM activate + fokus Excel; jalur return lama =
+/// SW_SHOWNOACTIVATE + fokus dikembalikan ke Lokana +
+/// watchdog reassert activate=false sesudah cooldown 15dtk.
+/// Beda jalur itulah regresi ribbon switch. Return/explicit
+/// sekarang mengaktivasi Excel sekali (dialog modal Excel
+/// terbuka = jangan rebut fokus dari dialog).
+pub fn activate_on_return(
+    show: bool,
+    show_transition: bool,
+    explicit: bool,
+    dialog_open: bool,
+) -> bool {
+    show && (show_transition || explicit) && !dialog_open
+}
+/// Reassert watchdog pertama sesudah return (murni): probe
+/// segera, bila ribbon belum Full reassert SEKETIKA dengan
+/// aktivasi (meniru jalur open), bukan menunggu cooldown
+/// 15dtk. Attempt berikut kembali ke backoff biasa.
+pub fn return_reassert_due(
+    health: RibbonHealth,
+    return_pending: bool,
+    attempts: u32,
+) -> bool {
+    health != RibbonHealth::Full && return_pending && attempts == 0
 }
 
 /// Owner cleanup (murni): free-native tidak pernah memasang
@@ -1618,6 +1766,8 @@ pub mod embed_win {
         detached: bool,
         // Raise sekali saat Lokana baru foreground.
         owner_was_foreground: bool,
+        taskbar_delete_count: u32,
+        activate_count: u32,
     }
     impl GlueMemory {
         fn fresh(target: (i32, i32, i32, i32), win: (i32, i32, i32, i32), show: bool) -> Self {
@@ -1633,6 +1783,7 @@ pub mod embed_win {
                 last_full_diag: None, last_health: None, diag_full_current: false,
                 verified_clamp_state: false,
                 detached: false, owner_was_foreground: false,
+                taskbar_delete_count: 0, activate_count: 0,
             }
         }
         fn record(&mut self, kind: u8) {
@@ -1670,13 +1821,92 @@ pub mod embed_win {
     /// LOKANA_EXCEL_NO_OWNER unset/=1 = free-native,
     /// =0 = fallback legacy owned+strip (dibaca sekali,
     /// mengubahnya WAJIB restart Lokana).
-    pub fn free_native() -> bool {
-        static FN: OnceLock<bool> = OnceLock::new();
-        *FN.get_or_init(|| {
-            super::free_native_from_env(
+    pub fn embed_mode() -> super::EmbedMode {
+        static MODE: OnceLock<super::EmbedMode> = OnceLock::new();
+        *MODE.get_or_init(|| {
+            super::embed_mode_from_env(
+                std::env::var("LOKANA_EXCEL_EMBED").ok().as_deref(),
                 std::env::var("LOKANA_EXCEL_NO_OWNER").ok().as_deref(),
             )
         })
+    }
+    pub fn free_native() -> bool {
+        embed_mode() != super::EmbedMode::LegacyOwned
+    }
+    pub fn mode_label() -> &'static str {
+        match embed_mode() {
+            super::EmbedMode::Child => "child-embed",
+            super::EmbedMode::FreeNative => "free-native",
+            super::EmbedMode::LegacyOwned => "legacy-owned",
+        }
+    }
+    /// Sabuk taskbar: ITaskbarList::DeleteTab sekali per
+    /// reparent/show-transition. Child/toolwindow sudah
+    /// tidak dapat tombol; DeleteTab menghapus tombol yang
+    /// sempat terdaftar shell sebelum style/reparent berlaku
+    /// (perubahan style dinamis baru dibaca shell sesudah
+    /// hide->show). Gagal = dicatat diag, bukan fatal.
+    pub fn delete_taskbar_tab(raw: isize) -> bool {
+        use windows::Win32::System::Com::{
+            CoCreateInstance, CoInitializeEx, CoUninitialize,
+            CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+        };
+        use windows::Win32::UI::Shell::{ITaskbarList, TaskbarList};
+        unsafe {
+            let inited = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+            let ok = CoCreateInstance::<_, ITaskbarList>(
+                &TaskbarList, None, CLSCTX_INPROC_SERVER,
+            )
+            .and_then(|list| list.HrInit().and_then(|_| list.DeleteTab(hwnd(raw))))
+            .is_ok();
+            if inited {
+                CoUninitialize();
+            }
+            ok
+        }
+    }
+    pub fn add_taskbar_tab(raw: isize) -> bool {
+        use windows::Win32::System::Com::{
+            CoCreateInstance, CoInitializeEx, CoUninitialize,
+            CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+        };
+        use windows::Win32::UI::Shell::{ITaskbarList, TaskbarList};
+        unsafe {
+            let inited = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+            let ok = CoCreateInstance::<_, ITaskbarList>(
+                &TaskbarList, None, CLSCTX_INPROC_SERVER,
+            )
+            .and_then(|list| list.HrInit().and_then(|_| list.AddTab(hwnd(raw))))
+            .is_ok();
+            if inited {
+                CoUninitialize();
+            }
+            ok
+        }
+    }
+    /// Fokus child Excel lintas proses: foreground ke Lokana
+    /// (parent), AttachThreadInput sesaat supaya SetFocus ke
+    /// EXCEL7 diterima, lalu detach (tidak menempel permanen:
+    /// Excel hang tidak menyeret antrean input Lokana).
+    pub fn focus_child(excel: isize, owner: isize) {
+        use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+        use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+        unsafe {
+            let _ = SetForegroundWindow(hwnd(owner));
+            let target = {
+                let c = excel7_child(excel);
+                if c != 0 { c } else { excel }
+            };
+            let mut excel_tid: u32 = 0;
+            GetWindowThreadProcessId(hwnd(target), Some(&mut excel_tid));
+            let cur_tid = GetCurrentThreadId();
+            let attached = excel_tid != 0 && excel_tid != cur_tid
+                && AttachThreadInput(cur_tid, excel_tid, true).as_bool();
+            let _ = SetFocus(Some(hwnd(target)));
+            if attached {
+                let _ = AttachThreadInput(cur_tid, excel_tid, false);
+            }
+        }
     }
     /// Owner hwnd ini milik Lokana sendiri atau stale (sisa
     /// Lokana lama yang sudah mati pasca-restart/upgrade/
@@ -1706,7 +1936,11 @@ pub mod embed_win {
             if !alive(excel) || (show && is_hung(excel)) {
                 return false;
             }
-            if IsWindowVisible(ex).as_bool() != show {
+            let mode = embed_mode();
+            // Child move-hide: WS_VISIBLE tetap, yang berubah
+            // posisi (offset di luar clip parent). is_visible
+            // sudah memperhitungkan move-hide.
+            if is_visible(excel) != show {
                 return false;
             }
             if !show {
@@ -1723,14 +1957,23 @@ pub mod embed_win {
                 return false;
             }
             let cur = get_long(excel, GWL_STYLE);
-            if super::glued_style_ab(cur, orig_of(excel).0, free_native()) != cur {
+            if super::glued_style_mode(cur, orig_of(excel).0, mode) != cur {
+                return false;
+            }
+            if super::glued_exstyle(get_long(excel, GWL_EXSTYLE), mode)
+                != get_long(excel, GWL_EXSTYLE)
+            {
                 return false;
             }
             // Free-native: owner TIDAK boleh Lokana (sisa
             // owned lama dibersihkan glue sekali); owner
             // pihak lain dibiarkan. Legacy: owner = Lokana.
             let cur_owner = get_long(excel, GWLP_HWNDPARENT);
-            if owner_action_now(cur_owner, owner)
+            if mode == super::EmbedMode::Child {
+                if cur_owner != owner {
+                    return false;
+                }
+            } else if owner_action_now(cur_owner, owner)
                 != super::OwnerAction::Keep
             {
                 return false;
@@ -1780,6 +2023,72 @@ pub mod embed_win {
     /// Dialog modal Excel (veto): jendela #32770 visible
     /// milik PID Excel tertempel — dialog tersembunyi di
     /// belakang Lokana adalah penyebab COM menggantung.
+    /// HWND dialog #32770 milik PID Excel (visible maupun
+    /// tersembunyi): dialog orphan yang ikut move-hidden/
+    /// SW_HIDE harus bisa ditampilkan lagi, bukan hanya
+    /// dihitung saat visible.
+    pub fn excel_dialog_hwnds(excel: isize) -> Vec<isize> {
+        use windows::core::BOOL;
+        struct Ctx { pid: u32, out: Vec<isize> }
+        unsafe extern "system" fn collect(hwnd_: HWND, lparam: LPARAM) -> BOOL {
+            unsafe {
+                let ctx = &mut *(lparam.0 as *mut Ctx);
+                if ctx.out.len() >= 4 {
+                    return BOOL(0);
+                }
+                let mut pid: u32 = 0;
+                GetWindowThreadProcessId(hwnd_, Some(&mut pid as *mut u32));
+                if pid == ctx.pid {
+                    let mut buf = [0u16; 64];
+                    let n = GetClassNameW(hwnd_, &mut buf);
+                    let class = if n > 0 {
+                        String::from_utf16_lossy(&buf[..n as usize])
+                    } else { String::new() };
+                    if class == "#32770" {
+                        ctx.out.push(hwnd_.0 as isize);
+                    }
+                }
+                BOOL(1)
+            }
+        }
+        let mut ctx = Ctx { pid: excel_pid(excel), out: Vec::new() };
+        if ctx.pid == 0 {
+            return ctx.out;
+        }
+        unsafe {
+            let _ = EnumWindows(Some(collect), LPARAM(&mut ctx as *mut Ctx as isize));
+        }
+        ctx.out
+    }
+    /// Tampilkan dialog Excel yang tersembunyi/di luar layar
+    /// (orphan sesudah move-hide/SW_HIDE): ShowWindow, pindah
+    /// ke area terlihat bila rect-nya di offset, foreground
+    /// best-effort. Dialog yang sudah terlihat normal hanya
+    /// di-raise, tidak digeser.
+    pub fn raise_excel_dialogs(excel: isize) {
+        for dlg in excel_dialog_hwnds(excel) {
+            unsafe {
+                let r = window_rect(hwnd(dlg)).unwrap_or_default();
+                let offscreen = super::move_hidden_rect((r.left, r.top, r.right, r.bottom))
+                    || r.right <= 0 || r.bottom <= 0;
+                if offscreen {
+                    let _ = SetWindowPos(
+                        hwnd(dlg), Some(HWND_TOP), 160, 160,
+                        (r.right - r.left).clamp(320, 900),
+                        (r.bottom - r.top).clamp(200, 700),
+                        SWP_SHOWWINDOW,
+                    );
+                } else {
+                    let _ = ShowWindow(hwnd(dlg), SW_SHOW);
+                    let _ = SetWindowPos(
+                        hwnd(dlg), Some(HWND_TOP), 0, 0, 0, 0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+                    );
+                }
+                let _ = SetForegroundWindow(hwnd(dlg));
+            }
+        }
+    }
     pub fn excel_dialogs(excel: isize) -> Vec<String> {
         use windows::core::BOOL;
         struct Ctx { pid: u32, out: Vec<String> }
@@ -2033,17 +2342,31 @@ pub mod embed_win {
             // Authoritative pane: WA service pane minus drawer strip.
             let target = pane_target(&rect, origin.x, origin.y, client_w, client_h);
             let (x, y, w, h) = (target.x, target.y, target.w, target.h);
+            let mode = embed_mode();
+            let child_mode = mode == super::EmbedMode::Child;
             let cur_style = get_long(excel, GWL_STYLE);
             let style_before = cur_style;
-            let want_style = super::glued_style_ab(cur_style, orig_of(excel).0, free_native());
+            let want_style = super::glued_style_mode(cur_style, orig_of(excel).0, mode);
             let style_changed = want_style != cur_style;
+            let cur_ex = get_long(excel, GWL_EXSTYLE);
+            let want_ex = super::glued_exstyle(cur_ex, mode);
+            let ex_changed = want_ex != cur_ex;
             let cur_owner = get_long(excel, GWLP_HWNDPARENT);
             let owner_act = owner_action_now(cur_owner, owner);
-            let owner_changed = owner_act != super::OwnerAction::Keep;
-            let vis_now = IsWindowVisible(ex).as_bool();
+            // Child: parent WAJIB Lokana (SetParent). Mode lain:
+            // aturan owner lama (free: bersihkan, legacy: pasang).
+            let owner_changed = if child_mode {
+                cur_owner != owner
+            } else {
+                owner_act != super::OwnerAction::Keep
+            };
+            // Child move-hide: visible di pane = WS_VISIBLE dan
+            // tidak di offset move-hide. SW_HIDE tidak dipakai
+            // untuk switch (ribbon kolaps saat kembali).
+            let vis_now = is_visible(excel);
             let vis_changed = vis_now != show;
-            let zoomed = show && IsZoomed(ex).as_bool();
-            let iconic = show && IsIconic(ex).as_bool();
+            let zoomed = show && !child_mode && IsZoomed(ex).as_bool();
+            let iconic = show && !child_mode && IsIconic(ex).as_bool();
             let vis0 = visible_bounds(ex);
             let fits = |b: &RECT| {
                 b.left == x && b.top == y && b.right - b.left == w && b.bottom - b.top == h
@@ -2071,7 +2394,7 @@ pub mod embed_win {
                 Some(m) if m.verified && m.verified_clamp_state
                     && same_target && same_show
                     && mem_matches_win && !same_rect && show
-                    && !style_changed && !owner_changed
+                    && !style_changed && !ex_changed && !owner_changed
                     && !vis_changed && !zoomed
                     && now < m.next_retry =>
                 {
@@ -2116,7 +2439,7 @@ pub mod embed_win {
                         .map(|t| t.elapsed().as_millis() as u64),
                 },
             );
-            let detached_now = matches!(
+            let detached_now = !child_mode && matches!(
                 detached_decision,
                 super::DetachedDecision::DetachNow
                     | super::DetachedDecision::StayDetached
@@ -2124,10 +2447,10 @@ pub mod embed_win {
             let needs_touch = if detached_now {
                 false
             } else if show {
-                style_changed || owner_changed || vis_changed
+                style_changed || ex_changed || owner_changed || vis_changed
                     || zoomed || iconic || !same_rect
             } else {
-                vis_changed
+                vis_changed || ex_changed || owner_changed
             };
             // Recheck clamp terverifikasi: semua selain rect
             // sudah ok dan rect persis rect clamp terverifikasi
@@ -2135,7 +2458,7 @@ pub mod embed_win {
             let verified_clamp_recheck = match &mem {
                 Some(m) => m.verified && m.verified_clamp_state
                     && same_target && same_show && mem_matches_win
-                    && show && !same_rect && !style_changed
+                    && show && !same_rect && !style_changed && !ex_changed
                     && !owner_changed && !vis_changed && !zoomed,
                 None => false,
             };
@@ -2262,20 +2585,34 @@ pub mod embed_win {
                         m.style_changes += 1;
                         m.record(0);
                     }
+                    if ex_changed {
+                        set_long(excel, GWL_EXSTYLE, want_ex);
+                        m.ex_changes += 1;
+                        m.record(0);
+                    }
                     if owner_changed {
-                        // Free-native: bersihkan owner Lokana
-                        // lama SEKALI ke 0. Legacy fallback:
-                        // pasang owner Lokana.
-                        let new_owner = match owner_act {
-                            super::OwnerAction::ClearLokanaOwner => 0,
-                            _ => owner,
-                        };
-                        set_long(excel, GWLP_HWNDPARENT, new_owner);
+                        if child_mode {
+                            // Urutan MSDN: style WS_CHILD sudah
+                            // dipasang di atas, baru SetParent.
+                            // Excel sudah ditampilkan + ribbon
+                            // Full diverifikasi jalur open
+                            // sebelum reparent pertama.
+                            let _ = SetParent(ex, Some(hwnd(owner)));
+                        } else {
+                            // Free-native: bersihkan owner Lokana
+                            // lama SEKALI ke 0. Legacy fallback:
+                            // pasang owner Lokana.
+                            let new_owner = match owner_act {
+                                super::OwnerAction::ClearLokanaOwner => 0,
+                                _ => owner,
+                            };
+                            set_long(excel, GWLP_HWNDPARENT, new_owner);
+                        }
                         m.owner_changes += 1;
                         m.record(1);
                     }
                     let need_swp = vis_changed || zoomed || iconic
-                        || style_changed || owner_changed
+                        || style_changed || ex_changed || owner_changed
                         || (show && !same_rect);
                     let mut landed_fit = same_rect;
                     let mut pulse_down = false;
@@ -2309,13 +2646,23 @@ pub mod embed_win {
                         let raise = show && (vis_changed || zoomed
                             || iconic
                             || intent == super::GlueIntent::Explicit);
-                        pulse_down = raise
+                        // Child: z-order sibling HWND_TOP saja,
+                        // tanpa topmost-pulse (child tidak
+                        // bersaing dengan window top-level) dan
+                        // tanpa SHOW/HIDEWINDOW (move-hide).
+                        pulse_down = !child_mode && raise
                             && (get_long(excel, GWL_EXSTYLE) as u32
                                 & WS_EX_TOPMOST.0 == 0);
                         let mut flags = SWP_NOACTIVATE
                             | if raise { SET_WINDOW_POS_FLAGS(0) } else { SWP_NOZORDER }
-                            | if show { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
-                        if style_changed || owner_changed {
+                            | if child_mode {
+                                SET_WINDOW_POS_FLAGS(0)
+                            } else if show {
+                                SWP_SHOWWINDOW
+                            } else {
+                                SWP_HIDEWINDOW
+                            };
+                        if style_changed || ex_changed || owner_changed {
                             // SetWindowLongPtr style/owner butuh
                             // SWP_FRAMECHANGED agar berlaku
                             // (docs SetWindowLongPtr); owner-only
@@ -2337,8 +2684,21 @@ pub mod embed_win {
                         for attempt in 0..2 {
                             attempts = attempt + 1;
                             insets_used = insets;
-                            let (wx, wy, ww, wh) =
+                            let (mut wx, mut wy, ww, wh) =
                                 compensated_window_rect(&target, insets);
+                            if child_mode {
+                                // SetWindowPos child = koordinat
+                                // client parent, bukan layar.
+                                // Hide = move-hide offset (ukuran
+                                // sama, layout ribbon utuh).
+                                if show {
+                                    wx -= origin.x;
+                                    wy -= origin.y;
+                                } else {
+                                    wx = super::MOVE_HIDE_OFFSET;
+                                    wy = super::MOVE_HIDE_OFFSET;
+                                }
+                            }
                             let insert_after = if pulse_down {
                                 Some(HWND_TOPMOST)
                             } else if raise {
@@ -2353,6 +2713,10 @@ pub mod embed_win {
                             if flags & SWP_FRAMECHANGED != SET_WINDOW_POS_FLAGS(0) {
                                 m.frame_count += 1;
                                 m.record(3);
+                            }
+                            if !show {
+                                landed_fit = true;
+                                break;
                             }
                             let Some((after, _)) = visible_bounds(ex) else { break };
                             if fits(&after) {
@@ -2406,21 +2770,49 @@ pub mod embed_win {
                         m.swp_count += 1;
                         m.record(2);
                     }
+                    // Aktivasi return/explicit (beda jalur
+                    // awal vs return = akar ribbon switch):
+                    // fokus ke Excel sekali, dialog modal
+                    // Excel tidak direbut. Sabuk taskbar
+                    // DeleteTab sekali per transisi/reparent.
+                    if super::activate_on_return(
+                        show, show_transition,
+                        intent == super::GlueIntent::Explicit,
+                        show && excel_dialogs(excel).is_empty() == false,
+                    ) {
+                        if child_mode {
+                            focus_child(excel, owner);
+                        } else {
+                            let _ = SetForegroundWindow(ex);
+                        }
+                        m.activate_count += 1;
+                        focus_restored_early = true;
+                    }
+                    if show && (vis_changed || owner_changed)
+                        && delete_taskbar_tab(excel)
+                    {
+                        m.taskbar_delete_count += 1;
+                    }
                     // Verifikasi pasca-sentuh: rect + style +
                     // owner + vis + zoomed. landed_fit saja
                     // TIDAK mereset reverts (blocker 1).
                     let after_b = visible_bounds(ex);
                     let post_rect_ok = after_b.map(|(b, _)| fits(&b)).unwrap_or(false);
-                    let post_style_ok = super::glued_style_ab(
-                        get_long(excel, GWL_STYLE), orig_of(excel).0, free_native())
-                        == get_long(excel, GWL_STYLE);
-                    let post_owner_ok = owner_action_now(
-                        get_long(excel, GWLP_HWNDPARENT), owner)
-                        == super::OwnerAction::Keep;
-                    let post_vis_ok = IsWindowVisible(ex).as_bool() == show;
+                    let post_style_ok = super::glued_style_mode(
+                        get_long(excel, GWL_STYLE), orig_of(excel).0, mode)
+                        == get_long(excel, GWL_STYLE)
+                        && super::glued_exstyle(get_long(excel, GWL_EXSTYLE), mode)
+                            == get_long(excel, GWL_EXSTYLE);
+                    let post_owner_ok = if child_mode {
+                        get_long(excel, GWLP_HWNDPARENT) == owner
+                    } else {
+                        owner_action_now(get_long(excel, GWLP_HWNDPARENT), owner)
+                            == super::OwnerAction::Keep
+                    };
+                    let post_vis_ok = is_visible(excel) == show;
                     let post_ok = if show {
                         post_rect_ok && post_style_ok && post_owner_ok
-                            && post_vis_ok && !IsZoomed(ex).as_bool() && !IsIconic(ex).as_bool()
+                            && post_vis_ok && (child_mode || (!IsZoomed(ex).as_bool() && !IsIconic(ex).as_bool()))
                     } else {
                         post_vis_ok
                     };
@@ -2433,8 +2825,8 @@ pub mod embed_win {
                     }
                     m.show = show;
                     if verified_clamp && post_style_ok && post_owner_ok
-                        && post_vis_ok && !IsZoomed(ex).as_bool()
-                        && !IsIconic(ex).as_bool()
+                        && post_vis_ok && (child_mode || (!IsZoomed(ex).as_bool()
+                        && !IsIconic(ex).as_bool()))
                     {
                         m.verified = true;
                         m.verified_clamp_state = true;
@@ -2610,7 +3002,7 @@ pub mod embed_win {
                 )
             };
             let deviation_line = format!(
-                "deviasiDariNative: popup={} maximize={} minimize={} maxbox={} minbox={} appwindow={}(native,dibiarkan) owner={} corner=native noactivate=selalu(SWP_NOACTIVATE+SW_SHOWNOACTIVATE) raise=topmost-pulse-sesaat(tidak-menetap-topmost) framechanged={}",
+                "deviasiDariNative: popup={} maximize={} minimize={} maxbox={} minbox={} appwindow={} toolwindow={} owner={} hideMethod={} taskbarDeleteTab={} activateReturn={} framechanged={}",
                 if style_now & WS_POPUP.0 != 0 { "ADA(native)" } else { "tidak-ada" },
                 if style_now & WS_MAXIMIZE.0 != 0 { "ADA" } else { "dicabut" },
                 if style_now & WS_MINIMIZE.0 != 0 { "ADA" } else { "dicabut" },
@@ -2618,12 +3010,18 @@ pub mod embed_win {
                 if style_now & WS_MINIMIZEBOX.0 != 0 { "ADA" } else { "dicabut" },
                 if (get_long(excel, GWL_EXSTYLE) as u32) & WS_EX_APPWINDOW.0 != 0 {
                     "ADA"
+                } else { "dicabut(taskbar-satu-Lokana)" },
+                if (get_long(excel, GWL_EXSTYLE) as u32) & WS_EX_TOOLWINDOW.0 != 0 {
+                    "ADA"
                 } else { "tidak-ada" },
                 if get_long(excel, GWLP_HWNDPARENT) == owner {
-                    "Lokana"
+                    if child_mode { "parent-Lokana(child-embed)" } else { "Lokana" }
                 } else if get_long(excel, GWLP_HWNDPARENT) == 0 {
                     "tidak-ada(free-native)"
                 } else { "pihak-lain(dibiarkan)" },
+                if child_mode { "move-offset(bukan-SW_HIDE)" } else { "SW_HIDE" },
+                m.taskbar_delete_count,
+                m.activate_count,
                 if style_changed && touched { "tick-ini" } else { "tidak" },
             );
             // Churn jendela geser 60dtk (blocker 7), bukan
@@ -2642,7 +3040,7 @@ pub mod embed_win {
                 m.created.elapsed().as_secs(),
                 excel_pid(excel), count_excel_processes(), excel, owner,
                 get_long(excel, GWLP_HWNDPARENT),
-                if free_native() { "free-native" } else { "legacy-owned" },
+                mode_label(),
                 m.detached as u8, health,
                 is_hung(excel) as u8,
                 if full_diag {
@@ -2733,8 +3131,22 @@ pub mod embed_win {
             )
         }
     }
+    /// Terlihat DI PANE: WS_VISIBLE dan tidak move-hidden.
+    /// Child switch memakai move-hide (ribbon utuh), jadi
+    /// IsWindowVisible saja tidak cukup sebagai kebenaran.
     pub fn is_visible(raw: isize) -> bool {
-        alive(raw) && unsafe { IsWindowVisible(hwnd(raw)).as_bool() }
+        if !alive(raw) || !unsafe { IsWindowVisible(hwnd(raw)).as_bool() } {
+            return false;
+        }
+        match window_rect(hwnd(raw)) {
+            Some(r) => !super::move_hidden_rect((r.left, r.top, r.right, r.bottom)),
+            None => false,
+        }
+    }
+    pub fn is_child_embedded(raw: isize) -> bool {
+        alive(raw)
+            && get_long(raw, GWL_STYLE) & super::WS_CHILD_BIT != 0
+            && get_long(raw, GWLP_HWNDPARENT) != 0
     }
     pub fn show(raw: isize, visible: bool) {
         // Serializer sama dengan glue (blocker 2); hanya
@@ -2744,13 +3156,70 @@ pub mod embed_win {
         if !alive(raw) || is_visible(raw) == visible {
             return;
         }
-        unsafe {
-            // SW_SHOWNOACTIVATE: showing glued Excel must never
-            // steal focus from Lokana (iterasi 2 focus assert).
-            let _ = ShowWindow(
-                hwnd(raw),
-                if visible { SW_SHOWNOACTIVATE } else { SW_HIDE },
-            );
+        if visible {
+            // Veto PR #29: child move-hidden yang di-show(true)
+            // wajib kembali ke pane target terakhir, atau
+            // restore top-level bila target/parent tidak ada
+            // (orphan). ShowWindow saja meninggalkannya di
+            // offset -10000 dan dialog simpan orphan tidak
+            // pernah terlihat user.
+            let child = is_child_embedded(raw);
+            let r = window_rect(hwnd(raw)).unwrap_or_default();
+            let move_hidden = super::move_hidden_rect((r.left, r.top, r.right, r.bottom));
+            let parent = get_long(raw, GWLP_HWNDPARENT);
+            let target = super::lock_recover(glue_memory())
+                .get(&raw).map(|m| m.target)
+                .filter(|t| t.2 > 0 && t.3 > 0);
+            match super::show_true_action(child, move_hidden, target.is_some(), alive(parent)) {
+                super::ShowTrueAction::MoveToPane => {
+                    let (tx, ty, tw, th) = target.unwrap();
+                    unsafe {
+                        let mut origin = POINT { x: 0, y: 0 };
+                        let _ = ClientToScreen(hwnd(parent), &mut origin);
+                        let _ = SetWindowPos(
+                            hwnd(raw), Some(HWND_TOP),
+                            tx - origin.x, ty - origin.y, tw, th,
+                            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                        );
+                    }
+                }
+                super::ShowTrueAction::RestoreTopLevel => {
+                    // Lepas child + pulihkan frame native +
+                    // posisi terlihat (jalur restore yang sama
+                    // dengan detach/exit, tanpa rebut fokus di
+                    // sini; pemanggil orphan memanggil focus).
+                    let (orig, orig_ex) = orig_of(raw);
+                    // restore_focus mengambil serializer sendiri:
+                    // lepas serializer show dulu supaya tidak
+                    // deadlock (Mutex tidak reentrant).
+                    drop(_serializer);
+                    restore_focus(raw, orig, orig_ex, false);
+                    raise_excel_dialogs(raw);
+                    return;
+                }
+                super::ShowTrueAction::ShowWindow => unsafe {
+                    let _ = ShowWindow(hwnd(raw), SW_SHOWNOACTIVATE);
+                },
+            }
+            raise_excel_dialogs(raw);
+        } else {
+            unsafe {
+                if is_child_embedded(raw) {
+                    // Move-hide: offset di luar clip parent,
+                    // ukuran sama, TANPA SW_HIDE (skenario
+                    // kolaps B: hide XLMAIN = ribbon hilang
+                    // saat kembali).
+                    let r = window_rect(hwnd(raw)).unwrap_or_default();
+                    let _ = SetWindowPos(
+                        hwnd(raw), None,
+                        super::MOVE_HIDE_OFFSET, super::MOVE_HIDE_OFFSET,
+                        (r.right - r.left).max(1), (r.bottom - r.top).max(1),
+                        SWP_NOACTIVATE | SWP_NOZORDER,
+                    );
+                } else {
+                    let _ = ShowWindow(hwnd(raw), SW_HIDE);
+                }
+            }
         }
         let mut mem = super::lock_recover(glue_memory());
         if let Some(m) = mem.get_mut(&raw) {
@@ -2824,6 +3293,11 @@ pub mod embed_win {
     /// di atas owner dan bukan transisi = nol sentuhan.
     /// Return true bila raise dilakukan.
     pub fn raise_once_if_owner_foreground(excel: isize, owner: isize) -> bool {
+        // Child-embed: z-order sibling diatur saat show;
+        // monitor idle nol sentuhan.
+        if embed_mode() == super::EmbedMode::Child {
+            return false;
+        }
         let _serializer = lock_serializer();
         if !alive(excel) || is_hung(excel) {
             return false;
@@ -2867,8 +3341,13 @@ pub mod embed_win {
         do_raise
     }
     pub fn focus(raw: isize) {
-        unsafe {
-            let _ = SetForegroundWindow(hwnd(raw));
+        let parent = get_long(raw, GWLP_HWNDPARENT);
+        if is_child_embedded(raw) && parent != 0 {
+            focus_child(raw, parent);
+        } else {
+            unsafe {
+                let _ = SetForegroundWindow(hwnd(raw));
+            }
         }
     }
     pub fn restore(raw: isize, orig_style: isize, orig_ex: isize) {
@@ -2885,6 +3364,11 @@ pub mod embed_win {
         forget(raw);
         unsafe {
             let ex = hwnd(raw);
+            // Child-embed dilepas sejati: SetParent(NULL)
+            // dulu, baru style/exstyle native dipulihkan.
+            if get_long(raw, GWL_STYLE) & super::WS_CHILD_BIT != 0 {
+                let _ = SetParent(ex, None);
+            }
             set_long(raw, GWLP_HWNDPARENT, 0);
             // orig_style 0 (placeholder / stripped capture) must
             // never leave a yatim borderless window: fall back to
@@ -2914,6 +3398,9 @@ pub mod embed_win {
                 let _ = SetForegroundWindow(ex);
             }
         }
+        // Detach/exit: Excel normal lagi, tombol taskbarnya
+        // kembali (DeleteTab sabuk saat tertempel dibatalkan).
+        let _ = add_taskbar_tab(raw);
     }
     pub fn close(raw: isize) {
         let _serializer = lock_serializer();
@@ -3975,6 +4462,70 @@ mod tests {
             "detached tidak di-raise");
         assert!(!raise_decision(false, false, true, false, false, true),
             "Lokana bukan foreground = jangan rebut z-order aplikasi lain");
+    }
+
+    #[test]
+    fn child_embed_default_move_hide_activate_return() {
+        use super::*;
+        // Default child-embed; free/legacy hanya env eksplisit.
+        assert_eq!(embed_mode_from_env(None, None), EmbedMode::Child);
+        assert_eq!(embed_mode_from_env(Some("child"), Some("0")), EmbedMode::Child);
+        assert_eq!(embed_mode_from_env(Some("free"), None), EmbedMode::FreeNative);
+        assert_eq!(embed_mode_from_env(None, Some("0")), EmbedMode::LegacyOwned);
+        let excel = WS_POPUP_BIT | WS_CAPTION_BIT | WS_THICKFRAME_BIT
+            | WS_SYSMENU_BIT | WS_MINIMIZEBOX_BIT | WS_MAXIMIZEBOX_BIT
+            | WS_VISIBLE_BIT | WS_MAXIMIZE_BIT;
+        let child = child_embed_style(excel);
+        assert_ne!(child & WS_CHILD_BIT, 0);
+        assert_ne!(child & WS_CLIPSIBLINGS_BIT, 0);
+        assert_ne!(child & WS_VISIBLE_BIT, 0, "move-hide butuh tetap visible");
+        for bit in [WS_POPUP_BIT, WS_MINIMIZEBOX_BIT, WS_MAXIMIZEBOX_BIT,
+                    WS_THICKFRAME_BIT, WS_MAXIMIZE_BIT, WS_MINIMIZE_BIT] {
+            assert_eq!(child & bit, 0, "frame top-level dicabut {bit:#x}");
+        }
+        // Skenario kolaps A: caption+sysmenu WAJIB utuh di
+        // child (QAT/tab ribbon Office di strip caption).
+        assert_ne!(child & WS_CAPTION_BIT, 0, "caption dipertahankan di child");
+        assert_ne!(child & WS_SYSMENU_BIT, 0, "sysmenu/QAT dipertahankan di child");
+        // Caption yang sudah ter-strip versi lama dipulihkan.
+        let stripped = excel & !(WS_CAPTION_BIT | WS_SYSMENU_BIT);
+        assert_ne!(child_embed_style(stripped) & WS_CAPTION_BIT, 0,
+            "caption ter-strip dipulihkan glue child");
+        // show(true) child move-hidden: kembali pane/restore,
+        // tidak pernah ShowWindow di offset.
+        assert_eq!(show_true_action(true, true, true, true),
+            ShowTrueAction::MoveToPane);
+        assert_eq!(show_true_action(true, true, false, true),
+            ShowTrueAction::RestoreTopLevel);
+        assert_eq!(show_true_action(true, true, true, false),
+            ShowTrueAction::RestoreTopLevel);
+        assert_eq!(show_true_action(true, false, true, true),
+            ShowTrueAction::ShowWindow);
+        assert_eq!(show_true_action(false, true, false, false),
+            ShowTrueAction::ShowWindow);
+        assert_eq!(child_embed_style(child), child, "idempotent");
+        // Taskbar satu Lokana: APPWINDOW cabut di child/free.
+        let ex = WS_EX_APPWINDOW_BIT | 0x200;
+        assert_eq!(glued_exstyle(ex, EmbedMode::Child) & WS_EX_APPWINDOW_BIT, 0);
+        let free_ex = glued_exstyle(ex, EmbedMode::FreeNative);
+        assert_ne!(free_ex & WS_EX_TOOLWINDOW_BIT, 0);
+        assert_eq!(free_ex & WS_EX_APPWINDOW_BIT, 0);
+        assert_eq!(glued_exstyle(ex, EmbedMode::LegacyOwned), ex);
+        // Move-hide terdeteksi, pane normal tidak.
+        assert!(move_hidden_rect((-10000, -10000, -8800, -9200)));
+        assert!(!move_hidden_rect((76, 44, 1400, 900)));
+        assert!(!move_hidden_rect((-500, -200, 700, 600)), "monitor negatif bukan move-hide");
+        // Aktivasi return/explicit, dialog tidak direbut.
+        assert!(activate_on_return(true, true, false, false));
+        assert!(activate_on_return(true, false, true, false));
+        assert!(!activate_on_return(true, false, false, false), "geometry biasa nol rebut fokus");
+        assert!(!activate_on_return(true, true, false, true), "dialog modal");
+        assert!(!activate_on_return(false, true, true, false));
+        // Reassert return seketika sekali, lalu backoff biasa.
+        assert!(return_reassert_due(RibbonHealth::Hilang, true, 0));
+        assert!(!return_reassert_due(RibbonHealth::Full, true, 0));
+        assert!(!return_reassert_due(RibbonHealth::Hilang, false, 0));
+        assert!(!return_reassert_due(RibbonHealth::Hilang, true, 1));
     }
 
     #[test]

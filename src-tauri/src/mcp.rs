@@ -371,7 +371,12 @@ fn request_consent(
     audit_target: &str,
     timeout_ms: u64,
 ) -> Result<String, String> {
-    // STOP dicek sebelum consent diminta.
+    // STOP workspace + STOP AI dicek sebelum consent diminta.
+    if crate::ai_control::stop_active(data_dir)
+        && crate::ai_control::stop_blocks(tool, true) {
+        crate::workspace::audit_at(data_dir, "MCP", &format!("consent:{tool}"), audit_target, "ai-stop");
+        return Err("STOP AI aktif: tidak dieksekusi. Resume manual dari panel AI Lokana.".into());
+    }
     if crate::workspace::load_store_at(data_dir).stopped {
         crate::workspace::audit_at(data_dir, "MCP", &format!("consent:{tool}"), audit_target, "stop");
         return Err("STOP aktif: semua akses workspace dihentikan. Tekan Lanjutkan untuk membuka lagi.".into());
@@ -419,6 +424,12 @@ fn request_consent(
                     return Err("Consent kedaluwarsa sebelum dieksekusi; tidak dieksekusi.".into());
                 }
                 if decision.approve {
+                    // STOP yang dinyalakan sesudah approve tidak
+                    // boleh kalah oleh consent yang sudah keluar.
+                    if crate::ai_control::stop_blocks(tool, crate::ai_control::stop_active(data_dir)) {
+                        crate::workspace::audit_at(data_dir, "MCP", &format!("consent:{tool}"), audit_target, "ai-stop-after-approve");
+                        return Err("STOP AI aktif sesudah consent; tidak dieksekusi.".into());
+                    }
                     crate::workspace::audit_at(data_dir, "MCP", &format!("consent:{tool}"), audit_target, &format!("approved {}", &id[..8]));
                     return Ok(id);
                 }
@@ -426,6 +437,11 @@ fn request_consent(
                 return Err("Consent ditolak user di GUI Lokana; tidak dieksekusi.".into());
             }
             // Decision belum terbaca utuh: lanjut poll sampai timeout.
+        }
+        if crate::ai_control::stop_blocks(tool, crate::ai_control::stop_active(data_dir)) {
+            let _ = std::fs::remove_file(&request_path);
+            crate::workspace::audit_at(data_dir, "MCP", &format!("consent:{tool}"), audit_target, "ai-stop");
+            return Err("STOP AI aktif saat menunggu consent; tidak dieksekusi.".into());
         }
         if crate::workspace::load_store_at(data_dir).stopped {
             let _ = std::fs::remove_file(&request_path);
@@ -445,7 +461,7 @@ fn request_consent(
 }
 
 pub fn tools_list() -> Value {
-    json!([
+    let mut tools = json!([
         {"name":"notifications_list","description":"Baca notifikasi terbaru yang tercatat Lokana. Read-only, maks 50.","inputSchema":{"type":"object","properties":{"limit":{"type":"integer","minimum":1,"maximum":50},"service_id":{"type":"string"}},"additionalProperties":false},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},
         {"name":"workspace_list","description":"Daftar workspace berizin dan izin CRUD-nya. Path folder tidak diekspos.","inputSchema":{"type":"object","properties":{},"additionalProperties":false},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},
         {"name":"workspace_list_files","description":"Daftar file di workspace berizin read.","inputSchema":{"type":"object","properties":{"workspace_id":{"type":"string"},"subdir":{"type":"string"}},"required":["workspace_id"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},
@@ -454,9 +470,13 @@ pub fn tools_list() -> Value {
         {"name":"reply_draft","description":"Buat draft balasan saja. Tidak mengirim pesan; user wajib meninjau dan mengonfirmasi di Lokana.","inputSchema":{"type":"object","properties":{"service":{"type":"string"},"contact":{"type":"string"},"context":{"type":"string"},"tone":{"type":"string","enum":["ramah","singkat","formal"]}},"required":["service","contact","context"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},
         {"name":"token_estimate","description":"Estimasi kasar token teks untuk perencanaan budget.","inputSchema":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},
         {"name":"workspace_create_file","description":"Buat file teks baru di workspace berizin create. WAJIB consent eksplisit user di GUI Lokana per panggilan (timeout 120 detik = batal). Tidak menimpa file lama.","inputSchema":{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"},"content":{"type":"string"}},"required":["workspace_id","path","content"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":false,"openWorldHint":false}},
-        {"name":"excel_apply_edit","description":"Terapkan edit cell Excel .xlsx di workspace berizin edit (backup otomatis). WAJIB consent eksplisit user di GUI Lokana per panggilan (timeout 120 detik = batal).","inputSchema":{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"},"sheet":{"type":"string"},"edits":{"type":"array","minItems":1,"maxItems":100,"items":{"type":"object","properties":{"cell":{"type":"string"},"value":{"type":"string"}},"required":["cell","value"],"additionalProperties":false}}},"required":["workspace_id","path","sheet","edits"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":false}},
+        {"name":"excel_apply_edit","description":"Edit cell file Excel .xlsx TERTUTUP di workspace berizin edit (backup otomatis). save=true/absen tulis+save file, save=false pratinjau diff saja. Workbook terbuka di Excel/Lokana ditolak. WAJIB consent eksplisit user di GUI Lokana per panggilan (timeout 120 detik = batal).","inputSchema":{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"},"sheet":{"type":"string"},"save":{"type":"boolean"},"edits":{"type":"array","minItems":1,"maxItems":100,"items":{"type":"object","properties":{"cell":{"type":"string"},"value":{"type":"string"}},"required":["cell","value"],"additionalProperties":false}}},"required":["workspace_id","path","sheet","edits"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":false}},
         {"name":"workspace_delete_file","description":"Pindah file ke trash Lokana (bisa dipulihkan, bukan hapus permanen) di workspace berizin delete. WAJIB consent eksplisit user di GUI Lokana per panggilan (timeout 120 detik = batal).","inputSchema":{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"}},"required":["workspace_id","path"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":false}}
-    ])
+    ]);
+    if let Some(arr) = tools.as_array_mut() {
+        arr.extend(crate::ai_control::mcp_tools());
+    }
+    tools
 }
 
 fn result(id: Value, value: Value) -> Value {
@@ -623,8 +643,16 @@ fn validate_write(data_dir: &Path, name: &str, args: &Value) -> Result<String, S
             if !path.to_lowercase().ends_with(".xlsx") {
                 return Err("excel_apply_edit hanya untuk file .xlsx.".into());
             }
+            let save = args.get("save").and_then(|v| v.as_bool()).unwrap_or(true);
+            if save {
+                if let Some(reason) = crate::workspace::workbook_open_reason(data_dir, &target) {
+                    return Err(format!(
+                        "Edit file ditolak: {reason}. lokana_excel_edit hanya untuk file tertutup; tutup tab/workbook dulu, atau edit di Excel lalu lokana_excel_save. save=false tetap boleh untuk pratinjau diff."));
+                }
+            }
             let mut summary = format!(
-                "Edit Excel (backup otomatis sebelum tulis)\nTool: excel_apply_edit\nWorkspace: {} ({})\nPath: {}\nSheet: {}\n{} cell diubah:",
+                "Edit Excel file tertutup ({})\nTool: excel_apply_edit\nWorkspace: {} ({})\nPath: {}\nSheet: {}\n{} cell diubah:",
+                if save { "backup otomatis, lalu tulis+save file" } else { "save=false, pratinjau diff saja, file tidak diubah" },
                 ws.name,
                 ws.id,
                 path,
@@ -700,6 +728,25 @@ fn execute_write(
             if !target.is_file() {
                 return Err("File Excel tidak ditemukan di workspace.".into());
             }
+            let save = args.get("save").and_then(|v| v.as_bool()).unwrap_or(true);
+            if !save {
+                // Pratinjau saja: diff tanpa backup/tulis.
+                let diff = crate::workspace::preview_edits_file(&target, &sheet, &edits)?;
+                crate::workspace::audit_at(
+                    data_dir, &ws.name, "mcp_excel_preview_edit", &path,
+                    &format!("sheet {sheet}, {} cell, save=false pratinjau, consent {short}", diff.len()),
+                );
+                return Ok(json!({"ok": true, "tool": name, "workspace_id": id, "path": path,
+                          "sheet": sheet, "diff": diff, "saved": false,
+                          "note": "save=false: pratinjau diff saja, file tidak diubah.",
+                          "consent_id": consent_id}).to_string());
+            }
+            // Cek ulang sesudah consent: workbook bisa saja
+            // baru dibuka selama user mempertimbangkan.
+            if let Some(reason) = crate::workspace::workbook_open_reason(data_dir, &target) {
+                return Err(format!(
+                    "Edit file ditolak: {reason}. Tutup tab/workbook dulu, atau edit di Excel lalu lokana_excel_save."));
+            }
             let backups = data_dir.join("excel-backups").join(&ws.id);
             let (diff, backup_name) =
                 crate::workspace::apply_edits_to_file(&target, &sheet, &edits, &backups)?;
@@ -712,6 +759,7 @@ fn execute_write(
             );
             Ok(json!({"ok": true, "tool": name, "workspace_id": id, "path": path,
                       "sheet": sheet, "diff": diff, "backup_name": backup_name,
+                      "saved": true,
                       "consent_id": consent_id}).to_string())
         }
         "workspace_delete_file" => {
@@ -783,6 +831,97 @@ fn call_write_tool(
     }
 }
 
+/// Tool parity lokana_* dari Muse (MCP): validasi +
+/// STOP + consent GUI untuk Confirm + antrean executor GUI
+/// (backend langsung untuk excel file/stop/audit). Mode
+/// Muse tidak pernah di-route ke API-key agent.
+fn call_ai_tool(data_dir: &Path, name: &str, args: &Value) -> Result<String, String> {
+    use crate::ai_control as ai;
+    let def = ai::validate(name, args)?;
+    if ai::stop_blocks(name, ai::stop_active(data_dir)) {
+        ai::audit(data_dir, "mcp", name, args, "blocked-stop");
+        return Err("STOP AI aktif. Resume manual dari panel AI Lokana.".into());
+    }
+    if name == "lokana_send_chat"
+        && !ai::send_rate_ok(&ai::send_history(data_dir), ai::now_ms())
+    {
+        ai::audit(data_dir, "mcp", name, args, "blocked-rate-limit");
+        return Err("Rate-limit kirim chat: maks 1 per 10 detik, 20 per jam.".into());
+    }
+    if name == "lokana_send_chat" {
+        // Draft harus ada+terikat sebelum consent diminta,
+        // supaya consent menampilkan tujuan+isi persisnya.
+        let draft_id = arg_str(args, "draft_id").unwrap_or("");
+        if ai::get_draft(data_dir, draft_id).is_none() {
+            ai::audit(data_dir, "mcp", name, args, "blocked-draft-missing");
+            return Err("Draft tidak ditemukan/kedaluwarsa. Buat draft baru dengan lokana_draft_chat.".into());
+        }
+    }
+    if name == "lokana_excel_edit" {
+        // Validasi pra-consent (izin/path/workbook terbuka)
+        // + summary target/cell persis, sama seperti tool
+        // tulis lama; panggilan tidak valid tidak memunculkan
+        // prompt consent.
+        let summary = validate_write(data_dir, "excel_apply_edit", args)?;
+        request_consent(data_dir, name, &summary, args, name, consent_timeout_ms())?;
+    } else if ai::needs_confirm(name) {
+        let summary = format!(
+            "Muse (MCP) meminta izin:\n{}",
+            ai::consent_summary(Some(data_dir), name, args));
+        request_consent(data_dir, name, &summary, args, name, consent_timeout_ms())?;
+    }
+    // STOP recheck sesudah consent, sebelum eksekusi apa pun.
+    if ai::stop_blocks(name, ai::stop_active(data_dir)) {
+        ai::audit(data_dir, "mcp", name, args, "blocked-stop-after-consent");
+        return Err("STOP AI aktif. Resume manual dari panel AI Lokana.".into());
+    }
+    let out = if def.backend {
+        match name {
+            "lokana_stop" => {
+                ai::set_stop(data_dir, true, "mcp")?;
+                let purged = ai::purge_queue(data_dir, true);
+                Ok(json!({"stopped": true, "queue_purged": purged, "note": "Resume hanya manual dari UI Lokana."}).to_string())
+            }
+            "lokana_audit_list" => Ok(ai::audit_list(
+                data_dir,
+                args.get("limit").and_then(|v| v.as_u64()).unwrap_or(20) as usize,
+            ).to_string()),
+            "lokana_excel_read" => {
+                let id = arg_str(args, "workspace_id").ok_or("workspace_id wajib")?;
+                let path = arg_str(args, "path").ok_or("path wajib")?;
+                Ok(crate::workspace::mcp_read_excel(data_dir, id, path,
+                    arg_str(args, "sheet"), arg_str(args, "range")))
+            }
+            "lokana_excel_edit" => {
+                // Backup+audit+izin di workspace::execute path
+                // yang sama dengan excel_apply_edit.
+                let consent_id = format!("ai-{}", ai::args_hash(name, args));
+                execute_write(data_dir, "excel_apply_edit", args, &consent_id)
+            }
+            _ => Err(format!("Tool backend tidak dikenal: {name}")),
+        }
+    } else {
+        let cmd = ai::enqueue(data_dir, "mcp", name, args)?;
+        ai::wait_result(data_dir, &cmd.id, 60_000)
+    };
+    match &out {
+        Ok(_) => {
+            if name == "lokana_send_chat" { ai::record_send(data_dir); }
+            ai::audit(data_dir, "mcp", name, args, "ok");
+        }
+        Err(e) => ai::audit(data_dir, "mcp", name, args, &format!("error: {e}")),
+    }
+    out
+}
+
+/// Edit Excel backend untuk API-key agent (konfirmasi user
+/// sudah di ask_confirmation agent): backup+audit+izin sama
+/// dengan excel_apply_edit MCP.
+pub fn ai_excel_edit(data_dir: &Path, args: &Value) -> Result<String, String> {
+    let consent_id = format!("ai-{}", crate::ai_control::args_hash("lokana_excel_edit", args));
+    execute_write(data_dir, "excel_apply_edit", args, &consent_id)
+}
+
 fn call_tool(data_dir: &Path, name: &str, args: &Value) -> Result<String, String> {
     match name {
         "notifications_list" => Ok(notifications(data_dir, args)),
@@ -822,6 +961,7 @@ fn call_tool(data_dir: &Path, name: &str, args: &Value) -> Result<String, String
         "workspace_create_file" | "excel_apply_edit" | "workspace_delete_file" => {
             call_write_tool(data_dir, name, args, consent_timeout_ms())
         }
+        n if n.starts_with("lokana_") => call_ai_tool(data_dir, n, args),
         _ => Err(format!("Tool tidak dikenal: {name}")),
     }
 }
@@ -1044,7 +1184,11 @@ mod tests {
         .unwrap();
         assert!(sess.handle(&req, &dir, Some("salah")).unwrap()["error"].is_object());
         let ok = sess.handle(&req, &dir, Some("secret-test")).unwrap();
-        assert_eq!(ok["result"]["tools"].as_array().unwrap().len(), 10);
+        let tools = ok["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 10 + crate::ai_control::TOOLS.len(),
+            "10 tool MCP lama + registry parity lokana_*");
+        assert!(tools.iter().any(|t| t["name"] == "lokana_context"));
+        assert!(tools.iter().any(|t| t["name"] == "lokana_send_chat"));
     }
 
     #[test]

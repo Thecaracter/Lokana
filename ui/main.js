@@ -3352,7 +3352,7 @@ settingsPanel.querySelector(".settingsNav").addEventListener("keydown", (e) => {
 // but a Tab keypress while one is open must stay inside it or
 // close it — never escape to the app behind.
 function trapCandidates(root) {
-  return [...root.querySelectorAll("button, input, select, [href], [tabindex]")]
+  return [...root.querySelectorAll("button, input, select, summary, [href], [tabindex]")]
     .filter(n => {
       if (n.disabled || n.tabIndex < 0 || n.offsetParent === null) return false;
       const style = getComputedStyle(n);
@@ -3360,6 +3360,28 @@ function trapCandidates(root) {
     });
 }
 document.addEventListener("keydown", (e) => {
+  // Popup Buka file (dialog tab +): Tab terkurung di popup,
+  // Escape menutup + fokus kembali ke tombol tab +.
+  const xlPop = el("xlFilePopup");
+  if (xlPop && !xlPop.hidden && (e.key === "Tab" || e.key === "Escape")) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      xlFilePopupToggle(false);
+      return;
+    }
+    const items = trapCandidates(xlPop);
+    if (!items.length) { e.preventDefault(); return; }
+    const first = items[0], last = items[items.length - 1];
+    if (!xlPop.contains(document.activeElement)) {
+      e.preventDefault();
+      (e.shiftKey ? last : first).focus();
+    } else if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault(); last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault(); first.focus();
+    }
+    return;
+  }
   if (e.key !== "Tab") return;
   // S21: a floating menu open means the tab cycle belongs to it.
   const menu = [groupMenu, inboxMenu, dlMenu, notifMenu, muteMenu].find(m => !m.hidden);
@@ -8394,10 +8416,11 @@ async function refreshMcpInfo() {
     mcpInfoCache = await invoke("mcp_info");
     el("mcpStatus").textContent = "MCP lokal: " + (mcpInfoCache.enabled ? "AKTIF (baca + draft; tulis wajib consent)" : "mati");
     el("mcpToggleBtn").textContent = mcpInfoCache.enabled ? "Matikan" : "Aktifkan";
+    if (typeof aiPollSchedule === "function") aiPollSchedule(!!mcpInfoCache.enabled);
   } catch { el("mcpStatus").textContent = "MCP lokal: tidak tersedia"; }
 }
 el("mcpToggleBtn").addEventListener("click", async () => {
-  try { mcpInfoCache = await invoke("mcp_set_enabled", { enabled: !(mcpInfoCache && mcpInfoCache.enabled) }); await refreshMcpInfo(); showToast(mcpInfoCache.enabled ? "MCP aktif. Salin config ke client MCP." : "MCP dimatikan."); } catch (err) { showToast(typeof err === "string" ? err : "MCP gagal diubah."); }
+  try { mcpInfoCache = await invoke("mcp_set_enabled", { enabled: !(mcpInfoCache && mcpInfoCache.enabled) }); await refreshMcpInfo(); showToast(mcpInfoCache.enabled ? "MCP aktif. Salin config ke client MCP." : "MCP dimatikan."); if (typeof aiPollOnce === "function") { const st = await aiPollOnce(); aiPollSchedule(!!(st && st.mcp_enabled)); } } catch (err) { showToast(typeof err === "string" ? err : "MCP gagal diubah."); }
 });
 el("mcpCopyBtn").addEventListener("click", async () => {
   if (!mcpInfoCache) await refreshMcpInfo();
@@ -9067,7 +9090,7 @@ async function xlOpenFileNow(wsId, rel, sheet) {
     localStorage.setItem("lokana.xlRecent", JSON.stringify(items.slice(0, 12)));
     xlRecentRender();
   } catch (_) {}
-  el("xlFilePopup") && (el("xlFilePopup").hidden = true);
+  xlFilePopupToggle(false, { returnFocus: false });
   xlState.wsId = wsId; xlState.rel = rel; xlState.edits.clear(); xlState.sel = null; xlPaintButtons();
   // v0.2.1: auto-embed real Excel immediately, no extra click,
   // dan TUNGGU selesai (blocker 5):
@@ -9120,11 +9143,22 @@ function xlToggleView(key) { xlView[key] = !xlView[key]; xlViewSave(); xlApplyVi
 document.querySelectorAll("[data-xl-view]").forEach(b => b.addEventListener("click", () => xlToggleView(b.dataset.xlView)));
 el("xlFocusBtn").addEventListener("click", () => { xlView.focus = !xlView.focus; xlViewSave(); xlApplyView(); });
 // v0.3.1: no left file sidebar. Small button opens a file popup only.
-function xlFilePopupToggle(show) {
+function xlFilePopupToggle(show, opts) {
   const pop = el("xlFilePopup"); if (!pop) return;
+  const wasHidden = pop.hidden;
   pop.hidden = show === undefined ? !pop.hidden : !show;
+  // Pintu popup adalah tab + (xlOpenFileBtn redundant hidden).
+  el("xlTabAddBtn")?.setAttribute("aria-expanded", pop.hidden ? "false" : "true");
   el("xlOpenFileBtn")?.setAttribute("aria-expanded", pop.hidden ? "false" : "true");
-  if (!pop.hidden) { xlRecentRender(); xlRefreshWorkspaces(false); el("wsPickFileBtn")?.focus(); if (typeof xlEmbedDiagRefresh === "function") xlEmbedDiagRefresh(); }
+  if (!pop.hidden) {
+    xlRecentRender(); xlRefreshWorkspaces(false);
+    el("wsPickFileBtn")?.focus();
+    if (typeof xlEmbedDiagRefresh === "function") xlEmbedDiagRefresh();
+  } else if (!wasHidden && !(opts && opts.returnFocus === false)) {
+    // Tutup popup: fokus kembali ke tab + (focus trap benar),
+    // kecuali file baru dibuka (fokus ke pane Excel).
+    el("xlTabAddBtn")?.focus();
+  }
   if (typeof xlEmbedSync === "function") requestAnimationFrame(() => xlEmbedSync(false));
 }
 el("xlOpenFileBtn")?.addEventListener("click", () => xlFilePopupToggle());
@@ -9337,7 +9371,7 @@ async function showExcelMain() {
   xlRefreshWorkspaces(true);
   xlTabsRestore();
   if (xlView.muse && agentPanel.hidden) openAgentDrawer();
-  const first = el("xlOpenFileBtn"); if (first) first.focus();
+  const first = el("xlTabAddBtn"); if (first) first.focus();
 }
 async function hideExcelMain(restoreService = true) {
   if (!excelMainOpen) return;
@@ -9481,15 +9515,267 @@ invoke("ocr_status").then(st => {
   if (st && st.available === false && el("ocrStatus")) el("ocrStatus").textContent = st.note || "OCR tidak tersedia di OS ini.";
 }).catch(() => {});
 
-// ---- v0.1.4 MCP consent GUI (per-call, deny/timeout = no execute) ----
+// ---- AI parity executor + poll gabungan (v0.3.17) ----
+// Muse (MCP) dan API-key agent memakai antrean perintah
+// yang sama; executor ini satu-satunya yang menjalankan
+// tool lokana_* di GUI. Poll 1 detik dihapus: watcher
+// backend meng-emit ai-poll-wake saat signature file
+// consent/antrean/STOP berubah, agent lewat event ai-cmd,
+// safety poll 30 detik hanya saat MCP aktif+terlihat.
 let mcpConsentCurrent = null;
-async function mcpConsentPoll() {
+let aiStopped = false;
+let aiPollTimer = null;
+let aiPollBusy = false;
+let aiPollWakeQueued = false;
+const aiDrafts = new Map();
+function aiContextSnapshot() {
+  return {
+    active_service_id: activeId,
+    services: services.map(x => ({ id: x.id, name: x.name, url: x.url,
+      active: x.id === activeId, companion: x.id === companionId,
+      disabled: disabled.has(x.id) })),
+    layout_mode: layoutMode, split_on: splitOn,
+    companion_id: companionId, pane_ids: paneIds,
+    zoom: zoomFor(activeId), excel_open: excelMainOpen,
+    excel_workbook: xlState.rel ? { workspace_id: xlState.wsId, rel: xlState.rel, sheet: xlState.sheet } : null,
+    ai_mode: aiMode, app_locked: appLocked, ai_stopped: aiStopped,
+    drawer: drawerState,
+  };
+}
+function aiService(id) {
+  const svc = services.find(x => x.id === id);
+  if (!svc) throw new Error("Layanan tidak ditemukan: " + id);
+  return svc;
+}
+function aiNormText(t) {
+  return String(t || "").replace(/\r/g, "").replace(/[\s\u00a0]+$/, "");
+}
+// STOP dicek SEGAR ke backend (ai_stop_get membaca file
+// STOP langsung, tanpa cache poll) sebelum SETIAP perintah
+// batch GUI: variabel aiStopped lokal bisa basi bila STOP
+// dinyalakan di tengah batch lewat UI/MCP/agent, jadi tidak
+// pernah jadi satu-satunya gerbang. Gagal verifikasi =
+// batal (fail-closed), kecuali context yang tetap boleh
+// saat STOP. Return status STOP segar.
+async function aiStopCheckFresh(tool) {
+  let stopped;
   try {
-    const pending = await invoke("mcp_consent_list");
+    stopped = await invoke("ai_stop_get");
+  } catch (e) {
+    if (tool === "lokana_context") return aiStopped;
+    throw new Error("STOP AI tidak bisa diverifikasi segar ke backend; perintah dibatalkan, tidak dieksekusi.");
+  }
+  aiStopped = !!stopped;
+  paintAiStop();
+  if (aiStopped && tool !== "lokana_context") {
+    throw new Error("STOP AI aktif: perintah antrean lama dibatalkan, tidak dieksekusi.");
+  }
+  return aiStopped;
+}
+async function executeAiCommand(cmd) {
+  const a = cmd.args || {};
+  // Gerbang STOP segar backend sebelum perintah ini jalan
+  // (batch loop juga mengecek sebelum memanggil executor).
+  await aiStopCheckFresh(cmd.tool);
+  if (appLocked && cmd.tool !== "lokana_context") throw new Error("Lokana terkunci.");
+  switch (cmd.tool) {
+    case "lokana_context": {
+      const tabs = await invoke("xl_workbook_tabs").catch(() => null);
+      return JSON.stringify({ ...aiContextSnapshot(), workbook_tabs: tabs });
+    }
+    case "lokana_list_services":
+      return JSON.stringify(aiContextSnapshot().services);
+    case "lokana_switch_service":
+      await switchTo(aiService(a.service_id));
+      return JSON.stringify({ active_service_id: activeId, excel_open: excelMainOpen });
+    case "lokana_read_page":
+      return await invoke("ai_page", { action: "read", serviceId: a.service_id, selector: a.selector || null, text: null, url: null, replace: false });
+    case "lokana_click":
+      return await invoke("ai_page", { action: "click", serviceId: a.service_id, selector: a.selector, text: null, url: null, replace: false });
+    case "lokana_type_text": {
+      const r = JSON.parse(await invoke("ai_page", { action: "type", serviceId: a.service_id, selector: a.selector, text: a.text, url: null, replace: !!a.replace }));
+      if (!r.ok) throw new Error(r.error + (r.existing_preview ? " Isi lama: \"" + r.existing_preview + "\"" : ""));
+      return JSON.stringify({ typed: true, target_label: r.target_label, url: r.url });
+    }
+    case "lokana_navigate":
+      return await invoke("ai_page", { action: "navigate", serviceId: a.service_id, selector: null, text: null, url: a.url, replace: false });
+    case "lokana_nav_action":
+      if (a.action === "back") await invoke("service_go_back");
+      else if (a.action === "forward") await invoke("service_go_forward");
+      else await invoke("reload_service");
+      return JSON.stringify({ action: a.action, active_service_id: activeId });
+    case "lokana_zoom": {
+      const scale = Math.min(2, Math.max(0.5, Number(a.scale) || 1));
+      if (activeId) await applyZoomToVisiblePanes(scale);
+      else localStorage.setItem("lokana.zoom", String(scale));
+      showZoom();
+      return JSON.stringify({ zoom: scale });
+    }
+    case "lokana_layout":
+      await setLayoutMode(Number(a.mode));
+      return JSON.stringify({ layout_mode: layoutMode, split_on: splitOn });
+    case "lokana_pane_assign": {
+      const svc = a.service_id ? aiService(a.service_id) : null;
+      if (a.slot === "companion") {
+        if (svc) await setCompanion(svc); else await clearCompanion();
+      } else {
+        await setGridPane(Number(a.slot), svc, true);
+      }
+      return JSON.stringify({ companion_id: companionId, pane_ids: paneIds });
+    }
+    case "lokana_panel":
+      if (a.panel === "ai") await openAgentDrawer();
+      else if (a.panel === "inbox") await showDrawer("inbox");
+      else if (a.panel === "downloads") await showDrawer("downloads");
+      else if (a.panel === "settings") await openPanel(settingsPanel);
+      else if (a.panel === "excel") await showExcelMain();
+      else { await closePanels(); await closeDrawer(); }
+      return JSON.stringify({ panel: a.panel, drawer: drawerState, excel_open: excelMainOpen });
+    case "lokana_workbook_list": {
+      const st = await invoke("xl_workbook_tabs");
+      xlTabsRender(st);
+      return JSON.stringify(st);
+    }
+    case "lokana_workbook_activate": {
+      await showExcelMain();
+      const st = await invoke("xl_workbook_tabs");
+      const tab = (st.tabs || []).find(t => t.path === a.path);
+      if (!tab) throw new Error("Tab workbook tidak ditemukan: " + a.path);
+      const ok = await xlTabActivate(tab);
+      return JSON.stringify({ activated: tab.path, embedded: !!ok });
+    }
+    case "lokana_workbook_close": {
+      const st = await invoke("xl_workbook_tabs");
+      const tab = (st.tabs || []).find(t => t.path === a.path);
+      if (!tab) throw new Error("Tab workbook tidak ditemukan: " + a.path);
+      const out = await invoke("xl_workbook_close", {
+        path: tab.path,
+        save: typeof a.save === "boolean" ? a.save : null,
+        rect: xlEmbedRect(),
+      });
+      if (out.needs_confirm) throw new Error("Workbook kotor: ulangi dengan save=true/false setelah konfirmasi user.");
+      xlTabsRender(out);
+      if (!out.tabs.length) xlTabsEmptyState();
+      return JSON.stringify(out);
+    }
+    case "lokana_file_open":
+      await showExcelMain();
+      xlOpenFile(a.workspace_id, a.rel, null);
+      return JSON.stringify({ opening: a.rel, workspace_id: a.workspace_id });
+    case "lokana_excel_save": {
+      if (!xlState.wsId || !xlState.rel) throw new Error("Tidak ada workbook aktif untuk disimpan.");
+      // Target consent wajib persis tab aktif: path argumen
+      // diverifikasi ke tab aktif backend, bukan ditebak.
+      const tabsSt = await invoke("xl_workbook_tabs");
+      xlTabsRender(tabsSt);
+      const activeTab = (tabsSt.tabs || []).find(t => t.active);
+      const normPath = (x) => String(x || "").replace(/\//g, "\\").toLowerCase();
+      if (!activeTab || normPath(activeTab.path) !== normPath(a.path)) {
+        throw new Error("Tab aktif bukan " + a.path + " (aktif: " + (activeTab ? activeTab.path : "tidak ada") + "). Simpan dibatalkan; aktifkan tab yang benar dulu.");
+      }
+      const out = await invoke("xl_excel_com_action", {
+        id: xlState.wsId, rel: xlState.rel, sheet: xlState.sheet,
+        range: xlState.sel || "A1", action: "calculate_save", value: "",
+      });
+      return JSON.stringify({ saved: xlState.rel, detail: String(out || "") });
+    }
+    case "lokana_draft_chat": {
+      await switchTo(aiService(a.service_id));
+      // replace=false selalu: composer berisi teks lain
+      // ditolak backend eval, tidak ditimpa diam-diam.
+      const r = JSON.parse(await invoke("ai_page", { action: "draft", serviceId: a.service_id, selector: a.selector, text: a.text, url: null, replace: false }));
+      if (!r.ok) throw new Error(r.error + (r.existing_preview ? " Isi lama: \"" + r.existing_preview + "\"" : ""));
+      if (aiNormText(r.composer_text) !== aiNormText(a.text)) {
+        throw new Error("Composer tidak berisi teks draft persis sesudah ketik; draft tidak didaftarkan.");
+      }
+      // Ikatan tujuan wajib lengkap sejak draft dibuat:
+      // label/URL kosong = tidak didaftarkan (teks tetap di
+      // composer untuk ditinjau manual, tidak terkirim).
+      if (!String(r.target_label || "").trim() || !String(r.url || "").trim()) {
+        throw new Error("Chat tujuan draft tidak terdeteksi (label/URL kosong); draft tidak didaftarkan. Teks tetap di composer, belum dikirim.");
+      }
+      const draftId = "draft-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
+      // Ikatan backend: teks+hash+chat tujuan (label+URL).
+      const bound = await invoke("ai_draft_register", {
+        id: draftId, serviceId: a.service_id, selector: a.selector,
+        sendSelector: a.send_selector || null, text: a.text,
+        targetLabel: r.target_label || "", targetUrl: r.url || "",
+      });
+      aiDrafts.set(draftId, { service_id: a.service_id, selector: a.selector,
+        send_selector: a.send_selector || null, text: a.text,
+        text_hash: bound.text_hash, target_label: bound.target_label,
+        target_url: bound.target_url, at: Date.now() });
+      showToast("Draft AI siap ditinjau — belum dikirim.");
+      return JSON.stringify({ draft_id: draftId, target_label: bound.target_label,
+        target_url: bound.target_url, text_hash: bound.text_hash,
+        note: "Belum dikirim. Kirim hanya via lokana_send_chat + konfirmasi user; composer/chat diverifikasi ulang sebelum kirim." });
+    }
+    case "lokana_send_chat": {
+      // Sumber kebenaran draft terikat = backend store
+      // (hash diverifikasi backend saat get).
+      const bound = await invoke("ai_draft_get", { id: a.draft_id }).catch(() => null);
+      const d = bound || aiDrafts.get(a.draft_id);
+      if (!d) throw new Error("Draft tidak ditemukan/kedaluwarsa. Buat draft baru.");
+      const serviceId = d.service_id, selector = d.selector;
+      const sendSelector = d.send_selector || null;
+      await switchTo(aiService(serviceId));
+      // Verifikasi sebelum kirim: composer masih berisi teks
+      // draft persis DAN chat tujuan masih sama. Beda =
+      // batal, draft dipertahankan untuk ditinjau user.
+      const now = JSON.parse(await invoke("ai_page", { action: "read_composer", serviceId, selector, text: null, url: null, replace: false }));
+      if (!now.ok) throw new Error(now.error || "Composer draft tidak ditemukan; tidak dikirim.");
+      if (aiNormText(now.composer_text) !== aiNormText(d.text)) {
+        throw new Error("Isi composer berubah dari draft terikat; kirim dibatalkan. Tinjau composer lalu buat draft baru.");
+      }
+      // Label DAN URL wajib sama persis dengan ikatan draft;
+      // salah satu kosong (di ikatan atau sekarang) = batal,
+      // tidak pernah lolos sebagai "tidak bisa dibandingkan".
+      const boundLabel = String(d.target_label || "").trim();
+      const nowLabel = String(now.target_label || "").trim();
+      if (!boundLabel || !nowLabel || boundLabel !== nowLabel) {
+        throw new Error("Chat tujuan berubah dari draft (" + (boundLabel || "(kosong)") + " -> " + (nowLabel || "(kosong)") + "); kirim dibatalkan.");
+      }
+      const boundUrl = String(d.target_url || "").trim();
+      const nowUrl = String(now.url || "").trim();
+      if (!boundUrl || !nowUrl || boundUrl !== nowUrl) {
+        throw new Error("URL chat berubah dari draft (" + (boundUrl || "(kosong)") + " -> " + (nowUrl || "(kosong)") + "); kirim dibatalkan.");
+      }
+      const r = await invoke("ai_page", { action: "send", serviceId, selector: sendSelector, text: selector, url: null, replace: false });
+      if (String(r).startsWith("ERROR")) throw new Error(r);
+      aiDrafts.delete(a.draft_id);
+      await invoke("ai_draft_delete", { id: a.draft_id }).catch(() => {});
+      return JSON.stringify({ sent: true, target_label: boundLabel, detail: r });
+    }
+    default:
+      throw new Error("Tool AI tidak dikenal di executor: " + cmd.tool);
+  }
+}
+function paintAiStop() {
+  const b = el("aiStopBtn");
+  if (!b) return;
+  b.textContent = aiStopped ? "AI STOP — Lanjutkan" : "STOP AI";
+  b.classList.toggle("on", aiStopped);
+  b.setAttribute("aria-pressed", aiStopped ? "true" : "false");
+}
+el("aiStopBtn")?.addEventListener("click", async () => {
+  try {
+    aiStopped = await invoke("ai_stop_set", { stopped: !aiStopped });
+    paintAiStop();
+    showToast(aiStopped ? "STOP AI aktif: semua tool AI diblokir." : "AI dilanjutkan manual.");
+  } catch (e) { xlErr(e); }
+});
+async function aiPollOnce() {
+  if (aiPollBusy) { aiPollWakeQueued = true; return null; }
+  aiPollBusy = true;
+  try {
+    const st = await invoke("ai_poll");
+    aiStopped = !!st.stopped;
+    paintAiStop();
+    const pending = st.consent || [];
     const box = el("mcpConsentBox");
-    if (pending && pending.length) {
+    if (pending.length) {
       box.hidden = false;
-      box.textContent = pending.length + " permintaan izin tool tulis MCP menunggu keputusan Anda.";
+      box.textContent = pending.length + " permintaan izin tool AI menunggu keputusan Anda.";
       if (!mcpConsentCurrent) {
         mcpConsentCurrent = pending[0];
         el("mcpConsentBody").textContent = mcpConsentCurrent.summary || mcpConsentCurrent.tool;
@@ -9500,8 +9786,50 @@ async function mcpConsentPoll() {
       box.hidden = true;
       if (mcpConsentCurrent) { mcpConsentCurrent = null; el("mcpConsentPanel").hidden = true; }
     }
-  } catch {}
+    for (const cmd of (st.commands || [])) {
+      // STOP dicek segar ke backend sebelum TIAP perintah
+      // batch (bukan status poll di awal batch / variabel
+      // lokal): STOP yang dinyalakan selagi perintah
+      // sebelumnya jalan membatalkan perintah berikutnya.
+      try {
+        await aiStopCheckFresh(cmd.tool);
+      } catch (e) {
+        await invoke("ai_cmd_result", { id: cmd.id, ok: false, result: String(e && e.message || e) }).catch(() => {});
+        continue;
+      }
+      try {
+        const result = await executeAiCommand(cmd);
+        await invoke("ai_cmd_result", { id: cmd.id, ok: true, result: String(result) });
+      } catch (e) {
+        await invoke("ai_cmd_result", { id: cmd.id, ok: false, result: String(e && e.message || e) }).catch(() => {});
+      }
+    }
+    return st;
+  } catch { return null; } finally {
+    aiPollBusy = false;
+    // Wake yang datang saat executor sibuk tidak hilang.
+    if (aiPollWakeQueued) {
+      aiPollWakeQueued = false;
+      setTimeout(() => aiPollOnce(), 0);
+    }
+  }
 }
+function aiPollSchedule(enabled) {
+  if (aiPollTimer) { clearTimeout(aiPollTimer); aiPollTimer = null; }
+  if (!enabled) return; // MCP mati = nol poll idle
+  // Safety poll 30 detik saja; jalur utama event
+  // ai-poll-wake (watcher signature backend) + ai-cmd agent.
+  // Poll 1 detik/60 IPC per menit sudah dihapus.
+  const tick = async () => {
+    if (!document.hidden) {
+      const st = await aiPollOnce();
+      if (st && !st.mcp_enabled) { aiPollSchedule(false); return; }
+    }
+    aiPollTimer = setTimeout(tick, 30000);
+  };
+  aiPollTimer = setTimeout(tick, 30000);
+}
+async function mcpConsentPoll() { return aiPollOnce(); }
 async function mcpConsentDecide(approve) {
   if (!mcpConsentCurrent) return;
   const id = mcpConsentCurrent.id;
@@ -9511,12 +9839,17 @@ async function mcpConsentDecide(approve) {
     await invoke("mcp_consent_decide", { id, approve });
     showToast(approve ? "Diizinkan sekali." : "Ditolak. Tidak dieksekusi.");
   } catch (e) { xlErr(e); }
-  mcpConsentPoll();
+  aiPollOnce();
 }
 el("mcpConsentApprove").addEventListener("click", () => mcpConsentDecide(true));
 el("mcpConsentDeny").addEventListener("click", () => mcpConsentDecide(false));
-setInterval(mcpConsentPoll, 2000);
-mcpConsentPoll();
+window.__TAURI__.event.listen("ai-cmd", () => { aiPollOnce(); });
+window.__TAURI__.event.listen("ai-poll-wake", () => { aiPollOnce(); });
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) aiPollOnce();
+});
+window.addEventListener("focus", () => { aiPollOnce(); });
+aiPollOnce().then(st => aiPollSchedule(!!(st && st.mcp_enabled)));
 
 el("wsRescanBtn").addEventListener("click", async () => {
   await xlRefreshWorkspaces(false);
@@ -9985,7 +10318,9 @@ function xlCloseTabDialogDone(save) {
 el("xlCloseTabSave")?.addEventListener("click", () => xlCloseTabDialogDone(true));
 el("xlCloseTabDiscard")?.addEventListener("click", () => xlCloseTabDialogDone(false));
 el("xlCloseTabCancel")?.addEventListener("click", () => xlCloseTabDialogDone(null));
-el("xlTabAddBtn")?.addEventListener("click", () => el("wsPickFileBtn").click());
+// Tab + membuka popup Buka file lama (file/folder/terakhir/
+// daftar/Lainnya), bukan langsung native picker.
+el("xlTabAddBtn")?.addEventListener("click", () => xlFilePopupToggle(true));
 // Restore sesi ATOMIK (veto2 V2): SATU job xlEnqueueOpen
 // yang memanggil xlTabActivateNow langsung (anti-deadlock,
 // bukan xlTabActivate yang mengantre lagi per tab). Lama:

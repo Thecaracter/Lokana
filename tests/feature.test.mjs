@@ -97,9 +97,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.16");
-assert.equal(tauriConf.version, "0.3.16");
-assert.ok(cargoToml.includes('version = "0.3.16"'));
+assert.equal(pkg.version, "0.3.17");
+assert.equal(tauriConf.version, "0.3.17");
+assert.ok(cargoToml.includes('version = "0.3.17"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -146,7 +146,7 @@ assert.ok(js.includes('xl_cleaning_preview')); // alat toolbar dihapus v0.3.0, b
 assert.ok(js.includes("xlPaintChart") && js.includes('invoke("xl_cleaning_apply"'));
 assert.ok(js.includes("Undo cleaning"));
 assert.ok(html.includes('id="mcpConsentPanel"')); // OCR toolbar dihapus v0.3.0
-assert.ok(js.includes('invoke("mcp_consent_list"') && js.includes('invoke("mcp_consent_decide"'));
+assert.ok(js.includes('invoke("ai_poll")') && js.includes('invoke("mcp_consent_decide"'));
 assert.ok(js.includes('invoke("ocr_pick_and_read"'));
 const mcpRs = readFileSync("src-tauri/src/mcp.rs", "utf8");
 for (const tool of ["workspace_create_file","excel_apply_edit","workspace_delete_file"]) {
@@ -527,7 +527,7 @@ const harness2 = readFileSync("src-tauri/tests/embed_glue_harness.rs", "utf8");
 assert.ok(harness2.includes("WM_NCCALCSIZE") && harness2.includes("ribbon-nc-top96"), "harness ribbon NC top inset scenario");
 assert.ok(harness2.includes("reject-once-recover") && harness2.includes("self-shift-recover"), "harness wrong-landing recovery");
 assert.ok(harness2.includes("race hammer") && harness2.includes("negative-target"), "harness race hammer + true negative target");
-assert.ok(harness2.includes("reattach explicit fokus dikembalikan") && harness2.includes("minimize/restore visible="), "harness focus/z-order + minimize fit");
+assert.ok(harness2.includes("switch WA->Excel 5x PASS") && harness2.includes("move-owner child"), "harness child switch 5x + move owner");
 console.log("v0.3.7 iterasi 2 veto tests OK");
 
 // v0.3.8 ribbon utuh + ikon Muse sidebar kiri + 6 skill .agents
@@ -645,8 +645,9 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "COM errors verbatim in diag, not swallowed");
   assert.ok(wsRs.includes("excel_com_ribbon_reassert"),
     "COM reassert after glue");
-  assert.ok(harness2.includes("caption KEPT") && harness2.includes("caption strip collapses"),
-    "harness NC collapses without caption, glue restores");
+  assert.ok(harness2.includes("caption+QAT dipertahankan (skenario A)")
+    && harness2.includes("COLLAPSED_CAPTION") && harness2.includes("COLLAPSED_HIDE"),
+    "harness model kolaps A/B terpisah, caption dipertahankan");
   const html2 = readFileSync("ui/index.html", "utf8");
   assert.ok(!html2.includes("ribbon utuh"), "UI ribbon claim downgraded until PC proof");
   assert.ok(existsSync("docs/REVIEW-v0.3.10.md") && existsSync("docs/RELEASE-NOTES-v0.3.10.md"));
@@ -774,8 +775,8 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "glued_style pertahankan native termasuk WS_POPUP");
   assert.ok(!glueRs.includes("DWMWA_WINDOW_CORNER_PREFERENCE"),
     "DWM corner tidak disentuh lagi");
-  assert.ok(!glueRs.includes("cur_ex & !ex_strip"),
-    "APPWINDOW tidak di-strip lagi");
+  assert.ok(glueRs.includes("glued_exstyle"),
+    "APPWINDOW dicabut child-embed (taskbar hanya Lokana)");
   const wsN = wsRs.replace(/\r\n/g, "\n"); // checkout Windows CRLF
   const visAt = wsN.lastIndexOf("if ($attach -eq 'new') { $excel.Visible = $true }\ntry { $excel.Interactive");
   const openAt = wsN.lastIndexOf("if ($null -eq $wb) { $wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH, 0, $false, 5, '', '', $true) }");
@@ -787,8 +788,8 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(glueRs.includes("watchdog_should_stop")
     && wsRs.includes("watchdog BERHENTI spawn"),
     "watchdog berhenti spawn bila COM sehat child 0");
-  assert.ok(wsRs.includes("excel_com_ribbon_reassert(excel_hwnd, &path, false)"),
-    "watchdog tidak aktivasi (aktivasi sekali saat open)");
+  assert.ok(wsRs.includes("RIBBON_RETURN_PENDING") && wsRs.includes("return_reassert_due"),
+    "watchdog return aktivasi segera, bukan cooldown");
   assert.ok(glueRs.includes("excelPid=") && glueRs.includes("jumlahEXCEL.EXE=")
     && glueRs.includes("orig_style native:") && glueRs.includes("glueFight:"),
     "diag orig/glueFight/PID/jumlah EXCEL.EXE");
@@ -842,11 +843,10 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && harness2.includes("WS_POPUP | WS_OVERLAPPEDWINDOW")
     && harness2.includes("popup-variant PASS glue/hide/fit/z-order"),
     "harness varian WS_POPUP ada");
-  assert.ok(harness2.includes("WS_POPUP native DIPERTAHANKAN glue")
+  assert.ok(harness2.includes("child-embed: WS_POPUP dicabut")
     && harness2.includes("popup hidden after glue show=false")
-    && harness2.includes("popup glued di atas owner dalam z-order")
-    && harness2.includes("popup show does not steal focus"),
-    "harness popup glue/hide/fit/z-order/fokus terkunci");
+    && harness2.includes("child popup tidak di rantai top-level"),
+    "harness popup jadi child glue/hide/fit/taskbar");
   assert.ok(existsSync("docs/REVIEW-v0.3.12.md") && existsSync("docs/RELEASE-NOTES-v0.3.12.md"),
     "REVIEW + release notes v0.3.12 ada");
   console.log("korektor veto iterasi2 PR24 tests OK");
@@ -899,8 +899,8 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "monitor settled = nol SetWindowPos/ShowWindow/style/owner/COM");
   assert.ok(glueRs.includes("glue_retry_wait_ms") && glueRs.includes("glue_token_bucket_and_circuit_30s"),
     "token bucket 1/2dtk + circuit 30dtk sesudah 3 gagal");
-  assert.ok(!glueRs.includes("AttachThreadInput("),
-    "tanpa AttachThreadInput fight fokus");
+  assert.ok(glueRs.includes("focus_child") && glueRs.includes("AttachThreadInput"),
+    "AttachThreadInput hanya sesaat di aktivasi return child");
   assert.ok(glueRs.includes("churnPerMenit") && glueRs.includes("setWindowPos=")
     && glueRs.includes("frameChanged=") && glueRs.includes("dialogModalExcel="),
     "counter churn per menit + dialog modal di diag");
@@ -1841,4 +1841,164 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(existsSync("docs/REVIEW-free-native-ribbon.md"),
     "REVIEW free-native ada");
   console.log("free-native ribbon tests OK");
+}
+
+// v0.3.17 child-embed + AI parity + tombol + startup + performa
+{
+  const aiRs = readFileSync("src-tauri/src/ai_control.rs", "utf8");
+  const mcpRs = readFileSync("src-tauri/src/mcp.rs", "utf8");
+  assert.ok(glueRs.includes("child_embed_style") && glueRs.includes("EmbedMode::Child")
+    && glueRs.includes("move_hidden_rect") && glueRs.includes("MOVE_HIDE_OFFSET")
+    && glueRs.includes("activate_on_return") && glueRs.includes("return_reassert_due")
+    && glueRs.includes("child-embed") && glueRs.includes("move-offset(bukan-SW_HIDE)")
+    && glueRs.includes("delete_taskbar_tab") && glueRs.includes("focus_child"),
+    "child-embed default + move-hide + activate-on-return + taskbar delete");
+  assert.ok(glueRs.includes("LOKANA_EXCEL_EMBED"),
+    "fallback embed eksplisit env saja");
+  assert.ok(wsRs.includes("RIBBON_RETURN_PENDING"),
+    "return pending: reassert segera tanpa cooldown 15 detik");
+  for (const t of ["lokana_context","lokana_switch_service","lokana_read_page",
+    "lokana_click","lokana_type_text","lokana_navigate","lokana_zoom",
+    "lokana_layout","lokana_pane_assign","lokana_workbook_activate",
+    "lokana_workbook_close","lokana_file_open","lokana_excel_edit",
+    "lokana_excel_save","lokana_draft_chat","lokana_send_chat","lokana_stop"]) {
+    assert.ok(aiRs.includes(t), "registry parity " + t);
+  }
+  assert.ok(mcpRs.includes("ai_control::mcp_tools()")
+    && agentRs.includes("ai_control::agent_tools()")
+    && agentRs.includes("execute_ai_parity_tool"),
+    "Muse MCP dan API-key agent: registry sama");
+  assert.ok(js.includes("executeAiCommand") && js.includes('invoke("ai_poll")')
+    && js.includes('invoke("ai_cmd_result"'),
+    "executor GUI + poll gabungan");
+  assert.ok(html.includes('id="aiStopBtn"'), "tombol STOP AI manual");
+  assert.ok(!js.includes("setInterval(mcpConsentPoll, 2000)"),
+    "poll consent 2 detik selalu: dihapus");
+  assert.ok(js.includes("aiPollSchedule") && js.includes("MCP mati = nol poll idle")
+    && js.includes("ai-poll-wake") && !js.includes("setTimeout(tick, 1000)"),
+    "poll event wake + safety 30 detik, bukan 1 detik");
+  for (const id of ["agentBtn","xlCopilotBtn","excelBtn","excelClose","updateBtn",
+    "xlOpenFileBtn","parkedDone","apiKeySettingsBtn","compClose","lockNowBtn",
+    "splitBtn","notifBtn"]) {
+    const m = html.match(new RegExp('<button[^>]*id="' + id + '"[^>]*>'));
+    assert.ok(m && m[0].includes("redundantHidden") && m[0].includes("hidden")
+      && m[0].includes("data-redundant"), "tombol redundant disembunyikan: " + id);
+  }
+  assert.ok(libRs.includes("startup_window_plan") && libRs.includes(".maximized(maximized)"),
+    "startup langsung maximized, restore rect normal");
+  assert.ok(css.includes("--navy:#16324F") && css.includes("--sky:#38BDF8")
+    && css.includes("--teal:#2DD4BF") && css.includes(".redundantHidden"),
+    "palette calm premium navy/sky/teal");
+  assert.ok(existsSync("docs/REVIEW-child-embed-ribbon.md"),
+    "REVIEW child-embed ada");
+  console.log("v0.3.17 child-embed/ai-parity tests OK");
+}
+
+// Korektor VETO PR #29: 7 blocker + poll non-blocker dikunci.
+{
+  const aiRs = readFileSync("src-tauri/src/ai_control.rs", "utf8");
+  const mcpRs = readFileSync("src-tauri/src/mcp.rs", "utf8");
+  const review = readFileSync("docs/REVIEW-child-embed-ribbon.md", "utf8");
+  // 1 Model kolaps A/B/C terpisah, caption/QAT di child,
+  // harness bukan bukti ribbon.
+  assert.ok(glueRs.includes("MODEL KOLAPS RIBBON — SKENARIO TERPISAH")
+    && glueRs.includes("WS_CAPTION_BIT | WS_SYSMENU_BIT")
+    && review.includes("skenario TERPISAH")
+    && review.includes("bukan bukti ribbon"),
+    "veto1 model A/B/C + caption/QAT child + harness bukan bukti");
+  assert.ok(!harness2.includes("strip ribbon tetap"),
+    "veto1 harness tautologi strip-tetap dihapus");
+  // 2 Consent summary target+isi semua tool, dipakai MCP+agent.
+  assert.ok(aiRs.includes("pub fn consent_summary")
+    && mcpRs.includes("ai::consent_summary(Some(data_dir), name, args)")
+    && agentRs.includes("ai::consent_summary(Some(&dir), name, args)"),
+    "veto2 consent summary target+isi MCP+agent");
+  // 3 Draft terikat teks/hash/tujuan, verifikasi sebelum
+  // kirim, tidak menimpa composer.
+  assert.ok(aiRs.includes("pub struct AiDraft") && aiRs.includes("text_hash")
+    && js.includes("ai_draft_register") && js.includes("read_composer")
+    && js.includes("Chat tujuan berubah dari draft")
+    && agentRs.includes("tidak menimpa diam-diam"),
+    "veto3 draft terikat + verifikasi + anti-timpa composer");
+  // 4 STOP executor GUI + purge antrean lama.
+  assert.ok(js.includes("STOP AI aktif: perintah antrean lama dibatalkan")
+    && aiRs.includes("pub fn purge_queue")
+    && libRs.includes("ai_control::purge_queue(&dir, true)"),
+    "veto4 STOP executor + purge antrean");
+  // 5 show(true) kembali pane/restore + dialog orphan.
+  assert.ok(glueRs.includes("pub fn show_true_action")
+    && glueRs.includes("ShowTrueAction::MoveToPane")
+    && glueRs.includes("raise_excel_dialogs")
+    && harness2.includes("show-true move-hidden -> pane PASS")
+    && harness2.includes("orphan show-true -> restore terlihat PASS"),
+    "veto5 show-true pane/restore + dialog orphan");
+  // 6 Tab + popup lama + focus trap.
+  assert.ok(js.includes('el("xlTabAddBtn")?.addEventListener("click", () => xlFilePopupToggle(true))')
+    && js.includes("Popup Buka file (dialog tab +)")
+    && html.includes('aria-controls="xlFilePopup"'),
+    "veto6 tab+ popup Buka file lama + focus trap");
+  // 7 excel_edit save lurus + workbook terbuka aman.
+  assert.ok(aiRs.includes('"save":{"type":"boolean"}')
+    && aiRs.includes("save=false: pratinjau diff saja")
+    && wsRs.includes("pub fn workbook_open_reason")
+    && mcpRs.includes("preview_edits_file"),
+    "veto7 skema save lurus + guard workbook terbuka");
+  // Non-blocker poll: watcher signature + cache, tanpa
+  // baca disk tiap detik / 60 IPC per menit.
+  assert.ok(aiRs.includes("pub fn poll_signature")
+    && libRs.includes("ai_ensure_watcher") && libRs.includes("ai_poll_cache")
+    && js.includes("setTimeout(tick, 30000)"),
+    "poll event/cache, safety 30 detik");
+  console.log("korektor veto PR29 tests OK");
+}
+
+// Korektor VETO ronde 2 PR #29 (head 1ce0640): STOP segar
+// per perintah batch + verifikasi draft label/URL wajib.
+{
+  const aiRs = readFileSync("src-tauri/src/ai_control.rs", "utf8").replace(/\r\n/g, "\n");
+  const libN = libRs.replace(/\r\n/g, "\n");
+  const jsN = js.replace(/\r\n/g, "\n");
+  // 1 STOP backend cek segar sebelum tiap perintah batch
+  // GUI: ai_stop_get membaca file STOP langsung (tanpa
+  // cache ai_poll), terdaftar sebagai command, dan cache
+  // ai_poll tidak pernah mengembalikan stopped basi.
+  assert.ok(libN.includes("fn ai_stop_get")
+    && libN.includes("let stopped = ai_control::stop_active(&dir);\n    if stopped {\n        ai_control::purge_queue(&dir, true);\n    }\n    Ok(stopped)")
+    && libN.includes("            ai_stop_get,\n            ai_stop_set,")
+    && libN.includes('value["stopped"] = serde_json::json!(stopped)'),
+    "veto2-1 ai_stop_get segar backend + cache poll tidak basi");
+  // Executor + batch loop sama-sama mengecek segar sebelum
+  // tiap perintah; gerbang variabel lokal basi sudah hilang.
+  assert.ok(jsN.includes("async function aiStopCheckFresh(tool)")
+    && jsN.includes('stopped = await invoke("ai_stop_get")')
+    && jsN.includes("STOP AI tidak bisa diverifikasi segar ke backend"),
+    "veto2-1 aiStopCheckFresh fail-closed");
+  const execSlice = jsN.slice(jsN.indexOf("async function executeAiCommand"),
+    jsN.indexOf("function paintAiStop"));
+  assert.ok(execSlice.includes("await aiStopCheckFresh(cmd.tool);"),
+    "veto2-1 executor cek STOP segar sebelum perintah");
+  const pollSlice = jsN.slice(jsN.indexOf("async function aiPollOnce"),
+    jsN.indexOf("function aiPollSchedule"));
+  const loopAt = pollSlice.indexOf("for (const cmd of (st.commands || []))");
+  const freshAt = pollSlice.indexOf("await aiStopCheckFresh(cmd.tool);", loopAt);
+  const runAt = pollSlice.indexOf("await executeAiCommand(cmd)", loopAt);
+  assert.ok(loopAt >= 0 && freshAt > loopAt && runAt > freshAt,
+    "veto2-1 batch loop: cek STOP segar sebelum tiap perintah, baru eksekusi");
+  assert.ok(!jsN.includes('if (aiStopped && cmd.tool !== "lokana_context")'),
+    "veto2-1 gerbang STOP variabel lokal basi dihapus");
+  // 2 Verifikasi draft: label wajib sama (kosong = batal)
+  // DAN URL wajib sama (kosong = batal), bukan salah satu.
+  assert.ok(jsN.includes("if (!boundLabel || !nowLabel || boundLabel !== nowLabel)")
+    && jsN.includes("if (!boundUrl || !nowUrl || boundUrl !== nowUrl)"),
+    "veto2-2 label+URL draft wajib sama, kosong batal");
+  assert.ok(!jsN.includes("if (boundLabel && nowLabel")
+    && !jsN.includes("if (!boundLabel && d.target_url"),
+    "veto2-2 verifikasi draft longgar lama dihapus");
+  // Ikatan kosong juga ditolak sejak draft dibuat/didaftarkan.
+  assert.ok(jsN.includes("Chat tujuan draft tidak terdeteksi (label/URL kosong); draft tidak didaftarkan")
+    && aiRs.includes("target_label.trim().is_empty() || target_url.trim().is_empty()")
+    && aiRs.includes("label kosong ditolak")
+    && aiRs.includes("URL kosong ditolak"),
+    "veto2-2 draft label/URL kosong ditolak sejak register");
+  console.log("korektor veto ronde2 PR29 tests OK");
 }

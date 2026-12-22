@@ -23,7 +23,8 @@ use crate::embed_glue::{
     apply_hide, apply_resize, com_rpc_rejected, exit_restore_started,
     hide_ribbon_gate, hung_circuit_open, mark_exit_restore_started,
     hung_recovery_decision, lock_recover, monitor_sleep_ms, monitor_spawn_decision, monitor_tick,
-    oleacc_dll_name, ribbon_backoff_ms, ribbon_reassert_due, watchdog_probe_due,
+    oleacc_dll_name, return_reassert_due, ribbon_backoff_ms, ribbon_reassert_due,
+    watchdog_probe_due,
     watchdog_should_stop,
     watchdog_stop_reason, watchdog_tick_decision, workbook_path_key, BoolGuard, EmbedRect,
     EmbedState, GlueIntent, HungRecovery, RibbonHealth, TickOutcome, WatchdogTick, WorkbookTab,
@@ -2777,6 +2778,13 @@ static RIBBON_INFLIGHT: std::sync::atomic::AtomicBool =
 #[cfg(target_os = "windows")]
 static RIBBON_WAS_VISIBLE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+/// Return dari switch WA/modal (v0.3.17): probe + reassert
+/// pertama SEKETIKA dengan aktivasi, meniru jalur open.
+/// Lama: LAST=now + cooldown 15dtk + activate=false =
+/// ribbon hilang belasan detik sesudah kembali ke Excel.
+#[cfg(target_os = "windows")]
+static RIBBON_RETURN_PENDING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 /// Berhenti spawn: COM sehat tapi child MsoCommandBar tetap
 /// 0 (embed_glue::watchdog_should_stop). Reset saat open
 /// (Fresh + Reopen) dan transisi hidden->visible — hide
@@ -2862,6 +2870,7 @@ fn ribbon_watchdog_reset() {
     RIBBON_ATTEMPTS.store(0, Ordering::SeqCst);
     RIBBON_LAST_MS.store(now_ms(), Ordering::SeqCst);
     RIBBON_WAS_VISIBLE.store(true, Ordering::SeqCst);
+    RIBBON_RETURN_PENDING.store(false, Ordering::SeqCst);
     RIBBON_STOPPED.store(false, Ordering::SeqCst);
     RIBBON_HUNG_STOPPED.store(false, Ordering::SeqCst);
     RIBBON_HUNG_RECOVER_AFTER_MS.store(0, Ordering::SeqCst);
@@ -2901,12 +2910,16 @@ fn ribbon_watchdog_tick(excel_hwnd: isize) {
     match decision {
         WatchdogTick::Hidden | WatchdogTick::Stopped => return,
         WatchdogTick::Run { reset: true } => {
-            // Service switch back / panel reopen: fresh budget.
-            // LAST=now (bukan 0): transisi visible tidak boleh
-            // spawn COM seketika; attempt pertama sesudah
-            // backoff 4s bila ribbon masih hilang.
+            // Service switch back / panel reopen: fresh budget
+            // + return-pending. Probe segera; ribbon belum
+            // Full = reassert seketika activate=true (jalur
+            // open), bukan cooldown 15dtk activate=false lama.
             RIBBON_ATTEMPTS.store(0, Ordering::SeqCst);
-            RIBBON_LAST_MS.store(now_ms(), Ordering::SeqCst);
+            RIBBON_RETURN_PENDING.store(true, Ordering::SeqCst);
+            RIBBON_LAST_MS.store(
+                now_ms().saturating_sub(crate::embed_glue::RIBBON_REASSERT_COOLDOWN_MS),
+                Ordering::SeqCst,
+            );
             RIBBON_STOPPED.store(false, Ordering::SeqCst);
             RIBBON_HUNG_STREAK.store(0, Ordering::SeqCst);
             RIBBON_LAST_FULL_MS.store(0, Ordering::SeqCst);
@@ -2975,10 +2988,12 @@ fn ribbon_watchdog_tick(excel_hwnd: isize) {
     let attempts = RIBBON_ATTEMPTS.load(Ordering::SeqCst);
     // Cap/cooldown dicek SEBELUM probe EnumChildWindows:
     // lama probe jalan tiap tick walau attempt habis.
+    let return_pending = RIBBON_RETURN_PENDING.load(Ordering::SeqCst);
     match ribbon_backoff_ms(attempts) {
         None => return,
         Some(wait)
-            if now_ms().saturating_sub(RIBBON_LAST_MS.load(Ordering::SeqCst)) < wait =>
+            if !(return_pending && attempts == 0)
+                && now_ms().saturating_sub(RIBBON_LAST_MS.load(Ordering::SeqCst)) < wait =>
         {
             return;
         }
@@ -2986,7 +3001,8 @@ fn ribbon_watchdog_tick(excel_hwnd: isize) {
     }
     // Ribbon Full terakhir <5s lalu: jangan EnumChildWindows
     // tiap tick; collapse terdeteksi maks 5s kemudian.
-    if now_ms().saturating_sub(RIBBON_LAST_FULL_MS.load(Ordering::SeqCst)) < 5000
+    if !return_pending
+        && now_ms().saturating_sub(RIBBON_LAST_FULL_MS.load(Ordering::SeqCst)) < 5000
         && RIBBON_LAST_FULL_MS.load(Ordering::SeqCst) != 0
     {
         return;
@@ -3005,15 +3021,18 @@ fn ribbon_watchdog_tick(excel_hwnd: isize) {
     RIBBON_LAST_PROBE_MS.store(now_ms(), Ordering::SeqCst);
     let (health, _top) = embed_win::ribbon_health_of(excel_hwnd);
     if health == RibbonHealth::Full {
+        RIBBON_RETURN_PENDING.store(false, Ordering::SeqCst);
         RIBBON_LAST_FULL_MS.store(now_ms(), Ordering::SeqCst);
         return;
     }
-    if !ribbon_reassert_due(
-        health,
-        attempts,
-        RIBBON_LAST_MS.load(Ordering::SeqCst),
-        now_ms(),
-    ) {
+    if !return_reassert_due(health, return_pending, attempts)
+        && !ribbon_reassert_due(
+            health,
+            attempts,
+            RIBBON_LAST_MS.load(Ordering::SeqCst),
+            now_ms(),
+        )
+    {
         return;
     }
     // Dialog modal Excel: COM akan menggantung di belakang
@@ -3027,14 +3046,16 @@ fn ribbon_watchdog_tick(excel_hwnd: isize) {
     RIBBON_INFLIGHT.store(true, Ordering::SeqCst);
     RIBBON_ATTEMPTS.store(attempts + 1, Ordering::SeqCst);
     RIBBON_LAST_MS.store(now_ms(), Ordering::SeqCst);
+    let activate = RIBBON_RETURN_PENDING.swap(false, Ordering::SeqCst);
     std::thread::spawn(move || {
         // Inflight guard RAII (veto ronde 2 blocker 8):
         // panic pun melepas inflight; catch_unwind mencatat
         // panic ke diag, bukan nyangkut permanen.
         let _inflight = BoolGuard(&RIBBON_INFLIGHT);
         let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        // Watchdog tidak aktivasi (aktivasi sekali saat open).
-        let result = excel_com_ribbon_reassert(excel_hwnd, &path, false);
+        // Reassert pertama sesudah return: aktivasi seperti
+        // jalur open. Attempt berikut tanpa aktivasi.
+        let result = excel_com_ribbon_reassert(excel_hwnd, &path, activate);
         // COM sehat tapi child tetap 0: restore berikutnya
         // tidak mengubah apa pun; berhenti spawn powershell
         // (kedip + risiko lock) sampai open/visible berikut.
@@ -5407,6 +5428,46 @@ mod embed_tests {
         let s = embed_status_of(&None);
         assert!(!s.embedded && s.detail.contains("coba lagi"));
     }
+}
+
+/// Pratinjau diff edit file (save=false lokana_excel_edit):
+/// baca saja, file tidak diubah, tanpa backup.
+pub fn preview_edits_file(
+    path: &Path,
+    sheet_name: &str,
+    edits: &[CellEdit],
+) -> Result<Vec<CellDiff>, String> {
+    diff_edits(path, sheet_name, edits)
+}
+
+/// Alasan file workbook dianggap SEDANG TERBUKA (edit file
+/// di disk tidak aman): tab hidup di registry GUI, tab sesi
+/// Lokana (excel-workbook-tabs.json, terlihat proses MCP),
+/// atau file kunci pemilik Excel (~$nama.xlsx). Edit file
+/// tertutup lewat lokana_excel_edit; workbook terbuka diedit
+/// di Excel lalu lokana_excel_save. None = tertutup, aman.
+pub fn workbook_open_reason(data_dir: &Path, target: &Path) -> Option<String> {
+    let key = workbook_path_key(&target.to_string_lossy());
+    let in_registry = lock_recover(workbook_registry())
+        .iter()
+        .any(|o| o.hwnd != 0 && workbook_path_key(&o.tab.path) == key);
+    if in_registry {
+        return Some("workbook sedang terbuka sebagai tab Lokana".into());
+    }
+    if let Ok(text) = std::fs::read_to_string(data_dir.join("excel-workbook-tabs.json")) {
+        if let Ok(saved) = serde_json::from_str::<WorkbookTabs>(&text) {
+            if saved.tabs.iter().any(|t| workbook_path_key(&t.path) == key) {
+                return Some("workbook terdaftar sebagai tab sesi Lokana".into());
+            }
+        }
+    }
+    if let (Some(parent), Some(name)) = (target.parent(), target.file_name()) {
+        let lock = parent.join(format!("~${}", name.to_string_lossy()));
+        if lock.is_file() {
+            return Some("file terkunci Excel (file pemilik ~$ ada, workbook terbuka di Excel)".into());
+        }
+    }
+    None
 }
 
 fn diff_edits(path: &Path, sheet_name: &str, edits: &[CellEdit]) -> Result<Vec<CellDiff>, String> {

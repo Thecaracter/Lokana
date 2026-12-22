@@ -7,6 +7,7 @@ use tauri::webview::{
 use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, State, WebviewUrl, WindowEvent};
 
 mod agent;
+mod ai_control;
 pub mod embed_glue;
 mod hidden_cmd;
 mod efficiency;
@@ -2027,6 +2028,26 @@ struct WindowStateFile {
     height: f64,
     x: Option<f64>,
     y: Option<f64>,
+    /// Geometri normal terakhir (restore-down target).
+    /// Startup v0.3.17 selalu maximized (full work area,
+    /// bukan fullscreen eksklusif); width/height/x/y adalah
+    /// rect normal yang dipulihkan saat un-maximize, TIDAK
+    /// ditimpa ukuran maximized/minimized.
+    #[serde(default)]
+    maximized: bool,
+}
+
+/// Rencana startup jendela (murni): selalu maximized,
+/// rect normal tersimpan jadi restore-down, tanpa saved =
+/// 1280x800. Minimize/close dihormati runtime (tray),
+/// bukan dipaksa fullscreen.
+pub(crate) fn startup_window_plan(
+    saved: Option<(f64, f64, Option<f64>, Option<f64>)>,
+) -> (f64, f64, Option<f64>, Option<f64>, bool) {
+    match saved {
+        Some((w, h, x, y)) => (w, h, x, y, true),
+        None => (1280.0, 800.0, None, None, true),
+    }
 }
 
 fn load_window_state(app: &tauri::AppHandle) -> Option<WindowStateFile> {
@@ -2046,6 +2067,22 @@ fn load_window_state(app: &tauri::AppHandle) -> Option<WindowStateFile> {
 }
 
 pub(crate) fn save_window_state(app: &tauri::AppHandle, window: &tauri::Window) {
+    // Maximized/minimized: jangan timpa rect normal dengan
+    // ukuran layar/minimized; hanya tandai maximized.
+    let maximized = window.is_maximized().unwrap_or(false);
+    let minimized = window.is_minimized().unwrap_or(false);
+    if maximized || minimized {
+        if let Some(mut prev) = load_window_state(app) {
+            prev.maximized = maximized;
+            if let Ok(dir) = app.path().app_data_dir() {
+                let _ = std::fs::create_dir_all(&dir);
+                if let Ok(text) = serde_json::to_string(&prev) {
+                    let _ = std::fs::write(dir.join("window-state.json"), text);
+                }
+            }
+        }
+        return;
+    }
     let (Ok(size), Ok(pos)) = (window.inner_size(), window.outer_position()) else {
         return;
     };
@@ -2055,6 +2092,7 @@ pub(crate) fn save_window_state(app: &tauri::AppHandle, window: &tauri::Window) 
         height: size.height as f64 / scale,
         x: Some(pos.x as f64 / scale),
         y: Some(pos.y as f64 / scale),
+        maximized: false,
     };
     if let Ok(dir) = app.path().app_data_dir() {
         let _ = std::fs::create_dir_all(&dir);
@@ -5414,6 +5452,186 @@ fn ocr_pick_and_read(language: Option<String>) -> Result<Option<serde_json::Valu
     Ok(Some(value))
 }
 
+// ---- AI parity (v0.3.17): consent+perintah executor GUI.
+// Poll 1 detik (60 IPC/menit + baca disk tiap detik saat MCP
+// aktif) DIHAPUS: watcher backend membandingkan signature
+// metadata file (tanpa membaca isi) dan meng-emit event
+// ai-poll-wake hanya bila berubah; frontend poll saat wake/
+// ai-cmd/fokus + safety 30 detik. ai_poll sendiri meng-cache
+// hasil per signature, jadi poll berulang tanpa perubahan
+// tidak membaca isi file consent/antrean/config lagi.
+fn ai_poll_cache() -> &'static std::sync::Mutex<
+    Option<(String, std::time::Instant, serde_json::Value)>,
+> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<Option<(String, std::time::Instant, serde_json::Value)>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(None))
+}
+fn ai_watcher_started() -> &'static std::sync::atomic::AtomicBool {
+    static STARTED: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    &STARTED
+}
+/// Watcher signature: thread ringan, stat metadata 1x/detik
+/// HANYA saat MCP aktif, emit wake hanya saat berubah.
+/// Berhenti sendiri saat MCP dimatikan (dicek dari mtime
+/// config lewat signature + baca config hanya saat berubah).
+fn ai_ensure_watcher(app: &tauri::AppHandle, dir: &std::path::Path) {
+    use std::sync::atomic::Ordering;
+    if ai_watcher_started().swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    let dir = dir.to_path_buf();
+    std::thread::spawn(move || {
+        let mut last = ai_control::poll_signature(&dir);
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(1000));
+            let sig = ai_control::poll_signature(&dir);
+            if sig == last {
+                continue;
+            }
+            last = sig;
+            let _ = app.emit_to(UI_LABEL, "ai-poll-wake", ());
+            if !mcp::load_config(&dir).enabled {
+                ai_watcher_started().store(false, Ordering::SeqCst);
+                break;
+            }
+        }
+    });
+}
+#[tauri::command]
+fn ai_poll(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    let dir = workspace::data_dir_of(&app).ok_or("app data dir tidak tersedia")?;
+    let stopped = ai_control::stop_active(&dir);
+    if stopped {
+        // Antrean lama tidak jalan: batalkan semua kecuali
+        // context dengan hasil error STOP untuk waiter-nya.
+        ai_control::purge_queue(&dir, true);
+    }
+    let sig = ai_control::poll_signature(&dir);
+    if let Ok(cache) = ai_poll_cache().lock() {
+        if let Some((cached_sig, at, value)) = cache.as_ref() {
+            // TTL 30 detik: consent kedaluwarsa tetap
+            // dibersihkan walau signature tidak berubah.
+            if *cached_sig == sig && at.elapsed().as_secs() < 30 {
+                // STOP tidak pernah dari cache: nilai segar
+                // yang baru dibaca di atas menimpa field
+                // stopped hasil cache.
+                let mut value = value.clone();
+                value["stopped"] = serde_json::json!(stopped);
+                return Ok(value);
+            }
+        }
+    }
+    let _ = mcp::cleanup_expired_consents(&dir);
+    let consent = serde_json::to_value(mcp::list_pending_consents(&dir))
+        .unwrap_or(serde_json::json!([]));
+    let commands = serde_json::to_value(ai_control::pending(&dir))
+        .unwrap_or(serde_json::json!([]));
+    let mcp_enabled = mcp::load_config(&dir).enabled;
+    if mcp_enabled {
+        ai_ensure_watcher(&app, &dir);
+    }
+    let value = serde_json::json!({
+        "consent": consent,
+        "commands": commands,
+        "stopped": stopped,
+        "mcp_enabled": mcp_enabled,
+    });
+    if let Ok(mut cache) = ai_poll_cache().lock() {
+        *cache = Some((
+            ai_control::poll_signature(&dir),
+            std::time::Instant::now(),
+            value.clone(),
+        ));
+    }
+    Ok(value)
+}
+
+#[tauri::command]
+fn ai_cmd_result(app: tauri::AppHandle, id: String, ok: bool, result: String) -> Result<(), String> {
+    let dir = workspace::data_dir_of(&app).ok_or("app data dir tidak tersedia")?;
+    ai_control::write_result(&dir, &id, ok, &result)
+}
+
+/// Cek STOP segar langsung dari file backend, TANPA cache
+/// ai_poll dan tanpa variabel GUI: executor memanggil ini
+/// sebelum SETIAP perintah batch, jadi STOP yang dinyalakan
+/// di tengah batch (UI/MCP/agent) membatalkan perintah
+/// berikutnya, bukan menunggu poll/wake berikutnya. Antrean
+/// lama sekalian di-purge (context disisakan).
+#[tauri::command]
+fn ai_stop_get(app: tauri::AppHandle) -> Result<bool, String> {
+    let dir = workspace::data_dir_of(&app).ok_or("app data dir tidak tersedia")?;
+    let stopped = ai_control::stop_active(&dir);
+    if stopped {
+        ai_control::purge_queue(&dir, true);
+    }
+    Ok(stopped)
+}
+
+/// STOP/resume hanya dari UI manual (tool AI hanya bisa
+/// menyalakan STOP lewat lokana_stop, tidak bisa resume).
+#[tauri::command]
+fn ai_stop_set(app: tauri::AppHandle, stopped: bool) -> Result<bool, String> {
+    let dir = workspace::data_dir_of(&app).ok_or("app data dir tidak tersedia")?;
+    ai_control::set_stop(&dir, stopped, "ui-manual")?;
+    if stopped {
+        // Perintah yang sudah antre sebelum STOP dibatalkan
+        // seketika (hasil error ke waiter), tidak dieksekusi
+        // executor sesudahnya.
+        ai_control::purge_queue(&dir, true);
+    }
+    ai_control::audit(&dir, "ui", if stopped { "lokana_stop" } else { "ai_resume_manual" },
+        &serde_json::json!({}), "ok");
+    Ok(stopped)
+}
+
+#[tauri::command]
+fn ai_page(app: tauri::AppHandle, action: String, service_id: String,
+           selector: Option<String>, text: Option<String>, url: Option<String>,
+           replace: Option<bool>)
+    -> Result<String, String> {
+    // Executor GUI meneruskan baca/klik/ketik/navigasi/kirim
+    // draft ke eval agent yang sama (izin layanan sama).
+    // Konfirmasi sudah terjadi sebelum antrean (consent MCP
+    // / ask_confirmation agent), jadi di sini tidak dobel.
+    // Draft selalu replace=false dari executor: composer
+    // berisi tidak pernah ditimpa diam-diam.
+    agent::ai_page_action(&app, &action, &service_id,
+        selector.as_deref(), text.as_deref(), url.as_deref(),
+        replace.unwrap_or(false))
+}
+
+/// Draft terikat backend: executor mendaftarkan draft
+/// sesudah teks masuk composer; consent MCP/agent membaca
+/// tujuan+isi dari store ini; kirim memverifikasi ulang.
+#[tauri::command]
+fn ai_draft_register(app: tauri::AppHandle, id: String, service_id: String,
+                     selector: String, send_selector: Option<String>,
+                     text: String, target_label: String, target_url: String)
+    -> Result<serde_json::Value, String> {
+    let dir = workspace::data_dir_of(&app).ok_or("app data dir tidak tersedia")?;
+    let draft = ai_control::save_draft(&dir, &id, &service_id, &selector,
+        send_selector.as_deref(), &text, &target_label, &target_url)?;
+    Ok(serde_json::to_value(draft).unwrap_or(serde_json::json!({})))
+}
+#[tauri::command]
+fn ai_draft_get(app: tauri::AppHandle, id: String)
+    -> Result<Option<serde_json::Value>, String> {
+    let dir = workspace::data_dir_of(&app).ok_or("app data dir tidak tersedia")?;
+    Ok(ai_control::get_draft(&dir, &id)
+        .and_then(|d| serde_json::to_value(d).ok()))
+}
+#[tauri::command]
+fn ai_draft_delete(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    let dir = workspace::data_dir_of(&app).ok_or("app data dir tidak tersedia")?;
+    ai_control::delete_draft(&dir, &id);
+    Ok(())
+}
+
 #[tauri::command]
 fn mcp_rotate_token(app: tauri::AppHandle) -> Result<McpInfo, String> {
     let dir = workspace::data_dir_of(&app).ok_or("app data dir tidak tersedia")?;
@@ -6741,15 +6959,19 @@ pub fn run() {
             // (tauri.conf.json declares no windows) because only `Window`
             // supports `add_child`; a config-created window is a
             // WebviewWindow, which cannot host service webviews.
+            // Startup langsung maximized/full work area tanpa
+            // pencet (bukan fullscreen eksklusif). Rect normal
+            // tersimpan tetap jadi target restore-down.
+            let saved = load_window_state(app.handle())
+                .map(|s| (s.width, s.height, s.x, s.y));
+            let (sw, sh, sx, sy, maximized) = startup_window_plan(saved);
             let mut win_builder = tauri::window::WindowBuilder::new(app, "main")
                 .title("Lokana")
-                .inner_size(1280.0, 800.0)
-                .min_inner_size(900.0, 600.0);
-            if let Some(saved) = load_window_state(app.handle()) {
-                win_builder = win_builder.inner_size(saved.width, saved.height);
-                if let (Some(x), Some(y)) = (saved.x, saved.y) {
-                    win_builder = win_builder.position(x, y);
-                }
+                .inner_size(sw, sh)
+                .min_inner_size(900.0, 600.0)
+                .maximized(maximized);
+            if let (Some(x), Some(y)) = (sx, sy) {
+                win_builder = win_builder.position(x, y);
             }
             let window = win_builder.build()?;
             {
@@ -6851,6 +7073,14 @@ pub fn run() {
             mcp_rotate_token,
             mcp_consent_list,
             mcp_consent_decide,
+            ai_poll,
+            ai_cmd_result,
+            ai_stop_get,
+            ai_stop_set,
+            ai_page,
+            ai_draft_register,
+            ai_draft_get,
+            ai_draft_delete,
             ocr_status,
             ocr_pick_and_read,
             open_link_popup,
@@ -7048,12 +7278,22 @@ mod tests {
     use super::{
         clamp_split_ratio, companion_rect, forget_destroyed_webview, grid_ratio_y, grid_rects, crash_action, layout_order, load_tick,
         load_transition, main_pane_size, modal_park_active, pane_rect_for, parse_unread,
-        muse_login_is_auth_url, muse_login_is_done, split_pane_widths,
+        muse_login_is_auth_url, muse_login_is_done, split_pane_widths, startup_window_plan,
         unresponsive_should_mark, valid_id, valid_url, CrashAction,
         AppState, LoadEvent, LoadPhase, LoadState, LogicalPosition, LogicalSize, PaneRect, PARK_POS,
         COMPANION_STRIP_H, DIVIDER_W,
     };
     use std::collections::{HashMap, HashSet};
+
+    #[test]
+    fn startup_always_maximized_restore_normal_rect() {
+        assert_eq!(startup_window_plan(None), (1280.0, 800.0, None, None, true));
+        assert_eq!(
+            startup_window_plan(Some((1100.0, 700.0, Some(40.0), Some(30.0)))),
+            (1100.0, 700.0, Some(40.0), Some(30.0), true),
+            "rect normal tersimpan = restore-down, startup tetap maximized"
+        );
+    }
 
     #[test]
     fn muse_login_done_only_after_auth() {
