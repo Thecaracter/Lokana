@@ -7024,6 +7024,7 @@ mod tests {
         muse_login_is_auth_url, muse_login_is_done, split_pane_widths,
         unresponsive_should_mark, valid_id, valid_url, CrashAction,
         LoadEvent, LoadPhase, LoadState, LogicalPosition, LogicalSize, PaneRect, PARK_POS,
+        COMPANION_STRIP_H, DIVIDER_W,
     };
     use std::collections::{HashMap, HashSet};
 
@@ -7107,6 +7108,64 @@ mod tests {
         assert_eq!(rects[2].w, rects[0].w);
         assert!(rects[3].x + rects[3].w <= 76.0 + 1600.0 - 380.0 + 0.01);
         assert!(rects.iter().all(|r| r.w > 300.0 && r.h > 300.0));
+    }
+
+    #[test]
+    fn grid_rects_tile_exactly_at_extreme_ratios() {
+        // Splitter dragged to either end (ratio_y 0.05/0.95,
+        // ratio_x likewise), with and without the drawer
+        // strip: the four quadrants must still tile the
+        // content area exactly — divider + 32px header strips
+        // accounted, no overlap, no gap at the right/bottom
+        // edges. The JS chrome mirrors this via gridTopH;
+        // its old clamp disagreed here and overlapped panes.
+        for (drawer_w, ratio_x, ratio_y) in [
+            (0.0, 0.05, 0.05),
+            (0.0, 0.95, 0.95),
+            (380.0, 0.05, 0.95),
+            (380.0, 0.95, 0.05),
+            (380.0, 0.5, 0.5),
+        ] {
+            let content = LogicalSize::new(1600.0, 900.0);
+            let rects = grid_rects(
+                LogicalPosition::new(76.0, 44.0),
+                content,
+                drawer_w,
+                ratio_x,
+                ratio_y,
+            );
+            // No pairwise overlap.
+            for i in 0..4 {
+                for j in (i + 1)..4 {
+                    let (a, b) = (rects[i], rects[j]);
+                    let overlap = a.x < b.x + b.w
+                        && b.x < a.x + a.w
+                        && a.y < b.y + b.h
+                        && b.y < a.y + a.h;
+                    assert!(!overlap, "pane {i} overlaps {j}: {a:?} vs {b:?}");
+                }
+            }
+            // Columns share x/width; rows share the divider line.
+            assert_eq!(rects[0].x, 76.0);
+            assert_eq!(rects[2].x, rects[0].x);
+            assert_eq!(rects[1].x, rects[3].x);
+            assert_eq!(rects[0].w, rects[2].w);
+            assert_eq!(rects[1].w, rects[3].w);
+            // Right edge ends exactly where the drawer begins.
+            assert!((rects[1].x + rects[1].w - (76.0 + content.width - drawer_w)).abs() < 0.01);
+            assert!((rects[3].x + rects[3].w - (76.0 + content.width - drawer_w)).abs() < 0.01);
+            // Top row bottoms align (main has no strip, the
+            // companion's strip makes up the difference), the
+            // horizontal divider sits right below them, bottom
+            // panes start under their strips, and the bottom
+            // edge is the content bottom exactly.
+            assert!((rects[0].y + rects[0].h - (rects[1].y + rects[1].h)).abs() < 0.01);
+            assert!((rects[2].y - (rects[0].y + rects[0].h + DIVIDER_W + COMPANION_STRIP_H)).abs() < 0.01);
+            assert_eq!(rects[2].y, rects[3].y);
+            assert!((rects[2].y + rects[2].h - (44.0 + content.height)).abs() < 0.01);
+            assert!((rects[3].y + rects[3].h - (44.0 + content.height)).abs() < 0.01);
+            assert!(rects.iter().all(|r| r.w > 0.0 && r.h > 0.0));
+        }
     }
 
     #[test]

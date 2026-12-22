@@ -691,6 +691,36 @@ let companionId = null;
 let layoutMode = [2,4].includes(parseInt(localStorage.getItem("lokana.layoutMode") || "1", 10)) ? parseInt(localStorage.getItem("lokana.layoutMode"), 10) : 1;
 let gridRatioY = parseFloat(localStorage.getItem("lokana.gridRatioY") || "0.5") || 0.5;
 let paneIds = [null, null, localStorage.getItem("lokana.pane2") || null, localStorage.getItem("lokana.pane3") || null];
+// Visible-pane set for the shared top-bar zoom: mode 1 (or
+// split off) is the active service alone, mode 2 adds the
+// companion, mode 4 adds both bottom panes. Duplicates (the
+// same service picked in two slots, or switched into the main
+// pane while still listed below) collapse to one entry, in
+// pane order, so zoom is persisted/invoked once per service.
+// Pure: feature tests eval this slice directly.
+function visiblePaneIds(mode, split, active, companion, panes) {
+  if (!active) return [];
+  const raw = (!split || mode === 1)
+    ? [active]
+    : mode === 4
+      ? [active, companion, panes && panes[2], panes && panes[3]]
+      : [active, companion];
+  return [...new Set(raw.filter(Boolean))];
+}
+// Top-row height of the 2x2 grid, mirroring grid_rects in
+// Rust exactly: the divider comes off the content height
+// first, the ratio clamps to 0.05..0.95, and neither row may
+// shrink below min(240, half the available height). The old
+// JS clamp (120..contentH-126) disagreed with Rust at extreme
+// ratios, so the horizontal divider and pane bars landed
+// inside the top panes (overlap) or short of them (gap).
+// Pure: feature tests eval this slice directly.
+function gridTopH(contentH, ratioY, dividerW = SPLIT_DIVIDER_W) {
+  const availH = Math.max(0, contentH - dividerW);
+  const minTop = Math.min(240, availH / 2);
+  const wanted = availH * Math.min(0.95, Math.max(0.05, ratioY));
+  return Math.min(Math.max(wanted, minTop), Math.max(minTop, availH - minTop));
+}
 // Replace-picking (v0.9.1): true while the picker is open in
 // the right pane to CHANGE an existing companion. The current
 // companion stays chosen (and persisted) the whole time; Rust
@@ -844,7 +874,7 @@ function layoutSplitChrome() {
   hd.hidden = !grid;
   const contentW = Math.max(0, window.innerWidth - 76 - drawerWidthPx());
   const contentH = Math.max(0, window.innerHeight - 44);
-  const topH = Math.max(120, Math.min(contentH - 126, (contentH - SPLIT_DIVIDER_W) * gridRatioY));
+  const topH = gridTopH(contentH, gridRatioY);
   if (grid) {
     hd.style.left = "76px"; hd.style.width = contentW + "px"; hd.style.top = (44 + topH) + "px";
     const rightW = Math.max(0, contentW - mainW - SPLIT_DIVIDER_W);
@@ -950,6 +980,22 @@ async function enterSplit(restoreCompanion = true) {
       saveSplitPrefs();
     }
   }
+  // Boot restore of a persisted 4-pane layout: split_enter
+  // alone only revives the companion (Rust starts at mode
+  // 1/2, extra panes empty), so the bottom panes and the
+  // grid mode itself must be pushed here too — otherwise the
+  // chrome showed pane bars over two empty quadrants until
+  // the user re-clicked mode 4.
+  if (layoutMode === 4) {
+    try { await invoke("layout_set_mode", { mode: 4, ratioX: splitRatio, ratioY: gridRatioY }); } catch {}
+    for (const slot of [2, 3]) {
+      const svc = services.find(x => x.id === paneIds[slot]);
+      if (svc && !disabled.has(svc.id)) await setGridPane(slot, svc, false);
+    }
+  }
+  // One shared zoom for every visible pane, aligned to the
+  // main pane the top bar labels.
+  await syncVisiblePaneZoom();
   layoutSplitChrome();
   if (!companionId) renderSplitPicker();
 }
@@ -966,24 +1012,38 @@ async function exitSplit() {
 async function setLayoutMode(mode) {
   if (mode === 1) { await exitSplit(); refreshSplitBtn(); return; }
   if (!activeId || !splitGateOk) { showToast("Layout 2/4 butuh layanan aktif dan layar lebar."); return; }
+  const wasSplitOn = splitOn;
   layoutMode = mode;
+  // enterSplit restores companion + grid panes itself when
+  // split was off; only re-push the bottom panes when split
+  // was already running (mode 2 -> 4, or re-clicking 4).
   if (!splitOn) { await enterSplit(); }
   splitOn = true;
   saveSplitPrefs(); refreshSplitBtn();
   try { await invoke("layout_set_mode", { mode, ratioX: splitRatio, ratioY: gridRatioY }); } catch {}
-  if (mode === 4) {
+  if (mode === 4 && wasSplitOn) {
     for (const slot of [2, 3]) {
       const svc = services.find(x => x.id === paneIds[slot]);
       if (svc && !disabled.has(svc.id)) await setGridPane(slot, svc, false);
     }
   }
+  // Entering (or re-entering) a multi-pane layout aligns
+  // every visible pane to the main pane's zoom, so panes
+  // never sit at different scales side by side.
+  await syncVisiblePaneZoom();
   layoutSplitChrome();
 }
 async function setGridPane(slot, svc, save = true) {
   paneIds[slot] = svc ? svc.id : null;
   if (save) saveSplitPrefs();
   try {
-    if (svc) await invoke("set_service_zoom", { id: svc.id, scale: zoomFor(svc.id) });
+    // A pane joining the grid adopts the shared zoom (the
+    // main pane's scale), not whatever scale it last had on
+    // its own; pushed before layout_set_pane so Rust stores
+    // it and a freshly created webview opens already scaled.
+    if (svc && !(await syncVisiblePaneZoom())) {
+      await invoke("set_service_zoom", { id: svc.id, scale: zoomFor(svc.id) });
+    }
     await invoke("layout_set_pane", { slot, id: svc ? svc.id : null, url: svc ? svc.url : null });
   } catch (err) { showToast(typeof err === "string" ? err : "Pane gagal dibuka."); }
   layoutSplitChrome();
@@ -1002,7 +1062,12 @@ async function setCompanion(s) {
   companionId = s.id;
   saveSplitPrefs();
   try {
-    await invoke("set_service_zoom", { id: s.id, scale: zoomFor(s.id) });
+    // Same shared-zoom rule as a grid pane: the companion
+    // joins at the main pane's scale. Pushed before
+    // split_set_companion so a new webview is created at it.
+    if (!(await syncVisiblePaneZoom())) {
+      await invoke("set_service_zoom", { id: s.id, scale: zoomFor(s.id) });
+    }
     await invoke("split_set_companion", { id: s.id, url: s.url });
   } catch { /* pane stays empty; the picker remains available */ }
   layoutSplitChrome();
@@ -2029,10 +2094,19 @@ async function switchTo(s) {
     el("activeName").textContent = s.name;
     render();
     scrollActiveTileIntoView(); positionPill(true);
+    // Both panes already share one scale; re-sync anyway so
+    // any drift (e.g. an imported zoom map) heals on swap.
+    await syncVisiblePaneZoom();
     showZoom();
     invoke("service_nav_state", { id: s.id }).catch(() => {});
     return;
   }
+  // Switching the main pane inside a 2/4 layout: the shared
+  // scale belongs to the layout, so capture it before
+  // activeId moves — the incoming service joins at that
+  // scale instead of jumping the whole grid to its own.
+  const sharedZoom = (splitOn && layoutMode >= 2 && activeId && activeId !== s.id)
+    ? zoomFor(activeId) : null;
   activeId = s.id; render();
   scrollActiveTileIntoView(); positionPill(true);
   localStorage.setItem("lokana.lastActive", s.id); scheduleConfigSave();
@@ -2041,9 +2115,17 @@ async function switchTo(s) {
   el("welcome").style.display = "none";
   let openedOk = false;
   try {
-    // Push this service's own zoom first: Rust stores it and applies it
-    // when the webview is created (or right away if it already exists).
-    await invoke("set_service_zoom", { id: s.id, scale: zoomFor(s.id) });
+    // Push the zoom first: Rust stores it and applies it
+    // when the webview is created (or right away if it
+    // already exists). Inside a multi-pane layout that is
+    // the layout's shared scale, persisted for this service
+    // too; in single mode it is the service's own zoom.
+    if (sharedZoom !== null) {
+      zoomByService[s.id] = sharedZoom;
+      localStorage.setItem("lokana.zoomByService", JSON.stringify(zoomByService));
+      scheduleConfigSave();
+    }
+    await invoke("set_service_zoom", { id: s.id, scale: sharedZoom !== null ? sharedZoom : zoomFor(s.id) });
     await invoke("switch_service", { id: s.id, url: s.url });
     showZoom();
     invoke("service_nav_state", { id: s.id }).catch(() => {});
@@ -5709,7 +5791,7 @@ for (const slot of [2, 3]) {
 el("gridDividerH").addEventListener("keydown", async (e) => {
   if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
   e.preventDefault();
-  gridRatioY = Math.min(0.9, Math.max(0.1, gridRatioY + (e.key === "ArrowDown" ? 0.02 : -0.02)));
+  gridRatioY = Math.min(0.95, Math.max(0.05, gridRatioY + (e.key === "ArrowDown" ? 0.02 : -0.02)));
   saveSplitPrefs();
   try { await invoke("layout_set_ratios", { ratioX: splitRatio, ratioY: gridRatioY }); } catch {}
   layoutSplitChrome();
@@ -5718,7 +5800,10 @@ let gridDrag = false;
 el("gridDividerH").addEventListener("pointerdown", (e) => { gridDrag = true; e.currentTarget.setPointerCapture(e.pointerId); });
 el("gridDividerH").addEventListener("pointermove", async (e) => {
   if (!gridDrag) return;
-  gridRatioY = Math.min(0.9, Math.max(0.1, (e.clientY - 44) / Math.max(1, window.innerHeight - 44)));
+  // Denominator excludes the divider itself, matching
+  // grid_rects/gridTopH: topH = (contentH - divider) * ratioY,
+  // so the divider tracks the pointer instead of lagging it.
+  gridRatioY = Math.min(0.95, Math.max(0.05, (e.clientY - 44) / Math.max(1, window.innerHeight - 44 - SPLIT_DIVIDER_W)));
   layoutSplitChrome();
 });
 el("gridDividerH").addEventListener("pointerup", async () => {
@@ -7351,6 +7436,11 @@ async function reloadImportedState(oldUrls, oldPinned) {
     }
   }
   layoutSplitChrome();
+  // The import replaced the zoom map wholesale: push the
+  // (possibly new) scale to every visible pane so the
+  // webviews match what is now persisted.
+  await syncVisiblePaneZoom();
+  showZoom();
 
   render();
   renderManage();
@@ -7424,7 +7514,9 @@ window.addEventListener("keydown", async (e) => {
 // Zoom for the service view (browser-style page zoom), remembered PER
 // SERVICE: WhatsApp can sit at 125% while Gmail stays at 100%. The old
 // single "lokana.zoom" value remains as the default for services that
-// have never been adjusted individually.
+// have never been adjusted individually. In a 2/4-pane layout the
+// top-bar control instead sets ONE shared scale for every visible
+// pane (persisted per service, see applyZoomToVisiblePanes).
 const ZOOM_STEPS = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
 function getDefaultZoom() { return parseFloat(localStorage.getItem("lokana.zoom") || "1") || 1; }
 let zoomByService = {};
@@ -7435,12 +7527,38 @@ function zoomIdxFor(id) {
   return i < 0 ? ZOOM_STEPS.indexOf(1.0) : i;
 }
 function showZoom() { el("zoomLabel").textContent = Math.round(zoomFor(activeId) * 100) + "%"; }
+// Apply one scale to EVERY visible pane (mode 2/4), not just
+// the main one: the top-bar control is a layout zoom while
+// panes sit side by side, so shrinking only pane 1 left the
+// others at their old scale and the grid looked lopsided.
+// Each visible service persists the scale as its own
+// per-service zoom and gets its own set_service_zoom invoke;
+// duplicates collapse via visiblePaneIds. One invoke failing
+// must not strand the remaining panes at the old scale.
+async function applyZoomToVisiblePanes(scale) {
+  const ids = visiblePaneIds(layoutMode, splitOn, activeId, companionId, paneIds);
+  if (!ids.length) return ids;
+  for (const id of ids) zoomByService[id] = scale;
+  localStorage.setItem("lokana.zoomByService", JSON.stringify(zoomByService)); scheduleConfigSave();
+  await Promise.all(ids.map(id => invoke("set_service_zoom", { id, scale }).catch(() => {})));
+  return ids;
+}
+// Align every visible pane to the main pane's current zoom
+// (what the top-bar label shows). Used when a layout is
+// entered or a pane joins, so a service arriving with its
+// own older scale never sits at a different size than its
+// neighbours. Returns true when a multi-pane layout is
+// actually on screen; callers fall back to pushing the
+// joining service's own zoom when it is not.
+async function syncVisiblePaneZoom() {
+  if (!activeId) return false;
+  await applyZoomToVisiblePanes(zoomFor(activeId));
+  return splitOn && layoutMode >= 2;
+}
 async function setZoomIdx(idx) {
   const scale = ZOOM_STEPS[idx];
   if (activeId) {
-    zoomByService[activeId] = scale;
-    localStorage.setItem("lokana.zoomByService", JSON.stringify(zoomByService)); scheduleConfigSave();
-    await invoke("set_service_zoom", { id: activeId, scale });
+    await applyZoomToVisiblePanes(scale);
   } else {
     // No service open: the buttons adjust the default for new services.
     localStorage.setItem("lokana.zoom", String(scale)); scheduleConfigSave();

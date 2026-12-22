@@ -1085,3 +1085,141 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "body hanya childList anak langsung");
   console.log("veto ronde2 observer behavior OK");
 }
+
+// Zoom bersama 2/4 pane (foto Pak: mode 4 WhatsApp/Muse/
+// YouTube/LinkedIn di 70%, yang mengecil hanya pane 1).
+// Perilaku sungguhan: eval slice produksi visiblePaneIds/
+// gridTopH + blok zoom dengan stub invoke/localStorage,
+// bukan string-match.
+{
+  const hStart = js.indexOf("function visiblePaneIds");
+  const hEnd = js.indexOf("// Replace-picking");
+  assert.ok(hStart > 0 && hEnd > hStart, "slice visiblePaneIds/gridTopH ditemukan");
+  const zStart = js.indexOf("const ZOOM_STEPS");
+  const zEnd = js.indexOf('el("zoomIn")');
+  assert.ok(zStart > 0 && zEnd > zStart, "slice blok zoom ditemukan");
+  const store = new Map([
+    ["lokana.zoom", "1"],
+    ["lokana.zoomByService", JSON.stringify({ wa: 0.8, Muse: 1.25, yt: 1.0, in: 0.9 })],
+  ]);
+  const localStorageStub = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+  let calls = [];
+  const failIds = new Set();
+  const state = {
+    layoutMode: 4, splitOn: true, activeId: "wa", companionId: "Muse",
+    paneIds: [null, null, "yt", "in"], SPLIT_DIVIDER_W: 6,
+  };
+  const factory = new Function(
+    "state", "invoke", "localStorage", "scheduleConfigSave", "el",
+    "with (state) {\n" + js.slice(hStart, hEnd) + "\n" + js.slice(zStart, zEnd) +
+    "\nreturn { visiblePaneIds, gridTopH, setZoomIdx, syncVisiblePaneZoom, applyZoomToVisiblePanes };\n}"
+  );
+  const api = factory(
+    state,
+    async (cmd, args) => {
+      calls.push([cmd, args]);
+      if (failIds.has(args.id)) throw new Error("invoke gagal: " + args.id);
+    },
+    localStorageStub,
+    () => {},
+    () => ({ textContent: "" })
+  );
+  const persisted = () => JSON.parse(store.get("lokana.zoomByService"));
+  const zoomCalls = () => calls.filter(([c]) => c === "set_service_zoom").map(([, a]) => a);
+
+  // Set pane terlihat: mode 1/2/4, split mati, dedupe, tanpa aktif.
+  assert.deepEqual(api.visiblePaneIds(1, true, "wa", "Muse", [null, null, "yt", "in"]), ["wa"]);
+  assert.deepEqual(api.visiblePaneIds(2, true, "wa", "Muse", [null, null, "yt", "in"]), ["wa", "Muse"]);
+  assert.deepEqual(api.visiblePaneIds(4, true, "wa", "Muse", [null, null, "yt", "in"]),
+    ["wa", "Muse", "yt", "in"]);
+  assert.deepEqual(api.visiblePaneIds(4, false, "wa", "Muse", [null, null, "yt", "in"]), ["wa"],
+    "split mati: hanya pane utama yang terlihat");
+  assert.deepEqual(api.visiblePaneIds(4, true, "wa", "wa", [null, null, "yt", "yt"]), ["wa", "yt"],
+    "layanan sama di dua slot: satu entri");
+  assert.deepEqual(api.visiblePaneIds(4, true, null, "Muse", [null, null, "yt", "in"]), []);
+  assert.deepEqual(api.visiblePaneIds(4, true, "wa", null, [null, null, null, "in"]), ["wa", "in"],
+    "slot kosong dilewati");
+
+  // Geometri divider horizontal = cermin grid_rects Rust.
+  assert.equal(api.gridTopH(900, 0.5), 447);
+  assert.equal(api.gridTopH(900, 0.05), 240, "rasio ekstrem bawah: baris atas min 240");
+  assert.equal(api.gridTopH(900, 0.95), 654, "rasio ekstrem atas: baris bawah min 240");
+  assert.equal(api.gridTopH(556, 0.5), 275);
+  assert.equal(api.gridTopH(556, 0.95), 310);
+
+  // Mode 4: satu klik zoom-out ke 70% mengenai KEEMPAT pane,
+  // persist per-service, invoke per id. (Bug asal: hanya wa.)
+  calls = [];
+  await api.setZoomIdx(2); // 0.7
+  assert.deepEqual(zoomCalls().map(a => a.id).sort(), ["Muse", "in", "wa", "yt"],
+    "mode 4: invoke set_service_zoom untuk 4 pane unik");
+  assert.ok(zoomCalls().every(a => a.scale === 0.7), "mode 4: skala sama 70% untuk semua");
+  assert.deepEqual(persisted(), { wa: 0.7, Muse: 0.7, yt: 0.7, in: 0.7 },
+    "mode 4: persist per-service semua pane");
+
+  // Dedupe hidup: companion = main, pane3 = pane2.
+  state.companionId = "wa";
+  state.paneIds = [null, null, "yt", "yt"];
+  calls = [];
+  await api.setZoomIdx(3); // 0.8
+  assert.deepEqual(zoomCalls().map(a => a.id), ["wa", "yt"], "dedupe: invoke sekali per layanan");
+  state.companionId = "Muse";
+  state.paneIds = [null, null, "yt", "in"];
+
+  // Mode 2: hanya main + companion, pane bawah tidak disentuh.
+  state.layoutMode = 2;
+  calls = [];
+  await api.setZoomIdx(4); // 0.9
+  assert.deepEqual(zoomCalls().map(a => a.id), ["wa", "Muse"], "mode 2: dua pane saja");
+  assert.equal(persisted().yt, 0.8, "mode 2: zoom pane bawah tidak berubah");
+
+  // Mode 1: perilaku lama, hanya layanan aktif.
+  state.layoutMode = 1;
+  calls = [];
+  await api.setZoomIdx(5); // 1.0
+  assert.deepEqual(zoomCalls(), [{ id: "wa", scale: 1.0 }], "mode 1: hanya aktif");
+  assert.equal(persisted().Muse, 0.9, "mode 1: zoom companion tidak berubah");
+
+  // Split mati walau layoutMode tersimpan 4: hanya aktif.
+  state.layoutMode = 4;
+  state.splitOn = false;
+  calls = [];
+  await api.setZoomIdx(4); // 0.9
+  assert.deepEqual(zoomCalls().map(a => a.id), ["wa"], "split mati: hanya aktif");
+  assert.equal(await api.syncVisiblePaneZoom(), false, "sync lapor tidak multi-pane saat split mati");
+
+  // Pane baru bergabung: companion pengganti yang belum punya
+  // zoom tersimpan diselaraskan ke skala main (0.9) beserta
+  // pane bawah, persist + invoke.
+  state.splitOn = true;
+  state.companionId = "tg";
+  calls = [];
+  assert.equal(await api.syncVisiblePaneZoom(), true);
+  assert.deepEqual(zoomCalls().map(a => a.id), ["wa", "tg", "yt", "in"],
+    "pane baru: semua pane terlihat diselaraskan");
+  assert.ok(zoomCalls().every(a => a.scale === 0.9), "pane baru: skala main untuk semua");
+  assert.equal(persisted().tg, 0.9, "pane baru: skala bersama ter-persist");
+
+  // Satu invoke gagal tidak menelantarkan pane lain.
+  failIds.add("yt");
+  calls = [];
+  await api.setZoomIdx(2); // 0.7
+  assert.equal(zoomCalls().length, 4, "invoke gagal di satu pane: pane lain tetap di-zoom");
+  failIds.clear();
+
+  // Jalur masuk layout/pane baru semuanya menyelaraskan zoom,
+  // dan chrome memakai geometri gridTopH yang sama dgn Rust.
+  assert.ok((js.match(/await syncVisiblePaneZoom\(\)/g) || []).length >= 6,
+    "enterSplit/setLayoutMode/setGridPane/setCompanion/swap/import menyelaraskan zoom");
+  assert.ok(js.includes('invoke("layout_set_mode", { mode: 4'),
+    "restore boot mode 4 mendorong mode grid + pane bawah");
+  assert.ok(js.includes("const topH = gridTopH(contentH, gridRatioY)"),
+    "divider/pane bar memakai gridTopH cermin Rust");
+  assert.ok(libRs.includes("grid_rects_tile_exactly_at_extreme_ratios"),
+    "unit test Rust geometri grid rasio ekstrem ada");
+  console.log("zoom bersama 2/4 pane + geometri grid tests OK");
+}
