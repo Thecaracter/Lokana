@@ -183,12 +183,16 @@ unsafe extern "system" fn dummy_proc(
             apply_mso_model();
         }
         WM_SHOWWINDOW => {
-            // Skenario B: SW_HIDE lalu show = host ribbon
-            // kolaps menetap walau caption utuh. Move-hide
-            // tidak mengirim WM_SHOWWINDOW false.
-            if wparam.0 == 0 {
+            // Skenario B: ShowWindow(SW_HIDE) lalu show = host
+            // ribbon kolaps menetap walau caption utuh.
+            // lparam != 0 = parent closing/opening atau zoom
+            // window lain (termasuk recalculation SetParent),
+            // BUKAN SW_HIDE XLMAIN, jadi tidak dihitung.
+            // Move-hide tidak mengirim WM_SHOWWINDOW false.
+            if wparam.0 == 0 && lparam.0 == 0 {
                 WAS_SW_HIDDEN.store(true, Ordering::SeqCst);
-            } else if WAS_SW_HIDDEN.load(Ordering::SeqCst) {
+            } else if wparam.0 != 0 && lparam.0 == 0
+                && WAS_SW_HIDDEN.load(Ordering::SeqCst) {
                 COLLAPSED_HIDE.store(true, Ordering::SeqCst);
                 apply_mso_model();
             }
