@@ -1116,7 +1116,11 @@ mod tests {
         .unwrap();
         assert!(sess.handle(&req, &dir, Some("salah")).unwrap()["error"].is_object());
         let ok = sess.handle(&req, &dir, Some("secret-test")).unwrap();
-        assert_eq!(ok["result"]["tools"].as_array().unwrap().len(), 10);
+        let tools = ok["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 10 + crate::ai_control::TOOLS.len(),
+            "10 tool MCP lama + registry parity lokana_*");
+        assert!(tools.iter().any(|t| t["name"] == "lokana_context"));
+        assert!(tools.iter().any(|t| t["name"] == "lokana_send_chat"));
     }
 
     #[test]
