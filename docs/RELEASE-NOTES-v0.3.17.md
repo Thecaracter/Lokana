@@ -1,4 +1,6 @@
-# Lokana v0.3.17 (draft — belum release)
+# Lokana v0.3.17
+
+Build uji PC: Excel child-embed sejati + AI parity Muse/API-key + tombol/UI/startup/performa (PR #29). Ribbon dan child-embed **belum terbukti sembuh di PC pengguna** — CI hijau bukan klaim sembuh; CI tidak punya Microsoft Excel berlisensi. Acceptance PC: Excel di dalam pane, WA->Excel 5x ribbon Full klikable, taskbar satu, Alt-Tab wajar, minimize/restore, modal tidak bleed, edit/save, idle churn 0.
 
 - Excel child-embed sejati di dalam pane Lokana: satu
   taskbar, caption/QAT dipertahankan di dalam child
