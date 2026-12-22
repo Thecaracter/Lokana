@@ -777,9 +777,9 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(!glueRs.includes("cur_ex & !ex_strip"),
     "APPWINDOW tidak di-strip lagi");
   const wsN = wsRs.replace(/\r\n/g, "\n"); // checkout Windows CRLF
-  const visAt = wsN.indexOf("$excel.Visible = $true\ntry { $excel.Interactive");
-  const openAt = wsN.indexOf("$wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH, 0, $false, 5, '', '', $true)\n} finally {");
-  assert.ok(visAt > 0 && openAt > visAt, "Visible sebelum Workbooks.Open (embed)");
+  const visAt = wsN.lastIndexOf("if ($attach -eq 'new') { $excel.Visible = $true }\ntry { $excel.Interactive");
+  const openAt = wsN.lastIndexOf("if ($null -eq $wb) { $wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH, 0, $false, 5, '', '', $true) }");
+  assert.ok(visAt > 0 && openAt > visAt, "Visible sebelum Workbooks.Open instance baru; instance existing tidak di-Visible paksa");
   assert.ok(wsRs.includes("wait_top_mso") && wsRs.includes("msoWaitMs="),
     "tunggu MsoCommandBar terukur sebelum glue");
   assert.ok(wsRs.includes("hideRibbonGateChildH=") && wsRs.includes("$childH -eq 0"),
@@ -1564,4 +1564,58 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(wsRs.includes("keepWb") && wsRs.includes("wbSudahTerbuka"),
     "COM edit/action tidak menutup workbook tab / Quit instance berisi tab lain");
   console.log("multi-workbook tabs tests OK");
+}
+
+// ---- Veto PR #27: 7 blocker regresi ----
+{
+  const libRs2 = readFileSync("src-tauri/src/lib.rs", "utf8");
+  // 1 Fresh gagal: rollback tab lama + UI pulih, klik aktif retry.
+  assert.ok(wsRs.includes("rollback_failed_open") && wsRs.includes("prev_snapshot"),
+    "blocker1: snapshot tab lama + rollback semua error Fresh");
+  assert.ok(wsRs.includes("candidates.first()") && wsRs.includes("Tab tetangga belum bisa dibuka"),
+    "blocker1: tutup-tetangga gagal mencoba kandidat berikut");
+  assert.ok(js.includes("xlTabsRecoverUi") && js.includes("!tab.active || !window.__xlEmbedded"),
+    "blocker1: UI pulih dari state backend, klik tab aktif bukan no-op");
+  // 2 Detach simpan HWND.
+  assert.ok(wsRs.includes("detached: bool") && wsRs.includes("detach_all_windows")
+    && !wsRs.includes("registry_set_hwnd(&open_wb.tab.path, 0)"),
+    "blocker2: detach menyimpan HWND, re-glue/close COM window sama");
+  assert.ok(wsRs.includes("detached_tab_action") && js.includes("tab.detached"),
+    "blocker2: rencana detached teruji + label lepas di tab");
+  // 3 Satu instance SDI nyata.
+  assert.ok(wsRs.includes("com_excel_acquire_ps") && wsRs.includes("fresh_attach_target")
+    && wsRs.includes("wbSudahTerbuka = $true; break"),
+    "blocker3: Fresh/edit/action attach instance existing, keepWb hidup");
+  assert.equal((wsRs.match(/New-Object -ComObject Excel\.Application/g) || []).length, 1,
+    "blocker3: New-Object hanya di acquire instance pertama");
+  assert.ok(wsRs.includes("$keepInstance") && wsRs.includes("($attach -ne 'new')"),
+    "blocker3: instance existing tidak pernah di-Quit");
+  // 4 Timeout close tanpa orphan cleanup, hidden unsaved aman.
+  assert.ok(wsRs.includes("excel_com_powershell_attached") && wsRs.includes("orphan_timeout_action")
+    && wsRs.includes("OrphanTimeoutAction::ShowHidden"),
+    "blocker4: close varian attached, hidden unsaved ditampilkan bukan WM_CLOSE");
+  assert.ok(wsRs.includes("displayAlertsDipulihkan=") && wsRs.includes("attach=nativeOM"),
+    "blocker4: DisplayAlerts dipulihkan ke instance persis nativeOM");
+  // 5 Multi-pick/drop serial.
+  assert.ok(js.includes("xlEnqueueOpen") && js.includes("await xlOpenFileNow")
+    && js.includes("await xlAddPickedNow(item)"),
+    "blocker5: antrean serial await, semua file jadi tab deterministik");
+  assert.ok(!js.includes("150 && xlEmbedBusy"),
+    "blocker5: polling xlEmbedBusy balapan dibuang");
+  // 6 Tetangga kanan/kiri.
+  assert.ok(glueRs.includes("neighbour_candidates")
+    && glueRs.includes("workbook_tabs_neighbour_right_then_left_skip_missing"),
+    "blocker6: tetangga kanan lalu kiri, file hilang dilewati");
+  assert.ok(js.includes("st.tabs.find(t => t.active && t.exists)"),
+    "blocker6: workbook ditutup dari Excel mengaktifkan tetangga, bukan tab pertama");
+  // 7 Exit/crash.
+  assert.ok(wsRs.includes("restore_workbook_windows_on_exit")
+    && libRs2.includes("workspace::restore_workbook_windows_on_exit(app)"),
+    "blocker7: exit normal memulihkan window tab");
+  assert.ok(wsRs.includes("excel_com_probe_workbook") && wsRs.includes("orphanAdopt=1")
+    && glueRs.includes("excel_main_windows"),
+    "blocker7: restore deteksi yatim XLMAIN/nativeOM sebelum glue, adopsi bukan read-only");
+  assert.ok(wsRs.includes("veto_pr27_blocker_decisions"),
+    "regresi murni tiap blocker teruji di Rust");
+  console.log("veto PR27 7-blocker tests OK");
 }

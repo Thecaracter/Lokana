@@ -1119,6 +1119,44 @@ pub mod embed_win {
             .map(|c| c.hwnd)
             .unwrap_or(0)
     }
+    /// Semua top-level window Excel (kelas XLMAIN) yang hidup:
+    /// (hwnd, excel7_child, visible). Dipakai deteksi yatim
+    /// sesudah crash Lokana (veto PR #27 blocker 7): tab
+    /// tersembunyi milik Lokana yang mati tetap memegang lock
+    /// file; sebelum glue/open, workbook dicari di instance
+    /// pemilik window ini (nativeOM) dan diadopsi, bukan
+    /// dibuka copy kedua read-only.
+    pub fn excel_main_windows() -> Vec<(isize, isize, bool)> {
+        use windows::core::BOOL;
+        unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            unsafe {
+                let out = &mut *(lparam.0 as *mut Vec<isize>);
+                if out.len() >= 32 {
+                    return BOOL(0);
+                }
+                let mut buf = [0u16; 64];
+                let n = GetClassNameW(hwnd, &mut buf);
+                if n > 0
+                    && String::from_utf16_lossy(&buf[..n as usize]) == "XLMAIN"
+                {
+                    out.push(hwnd.0 as isize);
+                }
+                BOOL(1)
+            }
+        }
+        let mut hwnds: Vec<isize> = Vec::new();
+        unsafe {
+            let _ = EnumWindows(
+                Some(collect),
+                LPARAM(&mut hwnds as *mut Vec<isize> as isize),
+            );
+        }
+        hwnds
+            .into_iter()
+            .filter(|h| alive(*h))
+            .map(|h| (h, excel7_child(h), is_visible(h)))
+            .collect()
+    }
     /// Native (pre-glue) style/ex-style per Excel hwnd, recorded
     /// at open completion, for the bit-per-bit orig + deviation
     /// inventory in diag (veto). 0 = not recorded.
@@ -2259,6 +2297,15 @@ pub mod embed_win {
         }
     }
     pub fn restore(raw: isize, orig_style: isize, orig_ex: isize) {
+        restore_focus(raw, orig_style, orig_ex, true);
+    }
+    /// Restore tanpa rebut fokus (exit Lokana: semua tab
+    /// dipulihkan jadi jendela normal, fokus tidak melompat
+    /// antar workbook; veto PR #27 blocker 7).
+    pub fn restore_no_focus(raw: isize, orig_style: isize, orig_ex: isize) {
+        restore_focus(raw, orig_style, orig_ex, false);
+    }
+    fn restore_focus(raw: isize, orig_style: isize, orig_ex: isize, focus: bool) {
         let _serializer = lock_serializer();
         forget(raw);
         unsafe {
@@ -2281,9 +2328,12 @@ pub mod embed_win {
                 80,
                 1280,
                 820,
-                SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_NOZORDER,
+                SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_NOZORDER
+                    | if focus { SET_WINDOW_POS_FLAGS(0) } else { SWP_NOACTIVATE },
             );
-            let _ = SetForegroundWindow(ex);
+            if focus {
+                let _ = SetForegroundWindow(ex);
+            }
         }
     }
     pub fn close(raw: isize) {
@@ -2400,6 +2450,41 @@ impl WorkbookTabs {
             .map(|t| t.path.clone())
             .unwrap_or_default();
         next
+    }
+
+    /// Neighbour candidates after a tab closes (veto PR #27
+    /// blocker 6): right neighbours in order first, then left
+    /// neighbours nearest-first, skipping tabs whose file is
+    /// missing. Closing from Excel itself must land on the
+    /// neighbour, never jump back to the first tab; closing
+    /// the active tab via x tries these in order until one
+    /// opens (blocker 1: a failing neighbour must not strand
+    /// the UI on a dead active tab).
+    pub fn neighbour_candidates(
+        &self,
+        closed_path: &str,
+        exists: impl Fn(&str) -> bool,
+    ) -> Vec<WorkbookTab> {
+        let key = workbook_path_key(closed_path);
+        let Some(idx) = self
+            .tabs
+            .iter()
+            .position(|t| workbook_path_key(&t.path) == key)
+        else {
+            return Vec::new();
+        };
+        let mut out: Vec<WorkbookTab> = Vec::new();
+        for t in self.tabs.iter().skip(idx + 1) {
+            if exists(&t.path) {
+                out.push(t.clone());
+            }
+        }
+        for t in self.tabs[..idx].iter().rev() {
+            if exists(&t.path) {
+                out.push(t.clone());
+            }
+        }
+        out
     }
 
     /// Session restore: keep every saved tab (missing files
@@ -3499,6 +3584,47 @@ mod tests {
         assert!(tabs.tabs.is_empty() && tabs.active_path.is_empty());
         // Closing unknown path is a no-op.
         assert!(tabs.close_tab(r"D:\X.xlsx").is_none());
+    }
+
+    #[test]
+    fn workbook_tabs_neighbour_right_then_left_skip_missing() {
+        // Blocker 6: workbook ditutup dari Excel -> tetangga
+        // kanan dulu, bukan tab pertama.
+        let mut tabs = WorkbookTabs::default();
+        for p in [r"D:\A.xlsx", r"D:\B.xlsx", r"D:\C.xlsx", r"D:\D.xlsx"] {
+            tabs.open_tab(tab(p));
+        }
+        let names = |v: Vec<WorkbookTab>| {
+            v.iter().map(|t| t.name.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names(tabs.neighbour_candidates(r"D:\B.xlsx", |_| true)),
+            vec!["C.xlsx", "D.xlsx", "A.xlsx"],
+            "kanan berurutan lalu kiri terdekat"
+        );
+        assert_eq!(
+            names(tabs.neighbour_candidates(r"D:\D.xlsx", |_| true)),
+            vec!["C.xlsx", "B.xlsx", "A.xlsx"],
+            "tab terakhir ditutup -> tetangga kiri"
+        );
+        assert_eq!(
+            names(tabs.neighbour_candidates(r"D:\A.xlsx", |_| true)),
+            vec!["B.xlsx", "C.xlsx", "D.xlsx"]
+        );
+        // File hilang dilewati, bukan jadi tetangga mati.
+        assert_eq!(
+            names(tabs.neighbour_candidates(
+                r"D:\B.xlsx",
+                |p| p != r"D:\C.xlsx"
+            )),
+            vec!["D.xlsx", "A.xlsx"]
+        );
+        assert!(tabs
+            .neighbour_candidates(r"D:\X.xlsx", |_| true)
+            .is_empty());
+        assert!(tabs
+            .neighbour_candidates(r"D:\B.xlsx", |_| false)
+            .is_empty());
     }
 
     #[test]

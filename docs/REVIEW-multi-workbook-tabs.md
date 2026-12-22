@@ -90,3 +90,55 @@ ribbon workbook lain.
    berkedip, idle 60 dtk churnPerMenit 0.
 CI tidak punya Microsoft Excel berlisensi: hijau CI bukan
 bukti ribbon/tab di PC.
+
+## Perbaikan veto PR #27 (7 blocker)
+
+1. Buka tab baru gagal: snapshot tab lama sebelum COM;
+   semua error Fresh/Reopen (COM, hwnd mati, verifikasi
+   gagal) me-rollback state+aktif+glue tab lama mengikuti
+   intent visible terakhir. Window baru yang masih hidup
+   terdaftar sebagai tab. Tutup-tetangga gagal mencoba
+   kandidat kanan->kiri berikutnya. UI memulihkan diri
+   dari state backend (`xlTabsRecoverUi`); klik tab aktif
+   yang belum tertempel mencoba lagi, bukan no-op.
+2. Detach menyimpan HWND + flag detached: klik tab
+   re-glue window yang sama (tidak Fresh read-only), x
+   menutup workbook lewat COM window itu. Detach selama
+   COM mendaftarkan workbook baru sebagai detached dan
+   melepas semua tab, tidak ada hidden yatim.
+3. Satu instance SDI nyata: acquire COM attach instance
+   pemilik tab (nativeOM) untuk Fresh/edit/action/status;
+   New-Object hanya instance pertama. Workbook yang sudah
+   terbuka dipakai apa adanya (keepWb hidup), instance
+   existing tidak pernah di-Visible paksa/di-Quit, copy
+   read-only baru ditutup lagi dan open gagal jujur.
+4. Timeout COM close memakai varian attached tanpa
+   orphan cleanup. DisplayAlerts dipulihkan dulu ke
+   instance persis (nativeOM); orphan visible boleh
+   WM_CLOSE (dialog simpan tampil), orphan hidden
+   ditampilkan normal — tidak pernah WM_CLOSE hidden
+   unsaved yang mem-bypass dialog simpan.
+5. Multi-pick/drop/restore/klik tab/tutup/detach satu
+   antrean serial UI (`xlEnqueueOpen`) dengan await nyata;
+   polling xlEmbedBusy dibuang. Semua file jadi tab
+   dengan urutan deterministik.
+6. Workbook ditutup dari Excel: aktif pindah ke tetangga
+   kanan, lalu kiri terdekat, file hilang dilewati
+   (`neighbour_candidates`); UI mengaktifkan tab aktif
+   baru itu, bukan tab pertama.
+7. Exit normal memulihkan semua window tab jadi jendela
+   Excel normal sebelum proses mati. Sesudah crash,
+   sebelum glue/open/close workbook dicari di semua
+   window XLMAIN lewat nativeOM (probe read-only) dan
+   diadopsi — tab hidden yatim tidak dibuka copy kedua
+   read-only; read-only yatim ditolak jujur dengan
+   rollback tab lama.
+
+Tab bar, tab_h, ribbon per tab, idle zero-touch (probe
+hanya pada aksi eksplisit buka/edit/action/tutup/status),
+zoom, dan panel Muse kanan dipertahankan. Regresi tiap
+blocker: unit test murni Rust (`veto_pr27_blocker_decisions`,
+`workbook_tabs_neighbour_right_then_left_skip_missing`)
++ feature tests UI/COM markers. CI tidak punya Microsoft
+Excel berlisensi: hijau CI bukan bukti PC; acceptance
+manual di atas tetap wajib sebelum merge/release.

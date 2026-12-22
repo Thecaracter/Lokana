@@ -4085,6 +4085,10 @@ fn begin_graceful_shutdown(app: &tauri::AppHandle) {
     {
         return;
     }
+    // Exit normal: window tab Excel dipulihkan normal dulu
+    // (tab hidden tidak yatim memegang lock sesudah Lokana
+    // mati; veto PR #27 blocker 7).
+    workspace::restore_workbook_windows_on_exit(app);
     for wv in app.webviews().values() {
         if wv.label().starts_with("service-") || wv.label() == POPUP_LABEL {
             let _ = wv.close();
