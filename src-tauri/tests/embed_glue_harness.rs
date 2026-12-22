@@ -19,8 +19,11 @@
 //
 // Model kolaps ribbon SKENARIO TERPISAH (veto PR #29):
 // A caption-strip -> host MsoCommandBar kolaps h=0 (pulih
-//   bila caption dipulihkan glue), B SW_HIDE->show -> host
-//   kolaps h=0 menetap. Glue produksi wajib menghindari
+//   bila caption dipulihkan glue), B SW_HIDE->show saat
+//   switch (sesudah embed awal) -> host kolaps h=0 menetap.
+//   Hide/show transisi reparent awal adalah skenario C,
+//   dimitigasi aktivasi+reassert jalur open, bukan B.
+//   Glue produksi wajib menghindari
 //   keduanya (caption dipertahankan + move-hide). Harness
 //   membuktikan glue tidak memicu model A/B dan geometri/
 //   style/switch/churn benar — BUKAN bukti ribbon Excel
@@ -76,6 +79,7 @@ static MSO_HWND: std::sync::atomic::AtomicIsize =
 static COLLAPSED_CAPTION: AtomicBool = AtomicBool::new(false);
 static COLLAPSED_HIDE: AtomicBool = AtomicBool::new(false);
 static WAS_SW_HIDDEN: AtomicBool = AtomicBool::new(false);
+static HIDE_MODEL_ARMED: AtomicBool = AtomicBool::new(false);
 static MODEL_LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
 fn model_log(msg: String) {
     if let Ok(mut log) = MODEL_LOG.lock() {
@@ -108,6 +112,7 @@ const WM_HARNESS_REJECT: u32 = WM_APP + 8;
 const WM_HARNESS_SHIFT_ARM: u32 = WM_APP + 9;
 const WM_HARNESS_FRAMECHANGED: u32 = WM_APP + 10;
 const WM_HARNESS_SHIFT: u32 = WM_APP + 11;
+const WM_HARNESS_ARM_HIDE: u32 = WM_APP + 12;
 
 #[cfg(target_pointer_width = "64")]
 unsafe fn set_long_harness(hwnd: HWND, idx: WINDOW_LONG_PTR_INDEX, val: isize) {
@@ -201,8 +206,13 @@ unsafe extern "system" fn dummy_proc(
             // window lain (termasuk recalculation SetParent),
             // BUKAN SW_HIDE XLMAIN, jadi tidak dihitung.
             // Move-hide tidak mengirim WM_SHOWWINDOW false.
-            model_log(format!("showwindow w={} l={}", wparam.0, lparam.0));
-            if wparam.0 == 0 && lparam.0 == 0 {
+            model_log(format!("showwindow w={} l={} armed={}",
+                wparam.0, lparam.0, HIDE_MODEL_ARMED.load(Ordering::SeqCst)));
+            if !HIDE_MODEL_ARMED.load(Ordering::SeqCst) {
+                // Transisi reparent awal (skenario C): Windows
+                // hide/show sekali saat style/SetParent; jalur
+                // open produksi mengaktivasi+reassert sesudahnya.
+            } else if wparam.0 == 0 && lparam.0 == 0 {
                 WAS_SW_HIDDEN.store(true, Ordering::SeqCst);
             } else if wparam.0 != 0 && lparam.0 == 0
                 && WAS_SW_HIDDEN.load(Ordering::SeqCst) {
@@ -298,6 +308,13 @@ unsafe extern "system" fn dummy_proc(
         }
         WM_HARNESS_MAXIMIZE => {
             let _ = ShowWindow(hwnd, SW_MAXIMIZE);
+            return LRESULT(0);
+        }
+        WM_HARNESS_ARM_HIDE => {
+            WAS_SW_HIDDEN.store(false, Ordering::SeqCst);
+            COLLAPSED_HIDE.store(false, Ordering::SeqCst);
+            HIDE_MODEL_ARMED.store(true, Ordering::SeqCst);
+            apply_mso_model();
             return LRESULT(0);
         }
         WM_HARNESS_STATS => {
@@ -751,6 +768,14 @@ fn embed_glue_harness_windows() {
     let _ = child_stats(dummy, &stats_file.to_string_lossy());
     println!("HARNESS model stats: {}",
         std::fs::read_to_string(&stats_file).unwrap_or_default());
+    // Embed awal selesai: model B (SW_HIDE switch) di-arm.
+    // Switch berikutnya wajib move-hide; SW_HIDE glue akan
+    // mengkolapskan host dummy dan harness gagal.
+    unsafe {
+        let _ = PostMessageW(Some(embed_win::hwnd(dummy)),
+            WM_HARNESS_ARM_HIDE, WPARAM(0), LPARAM(0));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(80));
     println!("HARNESS-DIAG\n{diag}");
     // Frame native persis: caption/thickframe/sysmenu/popup/
     // APPWINDOW/max/min box tidak disentuh (free-native).
@@ -1315,6 +1340,11 @@ fn embed_glue_harness_windows() {
         "popup-panel-open380",
     );
     println!("HARNESS-DIAG popup-variant\n{popup_diag}");
+    unsafe {
+        let _ = PostMessageW(Some(embed_win::hwnd(popup_dummy)),
+            WM_HARNESS_ARM_HIDE, WPARAM(0), LPARAM(0));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(80));
     let st = embed_win::style(popup_dummy) as u32;
     println!("HARNESS popup-variant post-glue style={st:#x}");
     assert_eq!(st & WS_POPUP.0, 0, "child-embed: WS_POPUP dicabut");

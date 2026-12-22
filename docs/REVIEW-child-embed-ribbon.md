@@ -20,12 +20,14 @@ Tiga skenario berbeda, jangan dicampur jadi satu akar:
   hanya ada selama `WS_CAPTION` dipertahankan. Mencabut
   caption mengkolapskan strip itu (bukti PC Papah
   v0.3.9/v0.3.10: title bar lalu langsung Name Box).
-- **B. SW_HIDE/show.** Menyembunyikan XLMAIN lalu
-  menampilkannya lagi mengkolapskan host ribbon saat
+- **B. SW_HIDE/show saat switch.** Menyembunyikan XLMAIN
+  lalu menampilkannya lagi mengkolapskan host ribbon saat
   kembali walau caption utuh (bukti sejenis VirtuaWin:
   hide-by-moving menyembuhkan; pola regresi switch
   WA->Excel v0.3.16, jalur return lama juga tidak pernah
-  mengaktifkan Excel ulang).
+  mengaktifkan Excel ulang). Hide/show sekali pada
+  transisi reparent awal adalah skenario C, dimitigasi
+  aktivasi+reassert jalur open sesudah glue pertama.
 - **C. Reparent child lintas proses.** Risiko crash,
   input, dan fokus tersendiri; hanya PC Papah yang
   membuktikan.
@@ -107,7 +109,7 @@ Lokana, urutan MSDN: style dulu, lalu SetParent.
   perlu dibuktikan: ketik cell, shortcut ribbon, Alt-Tab.
 - CI tidak punya Excel berlisensi. Harness dummy
   memodelkan skenario A (caption-strip mengkolapskan host)
-  dan B (SW_HIDE->show mengkolapskan host) secara terpisah
+  dan B (SW_HIDE switch->show mengkolapskan host) secara terpisah
   dan membuktikan glue tidak memicu keduanya, plus
   geometri/style/switch 5x/move-owner/show-true/orphan/
   churn nol. Itu konsistensi model, **bukan bukti ribbon
