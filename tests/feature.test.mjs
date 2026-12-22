@@ -1822,7 +1822,8 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && glueRs.includes("raise_once_if_owner_foreground")
     && glueRs.includes("raise_once_on_owner_focus_not_over_dialog")
     && glueRs.includes("HWND_TOPMOST") && glueRs.includes("HWND_NOTOPMOST")
-    && glueRs.includes("z_above_owner") && glueRs.includes("below_owner"),
+    && glueRs.includes("z_above_owner") && glueRs.includes("below_owner")
+    && glueRs.includes("Fokus dikembalikan SEBELUM pulse-down"),
     "detached tidak dilawan, raise topmost-pulse di bawah owner tanpa dialog");
   assert.ok(wsRs.includes("prev_hide_hwnd") && wsRs.includes("Target visible terverifikasi")
     && wsRs.includes("reassert sesudah visible"),

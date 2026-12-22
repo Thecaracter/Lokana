@@ -84,7 +84,10 @@ Sumber:
    baca-saja, sembuh sendiri; sudah di atas = nol
    sentuhan, idle churn tetap 0). Excel tidak menetap
    topmost (harness mengassert `WS_EX_TOPMOST`=0
-   sesudah show/reattach/popup), status topmost native
+   sesudah show/reattach/popup; fokus yang dicuri
+   SW_RESTORE reattach dikembalikan sebelum pulse-down
+   supaya aktivasi owner tidak menaikkan owner lagi di
+   atas Excel), status topmost native
    user tidak dicabut, dialog modal tetap tidak
    di-raise. Risiko sisa PC: pulse menyentuh exstyle
    topmost sesaat dua kali per raise; acceptance PC

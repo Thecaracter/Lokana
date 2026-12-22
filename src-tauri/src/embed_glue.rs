@@ -2177,6 +2177,7 @@ pub mod embed_win {
                 || verified_clamp_recheck;
             let mut retry_note = String::new();
             let mut touched = false;
+            let mut focus_restored_early = false;
             match decision {
                 super::FightDecision::Settled => {
                     // Nol sentuhan. Stabil >=5dtk mereset fight.
@@ -2375,6 +2376,24 @@ pub mod embed_win {
                         }
                     }
                     if pulse_down {
+                        // Fokus dikembalikan SEBELUM pulse-down:
+                        // SW_RESTORE reattach bisa mengaktivasi
+                        // Excel, dan SetForegroundWindow(owner)
+                        // sesudah pulse menaikkan owner lagi di
+                        // atas Excel (bukti CI reattach z
+                        // dummy=13 owner=10 padahal show pulse
+                        // dummy=10 owner=13). Selagi Excel masih
+                        // topmost sesaat, aktivasi owner hanya
+                        // menaikkan owner di band non-topmost;
+                        // pulse-down sesudahnya menaruh Excel
+                        // di puncak band itu, fokus tetap owner.
+                        if fg_before != 0 && fg_before != excel
+                            && GetForegroundWindow().0 as isize == excel
+                            && SetForegroundWindow(hwnd(fg_before)).as_bool()
+                            && GetForegroundWindow().0 as isize == fg_before
+                        {
+                            focus_restored_early = true;
+                        }
                         // Turun dari topmost sesaat ke puncak
                         // band non-topmost: tetap di atas
                         // owner foreground, tidak menetap
@@ -2489,7 +2508,7 @@ pub mod embed_win {
                 }
             }
             // Fokus: kembalikan sekali bila glue mencurinya.
-            let focus_restored = touched
+            let focus_restored = focus_restored_early || touched
                 && fg_before != 0
                 && fg_before != excel
                 && GetForegroundWindow().0 as isize == excel
