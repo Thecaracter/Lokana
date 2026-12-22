@@ -134,14 +134,13 @@ unsafe extern "system" fn dummy_proc(
                 } else {
                     &mut *(lparam.0 as *mut RECT)
                 };
-                if style & WS_CAPTION.0 != 0 {
-                    // Only the TOP strip is modelled; l/r/b keep
-                    // the DefWindowProc frame so DWM insets stay
-                    // the real invisible border (7,0,7,7).
-                    client.top = proposed.top + 96;
-                } else {
-                    *client = proposed; // NC collapse: ribbon gone
-                }
+                // v0.3.17 child-embed: caption dicabut glue,
+                // ribbon host adalah child MsoCommandBar di
+                // dalam window; strip 96 tetap ada tanpa
+                // caption (model NC lama caption-gated sudah
+                // tidak mewakili arsitektur child).
+                let _ = style;
+                client.top = proposed.top + 96;
             }
             return r;
         }
@@ -690,15 +689,18 @@ fn embed_glue_harness_windows() {
     let st = embed_win::style(dummy) as u32;
     let ex = embed_win::ex_style(dummy) as u32;
     println!("HARNESS post-glue style={st:#x} exstyle={ex:#x}");
-    assert_ne!(st & WS_CAPTION.0, 0, "caption KEPT (ribbon frame)");
-    assert_ne!(st & WS_THICKFRAME.0, 0, "thickframe KEPT");
-    assert_eq!(st & WS_POPUP.0, 0, "popup native dummy memang tidak ada");
-    assert_ne!(st & WS_MAXIMIZEBOX.0, 0, "free-native: maxbox native UTUH");
-    assert_ne!(st & WS_MINIMIZEBOX.0, 0, "free-native: minbox native UTUH");
-    assert!(diag.contains("mode=free-native") && diag.contains("ownerAktual=0"),
-        "free-native tanpa owner transfer:\n{diag}");
-    assert_ne!(ex & WS_EX_APPWINDOW.0, 0, "APPWINDOW native dibiarkan (deviasi strip dihapus)");
-    assert!(diag.contains("caption=1"), "diag style flags caption=1:\n{diag}");
+    assert_ne!(st & WS_CHILD.0, 0, "child-embed: WS_CHILD terpasang");
+    assert_eq!(st & WS_CAPTION.0, 0, "child-embed: caption dicabut");
+    assert_eq!(st & WS_THICKFRAME.0, 0, "child-embed: thickframe dicabut");
+    assert_eq!(st & WS_POPUP.0, 0, "child-embed: popup dicabut");
+    assert_eq!(st & WS_MAXIMIZEBOX.0, 0, "child-embed: maxbox dicabut");
+    assert_eq!(st & WS_MINIMIZEBOX.0, 0, "child-embed: minbox dicabut");
+    assert!(diag.contains("mode=child-embed")
+        && diag.contains(&format!("ownerAktual={}", owner.0 as isize)),
+        "child-embed parent=Lokana:\n{diag}");
+    assert_eq!(ex & WS_EX_APPWINDOW.0, 0, "APPWINDOW dicabut: taskbar hanya Lokana");
+    assert!(diag.contains("caption=0"), "diag style flags caption=0:\n{diag}");
+    assert!(diag.contains("hideMethod=move-offset"), "hide move-offset:\n{diag}");
     assert!(diag.contains("child Excel:"), "diag child enum:\n{diag}");
     // v0.3.11 veto diag: verdict from top MsoCommandBar h>=100,
     // orig_style native bit-per-bit, deviation + fight lines,
@@ -786,49 +788,39 @@ fn embed_glue_harness_windows() {
     let fg_after = foreground();
     let (z_dummy, z_owner) = (z_index(dummy), z_index(owner.0 as isize));
     println!("HARNESS show focus fg {fg_before}->{fg_after} owner={} z dummy={z_dummy} owner={z_owner}", owner.0 as isize);
-    assert_eq!(fg_before, fg_after, "show does not steal focus");
-    assert!(z_dummy >= 0 && z_owner >= 0 && z_dummy < z_owner, "glued Excel above owner in z-order");
+    assert_eq!(fg_after, owner.0 as isize, "return: foreground Lokana, fokus child Excel");
+    assert_eq!(z_dummy, -1, "child Excel tidak ada di rantai top-level/Alt-Tab");
+    assert!(z_owner >= 0, "owner tetap top-level");
     assert_eq!(embed_win::ex_style(dummy) as u32 & WS_EX_TOPMOST.0, 0,
         "raise topmost-pulse tidak meninggalkan Excel menetap topmost");
 
-    // Maximize oleh user sesudah settled idle = detached:
-    // monitor TIDAK melawan; klik tab (Explicit) reattach.
-    std::thread::sleep(std::time::Duration::from_millis(1700));
-    unsafe {
-        let _ = PostMessageW(Some(embed_win::hwnd(dummy)), WM_HARNESS_MAXIMIZE, WPARAM(0), LPARAM(0));
+    // Switch WA->Excel 5x (acceptance v0.3.17): hide =
+    // move-offset (bukan SW_HIDE), return = fit persis +
+    // parent tetap Lokana + ribbon host tetap h=110 +
+    // foreground Lokana. Tidak ada detached/ngambang.
+    for cycle in 1..=5 {
+        let _ = embed_win::glue(dummy, owner.0 as isize, rect, false, 200 + cycle, GlueIntent::Geometry);
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        assert!(!embed_win::is_visible(dummy), "switch {cycle}: Excel move-hidden, tidak tembus WA");
+        let win = embed_win::window_rect(embed_win::hwnd(dummy)).unwrap();
+        assert!(win.right < -5_000, "switch {cycle}: move-hide offset, bukan SW_HIDE: {win:?}");
+        settle(owner, dummy, rect, &format!("switch-return-{cycle}"));
+        assert!(embed_win::is_visible(dummy), "switch {cycle}: kembali visible di pane");
+        assert!(embed_win::is_child_embedded(dummy), "switch {cycle}: tetap child Lokana");
+        let (health, top) = embed_win::ribbon_health_of(dummy);
+        assert_eq!(format!("{health:?}"), "Full", "switch {cycle}: ribbon Full top={top:?}");
     }
-    std::thread::sleep(std::time::Duration::from_millis(200));
-    pump();
-    let det_diag = embed_win::glue(
-        dummy, owner.0 as isize, make_rect(owner, 1.0, 380.0),
-        true, 95, GlueIntent::Monitor);
-    assert!(embed_win::is_detached(dummy), "maximize user = detached:\n{det_diag}");
-    assert!(det_diag.contains("detached=1"), "diag detached:\n{det_diag}");
-    unsafe {
-        assert!(IsZoomed(embed_win::hwnd(dummy)).as_bool(),
-            "monitor tidak melawan maximize user");
-    }
-    // Reattach eksplisit (klik tab): SW_RESTORE sekali +
-    // position-sync, fokus dikembalikan, z-order di atas.
-    unsafe {
-        let _ = SetForegroundWindow(owner);
-    }
-    pump();
-    std::thread::sleep(std::time::Duration::from_millis(120));
-    let fg_before = foreground();
-    let _ = embed_win::glue(
-        dummy, owner.0 as isize, make_rect(owner, 1.0, 380.0),
-        true, 96, GlueIntent::Explicit);
-    settle(owner, dummy, make_rect(owner, 1.0, 380.0), "after-maximized-reattach");
-    let fg_after = foreground();
-    let (z_dummy, z_owner) = (z_index(dummy), z_index(owner.0 as isize));
-    println!("HARNESS un-maximize focus fg {fg_before}->{fg_after} z dummy={z_dummy} owner={z_owner}");
-    assert_eq!(fg_before, fg_after, "reattach explicit fokus dikembalikan");
-    assert!(z_dummy >= 0 && z_owner >= 0 && z_dummy < z_owner, "z-order above owner after reattach");
-    assert_eq!(embed_win::ex_style(dummy) as u32 & WS_EX_TOPMOST.0, 0,
-        "reattach raise tidak meninggalkan topmost");
-    unsafe {
-        assert!(!IsZoomed(embed_win::hwnd(dummy)).as_bool(), "un-maximized by explicit reattach");
+    println!("HARNESS switch WA->Excel 5x PASS child+move-hide+ribbon Full");
+    // Gerak Lokana: child menyatu mengikuti tanpa glue baru.
+    {
+        let before = embed_win::window_rect(embed_win::hwnd(dummy)).unwrap();
+        move_owner(owner, 160, 90, 1400, 900);
+        let after = embed_win::window_rect(embed_win::hwnd(dummy)).unwrap();
+        println!("HARNESS move-owner child {before:?} -> {after:?}");
+        assert_eq!(after.left - before.left, 100, "child ikut gerak Lokana x");
+        assert_eq!(after.top - before.top, 50, "child ikut gerak Lokana y");
+        move_owner(owner, 60, 40, 1400, 900);
+        settle(owner, dummy, rect, "move-owner-back");
     }
 
     // v0.3.9 stripped leftover -> glue restores frame + fits.
@@ -840,11 +832,12 @@ fn embed_glue_harness_windows() {
     // pemulihan frame dibuktikan recover (fit persis),
     // bukan settle 8 tick yang mengasumsikan bypass lama.
     recover(owner, dummy, make_rect(owner, 1.0, 380.0), "after-frame-restore", 80);
-    assert_ne!(embed_win::ex_style(dummy) as u32 & WS_EX_APPWINDOW.0, 0,
-        "APPWINDOW native dibiarkan sesudah frame-restore");
+    assert_eq!(embed_win::ex_style(dummy) as u32 & WS_EX_APPWINDOW.0, 0,
+        "APPWINDOW tetap dicabut sesudah frame-restore");
     let st = embed_win::style(dummy) as u32;
-    assert_ne!(st & WS_CAPTION.0, 0, "caption restored from v0.3.9 strip");
-    assert_eq!(st & WS_POPUP.0, 0, "popup sisa strip ikut orig native");
+    assert_eq!(st & WS_CAPTION.0, 0, "child-embed caption tetap dicabut");
+    assert_ne!(st & WS_CHILD.0, 0, "child-embed WS_CHILD dipulihkan glue");
+    assert_eq!(st & WS_POPUP.0, 0, "popup sisa strip dicabut glue");
 
     // ---- Iterasi 2 B3 recovery: wrong landings must recover
     // on monitor ticks (backoff), never lock permanently, and
@@ -889,24 +882,14 @@ fn embed_glue_harness_windows() {
         diag.contains("ribbon: strip NC 96px"),
         "fit/diag verdict carries ribbon strip height:\n{diag}"
     );
-    // Collapse proof (veto): strip the caption like v0.3.9 did
-    // and the NC ribbon strip must collapse to ~0 (mock
-    // auto-hide/collapse); the next glue tick restores caption
-    // and the 96px strip returns. This is the A/B the v0.3.8
-    // dummy could not show.
-    post(dummy, WM_HARNESS_FRAME, 0);
-    std::thread::sleep(std::time::Duration::from_millis(150));
-    let collapsed = embed_win::client_top_inset(embed_win::hwnd(dummy));
-    println!("HARNESS caption-stripped client_top_inset={collapsed:?} (collapse)");
-    assert!(
-        collapsed.map(|v| v < 40).unwrap_or(false),
-        "caption strip collapses NC ribbon strip, got {collapsed:?}"
-    );
-    let (_ticks2, diag2) = recover(owner, dummy, ribbon_rect, "ribbon-caption-restored", 80);
+    // Child-embed: caption memang dicabut glue dan strip
+    // ribbon child tetap 96 (tidak kolaps oleh strip frame).
+    assert_eq!(embed_win::style(dummy) as u32 & WS_CAPTION.0, 0,
+        "child-embed tanpa caption");
     assert_eq!(
         embed_win::client_top_inset(embed_win::hwnd(dummy)),
         Some(96),
-        "glue restores caption + ribbon strip:\n{diag2}"
+        "strip ribbon tetap 96 tanpa caption (child host)"
     );
     assert_churn_zero(owner, dummy, make_rect(owner, 1.0, 260.0), &stats_path, "inset-custom");
     post(dummy, WM_HARNESS_INSET_OFF, 0);
@@ -970,7 +953,7 @@ fn embed_glue_harness_windows() {
     // v0.3.10 frame utuh: min-track 480 = lebar WINDOW; visible
     // (DWM) lebih kecil sebesar invisible border kiri+kanan
     // (480-14=466), bukan 480 seperti era caption dicabut.
-    assert!(cvis.right - cvis.left >= 465, "clamped to min track width minus frame insets");
+    assert!(cvis.right - cvis.left >= 465, "clamped to min track width");
     assert!(clamp_diag.contains("TIDAK BISA FIT"), "diag reports clamp: {clamp_diag}");
     assert!(clamp_diag.contains("terverifikasi clamp"), "clamp verified, not just stored: {clamp_diag}");
     let stats_path = stats_file.to_string_lossy().to_string();
@@ -1226,14 +1209,15 @@ fn embed_glue_harness_windows() {
     println!("HARNESS-DIAG popup-variant\n{popup_diag}");
     let st = embed_win::style(popup_dummy) as u32;
     println!("HARNESS popup-variant post-glue style={st:#x}");
-    assert_ne!(st & WS_POPUP.0, 0, "WS_POPUP native DIPERTAHANKAN glue");
-    assert_ne!(st & WS_CAPTION.0, 0, "caption popup dipertahankan");
-    assert_ne!(st & WS_THICKFRAME.0, 0, "thickframe popup dipertahankan");
-    assert_ne!(st & WS_MAXIMIZEBOX.0, 0, "free-native maxbox popup UTUH");
-    assert_ne!(st & WS_MINIMIZEBOX.0, 0, "free-native minbox popup UTUH");
-    assert!(popup_diag.contains("popup=1"), "diag popup=1:\n{popup_diag}");
-    assert!(popup_diag.contains("popup=ADA(native)"),
-        "deviasi popup ADA(native):\n{popup_diag}");
+    assert_eq!(st & WS_POPUP.0, 0, "child-embed: WS_POPUP dicabut");
+    assert_ne!(st & WS_CHILD.0, 0, "child-embed: WS_CHILD terpasang");
+    assert_eq!(st & WS_CAPTION.0, 0, "child-embed: caption dicabut");
+    assert_eq!(st & WS_THICKFRAME.0, 0, "child-embed: thickframe dicabut");
+    assert_eq!(st & WS_MAXIMIZEBOX.0, 0, "child-embed: maxbox dicabut");
+    assert_eq!(st & WS_MINIMIZEBOX.0, 0, "child-embed: minbox dicabut");
+    assert!(popup_diag.contains("popup=0"), "diag popup=0:\n{popup_diag}");
+    assert!(popup_diag.contains("mode=child-embed"),
+        "mode child-embed:\n{popup_diag}");
     assert!(popup_diag.contains("RIBBON: OK penuh"),
         "popup ribbon verdict full:\n{popup_diag}");
     assert!(popup_diag.contains("fit: OK persis pane + ribbon penuh"),
@@ -1263,13 +1247,14 @@ fn embed_glue_harness_windows() {
         owner.0 as isize
     );
     assert!(embed_win::is_visible(popup_dummy), "popup visible sesudah show");
-    assert_eq!(fg_before, fg_after, "popup show does not steal focus");
-    assert!(z_popup >= 0 && z_owner >= 0 && z_popup < z_owner,
-        "popup glued di atas owner dalam z-order");
+    assert_eq!(fg_after, owner.0 as isize, "return foreground Lokana");
+    assert_eq!(z_popup, -1, "child popup tidak di rantai top-level/Alt-Tab");
+    assert!(z_owner >= 0, "owner top-level");
     assert_eq!(embed_win::ex_style(popup_dummy) as u32 & WS_EX_TOPMOST.0, 0,
         "popup raise tidak meninggalkan topmost");
     let st = embed_win::style(popup_dummy) as u32;
-    assert_ne!(st & WS_POPUP.0, 0, "WS_POPUP tetap sesudah hide/show");
+    assert_eq!(st & WS_POPUP.0, 0, "WS_POPUP tetap dicabut sesudah hide/show");
+    assert_ne!(st & WS_CHILD.0, 0, "WS_CHILD tetap sesudah hide/show 5x-equivalent");
     // Churn nol sesudah settle: tick monitor tidak mengubah
     // posisi/style/fokus dummy popup.
     assert_churn_zero(

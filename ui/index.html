@@ -27,11 +27,11 @@
       <button id="fwdBtn" class="toolBtn" title="Maju" aria-label="Maju ke halaman berikutnya" disabled><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></button>
       <button id="reloadBtn" class="toolBtn" title="Muat ulang layanan aktif" aria-label="Muat ulang layanan aktif"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 3v4h-4"/></svg></button>
       <button id="printBtn" class="toolBtn" title="Cetak halaman aktif (Ctrl+P)" aria-label="Cetak halaman aktif"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg></button>
-      <button id="notifBtn" class="toolBtn" title="Notifikasi" aria-label="Pengaturan notifikasi layanan aktif" aria-haspopup="menu" hidden></button>
+      <button id="notifBtn" class="toolBtn redundantHidden" title="Notifikasi" aria-label="Pengaturan notifikasi layanan aktif" aria-haspopup="menu" hidden data-redundant="inbox/mute supersede" aria-hidden="true" tabindex="-1"></button>
       <div id="layoutModeCtl" class="layoutModeCtl" role="group" aria-label="Layout pane" hidden>
         <button data-layout-mode="1" aria-pressed="true" title="Satu pane">1</button><button data-layout-mode="2" aria-pressed="false" title="Split dua pane">2</button><button data-layout-mode="4" aria-pressed="false" title="Grid empat pane">4</button>
       </div>
-      <button id="splitBtn" class="toolBtn" title="Tampilan split" aria-label="Aktifkan atau matikan tampilan split" aria-pressed="false" hidden><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M12 5v14"/></svg></button>
+      <button id="splitBtn" class="toolBtn redundantHidden" title="Tampilan split" aria-label="Aktifkan atau matikan tampilan split" aria-pressed="false" hidden data-redundant="layout 1/2/4 supersede" aria-hidden="true" tabindex="-1"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M12 5v14"/></svg></button>
       <div id="activeName">Lokana</div>
       <button id="copyUrlBtn" class="toolBtn" title="Salin alamat halaman" aria-label="Salin alamat halaman yang sedang terbuka" disabled><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
     </div>
@@ -46,9 +46,9 @@
       <button id="muteBtn" class="toolBtn" title="Mode Senyap" aria-label="Mode Senyap" aria-haspopup="menu"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></button>
       <button id="inboxBtn" class="toolBtn" title="Notifikasi semua layanan" aria-label="Buka panel notifikasi semua layanan"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg><span id="inboxBadge" class="inboxBadge" hidden></span></button>
       <button id="dlBtn" class="toolBtn" title="Unduhan" aria-label="Buka panel unduhan"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m6.5 10.5 5.5 5.5 5.5-5.5"/><path d="M4.5 20h15"/></svg><svg id="dlRing" class="dlRing" viewBox="0 0 36 36" width="30" height="30" hidden aria-hidden="true"><circle class="dlRingTrack" cx="18" cy="18" r="16"/><circle id="dlRingFill" class="dlRingFill" cx="18" cy="18" r="16"/></svg><span id="dlCount" class="inboxBadge" hidden></span></button>
-      <button id="agentBtn" class="toolBtn" title="Lokana AI Agent" aria-label="Buka panel AI Agent" aria-expanded="false"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg><span id="agentDot" class="updateDot" hidden></span></button>
-      <button id="excelBtn" class="toolBtn" title="Excel" aria-label="Buka Excel" aria-expanded="false"><span class="excelGlyph" aria-hidden="true">X</span></button>
-      <button id="updateBtn" class="toolBtn wide" title="Periksa update Lokana">Cek update<span id="updateDot" class="updateDot" hidden></span></button>
+      <button id="agentBtn" class="toolBtn redundantHidden" title="Lokana AI Agent" aria-label="Buka panel AI Agent" aria-expanded="false" hidden data-redundant="panel AI via museSideBtn" aria-hidden="true" tabindex="-1"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg><span id="agentDot" class="updateDot" hidden></span></button>
+      <button id="excelBtn" class="toolBtn redundantHidden" title="Excel" aria-label="Buka Excel" aria-expanded="false" hidden data-redundant="Excel via excelSideBtn" aria-hidden="true" tabindex="-1"><span class="excelGlyph" aria-hidden="true">X</span></button>
+      <button id="updateBtn" class="toolBtn wide redundantHidden" title="Periksa update Lokana" hidden data-redundant="cek update via settingsUpdateBtn" aria-hidden="true" tabindex="-1">Cek update<span id="updateDot" class="updateDot" hidden></span></button>
       <span id="appVersion" class="appVersion"></span>
     </div>
   </header>
@@ -74,7 +74,7 @@
     <span id="companionName"></span>
     <div class="compBtns">
       <button id="compChange" class="compBtn" aria-label="Ganti layanan pendamping">Ganti</button>
-      <button id="compClose" class="compBtn" aria-label="Tutup tampilan split">Tutup</button>
+      <button id="compClose" class="compBtn redundantHidden" aria-label="Tutup tampilan split" hidden data-redundant="layout 1 via layout buttons" aria-hidden="true" tabindex="-1">Tutup</button>
     </div>
   </div>
   <div id="loadBarCompanion" class="loadBar" aria-hidden="true" hidden><div class="loadBarFill"></div></div>
@@ -162,7 +162,7 @@
     </div>
     <div id="parkedGrid" class="parkedGroups"></div>
     <div class="pickerFoot parkedFoot">
-      <button id="parkedDone" class="btnGhost">Tutup</button>
+      <button id="parkedDone" class="btnGhost redundantHidden" hidden data-redundant="tutup via parkedClose" aria-hidden="true" tabindex="-1">Tutup</button>
     </div>
   </div>
 
@@ -322,7 +322,7 @@
               <div id="lockControls" hidden>
                 <div class="setRow lockBtnRow">
                   <button id="lockChangeBtn" class="btnGhost">Ubah PIN</button>
-                  <button id="lockNowBtn" class="btnGhost">Kunci sekarang</button>
+                  <button id="lockNowBtn" class="btnGhost redundantHidden" hidden data-redundant="kunci via lockBtn sidebar" aria-hidden="true" tabindex="-1">Kunci sekarang</button>
                 </div>
                 <label class="mgSetItem"><span>Kunci otomatis saat tidak aktif</span>
                   <select id="lockAutoSel" aria-label="Kunci otomatis setelah tidak aktif selama">
@@ -585,7 +585,7 @@
       <button id="aiModeClaude" type="button" role="tab" aria-selected="true">Muse</button>
       <button id="aiModeApiKey" type="button" role="tab" aria-selected="false">API Key</button>
     </div>
-    <section id="apiKeyRow" class="apiKeyRow" hidden><span>Chat agent API key</span><button id="apiKeySettingsBtn" type="button" class="btnGhost">Pengaturan</button></section>
+    <section id="apiKeyRow" class="apiKeyRow" hidden><span>Chat agent API key</span><button id="apiKeySettingsBtn" type="button" class="btnGhost redundantHidden" hidden data-redundant="pengaturan via agentOpenSettings" aria-hidden="true" tabindex="-1">Pengaturan</button></section>
     <section class="museLoginCard"><div><strong>Muse</strong><span id="museLoginStatus">Login resmi muse.ai di panel ini — setelah login panel ini jadi chat Muse, sesi tersimpan.</span></div><button id="museLoginBtn" type="button" class="btnPrimary">Login Muse</button></section>
     <div id="museLoginBody" class="museLoginBody" hidden></div>
     <div id="museLoginPanelRow" class="museLoginPanelRow" hidden><span id="museLoginDialogStatus">Membuka Muse di panel ini…</span><span><button id="museLoginRetry" type="button" class="btnGhost" hidden>Coba lagi</button></span></div>
@@ -593,6 +593,7 @@
       <span id="agentStatusDot" class="agentDot"></span>
       <span id="agentStatusText">Menunggu perintah</span>
       <button id="agentAbortBtn" type="button" class="btnGhost agentAbortBtn" hidden>Hentikan</button>
+      <button id="aiStopBtn" type="button" class="btnGhost aiStopBtn" aria-pressed="false" title="Blokir semua tool AI (Muse MCP + API key). Lanjutkan hanya manual di sini.">STOP AI</button>
     </div>
     <details id="museAdvanced" class="museAdvanced" hidden><summary>Pengaturan lanjutan</summary>
     <section id="copilotCard" class="copilotCard" aria-label="Status Muse, token, dan MCP">
@@ -623,8 +624,8 @@
       <div id="xlTabs" class="xlTabs" role="tablist" aria-label="Tab workbook"></div>
       <button type="button" id="xlTabAddBtn" class="xlTabAddBtn" title="Buka workbook lain" aria-label="Buka workbook lain">＋</button>
       <span class="xlTabBarSpacer"></span>
-      <button type="button" id="xlOpenFileBtn" class="xlOpenFileBtn" aria-haspopup="dialog" aria-expanded="false" title="Buka file Excel">＋ Buka file</button>
-      <button type="button" id="xlCopilotBtn" class="xlCopilotToggle" title="Buka/tutup AI controller Muse">Muse</button>
+      <button type="button" id="xlOpenFileBtn" class="xlOpenFileBtn redundantHidden" aria-haspopup="dialog" aria-expanded="false" title="Buka file Excel" hidden data-redundant="buka file via xlTabAddBtn" aria-hidden="true" tabindex="-1">＋ Buka file</button>
+      <button type="button" id="xlCopilotBtn" class="xlCopilotToggle redundantHidden" title="Buka/tutup AI controller Muse" hidden data-redundant="panel AI via museSideBtn" aria-hidden="true" tabindex="-1">Muse</button>
       <button type="button" id="xlFocusBtn" class="xlFocusToggle" aria-pressed="false" title="Mode Fokus (Ctrl+Shift+M, Esc untuk keluar)">⛶</button>
     </div>
     <div class="excelBody xlSimpleBody">
@@ -643,7 +644,7 @@
           <button id="excelStopBtn" type="button" class="btnDanger">Berhenti akses file</button>
           <span id="wsStoppedNote" hidden></span>
         </div></details>
-        <button id="excelClose" type="button" class="btnGhost">Kembali ke chat</button>
+        <button id="excelClose" type="button" class="btnGhost redundantHidden" hidden data-redundant="kembali via excelSideBtn/switch service" aria-hidden="true" tabindex="-1">Kembali ke chat</button>
       </div>
       <section class="xlPreview xlSimplePreview" aria-label="Microsoft Excel">
         <div id="wsStoppedBanner" class="wsStoppedBanner" role="alert" hidden><div><strong>Akses file sedang berhenti.</strong></div><button id="wsResumeBtn" type="button" class="btnPrimary">Lanjutkan</button></div>

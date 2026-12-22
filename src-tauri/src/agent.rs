@@ -1688,7 +1688,7 @@ fn build_system_prompt(app: &AppHandle, services: &[AgentServiceInfo]) -> String
 }
 
 fn agent_tools_schema() -> serde_json::Value {
-    serde_json::json!([
+    let mut tools = serde_json::json!([
         {
             "type": "function",
             "function": {
@@ -2101,7 +2101,45 @@ fn agent_tools_schema() -> serde_json::Value {
                 }
             }
         }
-    ])
+    ]);
+    if let Some(arr) = tools.as_array_mut() {
+        arr.extend(crate::ai_control::agent_tools());
+    }
+    tools
+}
+
+/// Aksi halaman untuk executor GUI AI parity (Muse MCP
+/// maupun API-key agent lewat antrean yang sama). Izin
+/// layanan sama dengan agent; konfirmasi sudah di depan.
+pub fn ai_page_action(app: &AppHandle, action: &str, service_id: &str,
+                      selector: Option<&str>, text: Option<&str>,
+                      url: Option<&str>) -> Result<String, String> {
+    let sel_json = serde_json::to_string(selector.unwrap_or("")).unwrap();
+    let txt_json = serde_json::to_string(text.unwrap_or("")).unwrap();
+    let js = match action {
+        "read" => format!(
+            "const sel={sel_json};const root=sel?document.querySelector(sel):document.body;             if(!root) return JSON.stringify({{error:'Selector tidak ditemukan'}});             return JSON.stringify({{url:location.href,title:document.title,             text:(root.innerText||root.textContent||'').replace(/\\s+/g,' ').trim().slice(0,9000)}});"),
+        "click" => format!(
+            "const el=document.querySelector({sel_json});             if(!el) return 'ERROR: Elemen tidak ditemukan';             el.scrollIntoView({{block:'center'}}); el.click(); return 'clicked';"),
+        "type" | "draft" => format!(
+            "const el=document.querySelector({sel_json});             if(!el) return 'ERROR: Input/composer tidak ditemukan';             el.focus();             if(el.isContentEditable){{document.execCommand('selectAll',false,null);             document.execCommand('insertText',false,{txt_json});}}             else{{const proto=el.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;             const setter=Object.getOwnPropertyDescriptor(proto,'value')?.set;             if(setter) setter.call(el,{txt_json}); else el.value={txt_json};}}             el.dispatchEvent(new InputEvent('input',{{bubbles:true,inputType:'insertText',data:{txt_json}}}));             el.dispatchEvent(new Event('change',{{bubbles:true}}));             return 'typed-draft';"),
+        "send" => format!(
+            "const btn={sel_json}?document.querySelector({sel_json}):null;             if(btn){{btn.click(); return 'sent-button';}}             const el=document.activeElement;             if(!el) return 'ERROR: Composer tidak fokus untuk kirim';             for(const t of ['keydown','keypress','keyup']) el.dispatchEvent(             new KeyboardEvent(t,{{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}}));             return 'sent-enter';"),
+        "navigate" => {
+            let target = url.unwrap_or("");
+            let svc = find_allowed_service(app, service_id)?;
+            let base = url_host(&svc.url).unwrap_or_default();
+            let next = url_host(target).unwrap_or_default();
+            if next.is_empty() || (!host_matches_domain(&next, &base)
+                && !host_matches_domain(&base, &next)) {
+                return Err("Navigasi hanya satu domain dengan layanan.".into());
+            }
+            let url_json = serde_json::to_string(target).unwrap();
+            format!("location.href={url_json}; return 'navigating';")
+        }
+        _ => return Err(format!("Aksi halaman AI tidak dikenal: {action}")),
+    };
+    eval_service_js(app, service_id, &js, 15_000)
 }
 
 fn structured_scraper_js(scraper: &str) -> &'static str {
@@ -2575,7 +2613,83 @@ fn scrape_diff_result(app: &AppHandle, key: &str, raw: String, full: bool) -> St
     .to_string()
 }
 
+/// Tool parity lokana_* dari API-key agent: registry,
+/// validasi, STOP, konfirmasi, antrean executor GUI, audit
+/// yang sama dengan Muse MCP. Backend excel/stop/audit
+/// langsung; sisanya executor GUI.
+fn execute_ai_parity_tool(app: &AppHandle, name: &str, args: &serde_json::Value) -> String {
+    use crate::ai_control as ai;
+    let Some(dir) = crate::workspace::data_dir_of(app) else {
+        return "ERROR: app data dir tidak tersedia".into();
+    };
+    let def = match ai::validate(name, args) {
+        Ok(d) => d,
+        Err(e) => return format!("ERROR: {e}"),
+    };
+    if ai::stop_blocks(name, ai::stop_active(&dir)) {
+        ai::audit(&dir, "agent", name, args, "blocked-stop");
+        return "ERROR: STOP AI aktif. Resume manual dari panel AI Lokana.".into();
+    }
+    if name == "lokana_send_chat"
+        && !ai::send_rate_ok(&ai::send_history(&dir), ai::now_ms())
+    {
+        ai::audit(&dir, "agent", name, args, "blocked-rate-limit");
+        return "ERROR: Rate-limit kirim chat: maks 1 per 10 detik, 20 per jam.".into();
+    }
+    if ai::needs_confirm(name) {
+        emit_status(app, "thinking", "Menunggu konfirmasi pengguna…");
+        if !ask_confirmation(app, &format!("AI meminta: {name}"), def.description) {
+            ai::audit(&dir, "agent", name, args, "cancelled-user");
+            return "CANCELLED: Pengguna membatalkan aksi.".into();
+        }
+    }
+    let out: Result<String, String> = if def.backend {
+        match name {
+            "lokana_stop" => ai::set_stop(&dir, true, "agent")
+                .map(|_| "{\"stopped\":true}".to_string()),
+            "lokana_audit_list" => Ok(ai::audit_list(&dir,
+                args.get("limit").and_then(|v| v.as_u64()).unwrap_or(20) as usize).to_string()),
+            "lokana_excel_read" => {
+                let id = args.get("workspace_id").and_then(|v| v.as_str()).unwrap_or("");
+                let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                Ok(crate::workspace::mcp_read_excel(&dir, id, path,
+                    args.get("sheet").and_then(|v| v.as_str()),
+                    args.get("range").and_then(|v| v.as_str())))
+            }
+            "lokana_excel_edit" => {
+                // Jalur file-apply yang sama (backup+audit+izin)
+                // lewat executor? Backend: pakai workspace edit
+                // helper MCP dengan consent yang sudah diberikan.
+                crate::mcp::ai_excel_edit(&dir, args)
+            }
+            _ => Err(format!("Tool backend tidak dikenal: {name}")),
+        }
+    } else {
+        match ai::enqueue(&dir, "agent", name, args) {
+            Ok(cmd) => {
+                let _ = app.emit_to(crate::UI_LABEL, "ai-cmd", serde_json::json!({"id": cmd.id}));
+                ai::wait_result(&dir, &cmd.id, 60_000)
+            }
+            Err(e) => Err(e),
+        }
+    };
+    match out {
+        Ok(r) => {
+            if name == "lokana_send_chat" { ai::record_send(&dir); }
+            ai::audit(&dir, "agent", name, args, "ok");
+            r
+        }
+        Err(e) => {
+            ai::audit(&dir, "agent", name, args, &format!("error: {e}"));
+            format!("ERROR: {e}")
+        }
+    }
+}
+
 fn execute_tool(app: &AppHandle, name: &str, args: &serde_json::Value) -> String {
+    if name.starts_with("lokana_") {
+        return execute_ai_parity_tool(app, name, args);
+    }
     let svc_id = args
         .get("service_id")
         .and_then(|v| v.as_str())

@@ -7,6 +7,7 @@ use tauri::webview::{
 use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, State, WebviewUrl, WindowEvent};
 
 mod agent;
+mod ai_control;
 pub mod embed_glue;
 mod hidden_cmd;
 mod efficiency;
@@ -2027,6 +2028,26 @@ struct WindowStateFile {
     height: f64,
     x: Option<f64>,
     y: Option<f64>,
+    /// Geometri normal terakhir (restore-down target).
+    /// Startup v0.3.17 selalu maximized (full work area,
+    /// bukan fullscreen eksklusif); width/height/x/y adalah
+    /// rect normal yang dipulihkan saat un-maximize, TIDAK
+    /// ditimpa ukuran maximized/minimized.
+    #[serde(default)]
+    maximized: bool,
+}
+
+/// Rencana startup jendela (murni): selalu maximized,
+/// rect normal tersimpan jadi restore-down, tanpa saved =
+/// 1280x800. Minimize/close dihormati runtime (tray),
+/// bukan dipaksa fullscreen.
+pub(crate) fn startup_window_plan(
+    saved: Option<(f64, f64, Option<f64>, Option<f64>)>,
+) -> (f64, f64, Option<f64>, Option<f64>, bool) {
+    match saved {
+        Some((w, h, x, y)) => (w, h, x, y, true),
+        None => (1280.0, 800.0, None, None, true),
+    }
 }
 
 fn load_window_state(app: &tauri::AppHandle) -> Option<WindowStateFile> {
@@ -2046,6 +2067,22 @@ fn load_window_state(app: &tauri::AppHandle) -> Option<WindowStateFile> {
 }
 
 pub(crate) fn save_window_state(app: &tauri::AppHandle, window: &tauri::Window) {
+    // Maximized/minimized: jangan timpa rect normal dengan
+    // ukuran layar/minimized; hanya tandai maximized.
+    let maximized = window.is_maximized().unwrap_or(false);
+    let minimized = window.is_minimized().unwrap_or(false);
+    if maximized || minimized {
+        if let Some(mut prev) = load_window_state(app) {
+            prev.maximized = maximized;
+            if let Ok(dir) = app.path().app_data_dir() {
+                let _ = std::fs::create_dir_all(&dir);
+                if let Ok(text) = serde_json::to_string(&prev) {
+                    let _ = std::fs::write(dir.join("window-state.json"), text);
+                }
+            }
+        }
+        return;
+    }
     let (Ok(size), Ok(pos)) = (window.inner_size(), window.outer_position()) else {
         return;
     };
@@ -2055,6 +2092,7 @@ pub(crate) fn save_window_state(app: &tauri::AppHandle, window: &tauri::Window) 
         height: size.height as f64 / scale,
         x: Some(pos.x as f64 / scale),
         y: Some(pos.y as f64 / scale),
+        maximized: false,
     };
     if let Ok(dir) = app.path().app_data_dir() {
         let _ = std::fs::create_dir_all(&dir);
@@ -5414,6 +5452,54 @@ fn ocr_pick_and_read(language: Option<String>) -> Result<Option<serde_json::Valu
     Ok(Some(value))
 }
 
+// ---- AI parity (v0.3.17): poll gabungan consent+perintah,
+// STOP manual UI, hasil executor. Satu IPC menggantikan
+// poll consent 2 detik yang selalu jalan.
+#[tauri::command]
+fn ai_poll(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    let dir = workspace::data_dir_of(&app).ok_or("app data dir tidak tersedia")?;
+    let _ = mcp::cleanup_expired_consents(&dir);
+    let consent = serde_json::to_value(mcp::list_pending_consents(&dir))
+        .unwrap_or(serde_json::json!([]));
+    let commands = serde_json::to_value(ai_control::pending(&dir))
+        .unwrap_or(serde_json::json!([]));
+    Ok(serde_json::json!({
+        "consent": consent,
+        "commands": commands,
+        "stopped": ai_control::stop_active(&dir),
+        "mcp_enabled": mcp::load_config(&dir).enabled,
+    }))
+}
+
+#[tauri::command]
+fn ai_cmd_result(app: tauri::AppHandle, id: String, ok: bool, result: String) -> Result<(), String> {
+    let dir = workspace::data_dir_of(&app).ok_or("app data dir tidak tersedia")?;
+    ai_control::write_result(&dir, &id, ok, &result)
+}
+
+/// STOP/resume hanya dari UI manual (tool AI hanya bisa
+/// menyalakan STOP lewat lokana_stop, tidak bisa resume).
+#[tauri::command]
+fn ai_stop_set(app: tauri::AppHandle, stopped: bool) -> Result<bool, String> {
+    let dir = workspace::data_dir_of(&app).ok_or("app data dir tidak tersedia")?;
+    ai_control::set_stop(&dir, stopped, "ui-manual")?;
+    ai_control::audit(&dir, "ui", if stopped { "lokana_stop" } else { "ai_resume_manual" },
+        &serde_json::json!({}), "ok");
+    Ok(stopped)
+}
+
+#[tauri::command]
+fn ai_page(app: tauri::AppHandle, action: String, service_id: String,
+           selector: Option<String>, text: Option<String>, url: Option<String>)
+    -> Result<String, String> {
+    // Executor GUI meneruskan baca/klik/ketik/navigasi/kirim
+    // draft ke eval agent yang sama (izin layanan sama).
+    // Konfirmasi sudah terjadi sebelum antrean (consent MCP
+    // / ask_confirmation agent), jadi di sini tidak dobel.
+    agent::ai_page_action(&app, &action, &service_id,
+        selector.as_deref(), text.as_deref(), url.as_deref())
+}
+
 #[tauri::command]
 fn mcp_rotate_token(app: tauri::AppHandle) -> Result<McpInfo, String> {
     let dir = workspace::data_dir_of(&app).ok_or("app data dir tidak tersedia")?;
@@ -6741,15 +6827,19 @@ pub fn run() {
             // (tauri.conf.json declares no windows) because only `Window`
             // supports `add_child`; a config-created window is a
             // WebviewWindow, which cannot host service webviews.
+            // Startup langsung maximized/full work area tanpa
+            // pencet (bukan fullscreen eksklusif). Rect normal
+            // tersimpan tetap jadi target restore-down.
+            let saved = load_window_state(app.handle())
+                .map(|s| (s.width, s.height, s.x, s.y));
+            let (sw, sh, sx, sy, maximized) = startup_window_plan(saved);
             let mut win_builder = tauri::window::WindowBuilder::new(app, "main")
                 .title("Lokana")
-                .inner_size(1280.0, 800.0)
-                .min_inner_size(900.0, 600.0);
-            if let Some(saved) = load_window_state(app.handle()) {
-                win_builder = win_builder.inner_size(saved.width, saved.height);
-                if let (Some(x), Some(y)) = (saved.x, saved.y) {
-                    win_builder = win_builder.position(x, y);
-                }
+                .inner_size(sw, sh)
+                .min_inner_size(900.0, 600.0)
+                .maximized(maximized);
+            if let (Some(x), Some(y)) = (sx, sy) {
+                win_builder = win_builder.position(x, y);
             }
             let window = win_builder.build()?;
             {
@@ -6851,6 +6941,10 @@ pub fn run() {
             mcp_rotate_token,
             mcp_consent_list,
             mcp_consent_decide,
+            ai_poll,
+            ai_cmd_result,
+            ai_stop_set,
+            ai_page,
             ocr_status,
             ocr_pick_and_read,
             open_link_popup,
@@ -7048,12 +7142,22 @@ mod tests {
     use super::{
         clamp_split_ratio, companion_rect, forget_destroyed_webview, grid_ratio_y, grid_rects, crash_action, layout_order, load_tick,
         load_transition, main_pane_size, modal_park_active, pane_rect_for, parse_unread,
-        muse_login_is_auth_url, muse_login_is_done, split_pane_widths,
+        muse_login_is_auth_url, muse_login_is_done, split_pane_widths, startup_window_plan,
         unresponsive_should_mark, valid_id, valid_url, CrashAction,
         AppState, LoadEvent, LoadPhase, LoadState, LogicalPosition, LogicalSize, PaneRect, PARK_POS,
         COMPANION_STRIP_H, DIVIDER_W,
     };
     use std::collections::{HashMap, HashSet};
+
+    #[test]
+    fn startup_always_maximized_restore_normal_rect() {
+        assert_eq!(startup_window_plan(None), (1280.0, 800.0, None, None, true));
+        assert_eq!(
+            startup_window_plan(Some((1100.0, 700.0, Some(40.0), Some(30.0)))),
+            (1100.0, 700.0, Some(40.0), Some(30.0), true),
+            "rect normal tersimpan = restore-down, startup tetap maximized"
+        );
+    }
 
     #[test]
     fn muse_login_done_only_after_auth() {

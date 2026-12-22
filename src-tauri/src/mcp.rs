@@ -445,7 +445,7 @@ fn request_consent(
 }
 
 pub fn tools_list() -> Value {
-    json!([
+    let mut tools = json!([
         {"name":"notifications_list","description":"Baca notifikasi terbaru yang tercatat Lokana. Read-only, maks 50.","inputSchema":{"type":"object","properties":{"limit":{"type":"integer","minimum":1,"maximum":50},"service_id":{"type":"string"}},"additionalProperties":false},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},
         {"name":"workspace_list","description":"Daftar workspace berizin dan izin CRUD-nya. Path folder tidak diekspos.","inputSchema":{"type":"object","properties":{},"additionalProperties":false},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},
         {"name":"workspace_list_files","description":"Daftar file di workspace berizin read.","inputSchema":{"type":"object","properties":{"workspace_id":{"type":"string"},"subdir":{"type":"string"}},"required":["workspace_id"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},
@@ -456,7 +456,11 @@ pub fn tools_list() -> Value {
         {"name":"workspace_create_file","description":"Buat file teks baru di workspace berizin create. WAJIB consent eksplisit user di GUI Lokana per panggilan (timeout 120 detik = batal). Tidak menimpa file lama.","inputSchema":{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"},"content":{"type":"string"}},"required":["workspace_id","path","content"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":false,"openWorldHint":false}},
         {"name":"excel_apply_edit","description":"Terapkan edit cell Excel .xlsx di workspace berizin edit (backup otomatis). WAJIB consent eksplisit user di GUI Lokana per panggilan (timeout 120 detik = batal).","inputSchema":{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"},"sheet":{"type":"string"},"edits":{"type":"array","minItems":1,"maxItems":100,"items":{"type":"object","properties":{"cell":{"type":"string"},"value":{"type":"string"}},"required":["cell","value"],"additionalProperties":false}}},"required":["workspace_id","path","sheet","edits"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":false}},
         {"name":"workspace_delete_file","description":"Pindah file ke trash Lokana (bisa dipulihkan, bukan hapus permanen) di workspace berizin delete. WAJIB consent eksplisit user di GUI Lokana per panggilan (timeout 120 detik = batal).","inputSchema":{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"}},"required":["workspace_id","path"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":false}}
-    ])
+    ]);
+    if let Some(arr) = tools.as_array_mut() {
+        arr.extend(crate::ai_control::mcp_tools());
+    }
+    tools
 }
 
 fn result(id: Value, value: Value) -> Value {
@@ -783,6 +787,73 @@ fn call_write_tool(
     }
 }
 
+/// Tool parity lokana_* dari Muse (MCP): validasi +
+/// STOP + consent GUI untuk Confirm + antrean executor GUI
+/// (backend langsung untuk excel file/stop/audit). Mode
+/// Muse tidak pernah di-route ke API-key agent.
+fn call_ai_tool(data_dir: &Path, name: &str, args: &Value) -> Result<String, String> {
+    use crate::ai_control as ai;
+    let def = ai::validate(name, args)?;
+    if ai::stop_blocks(name, ai::stop_active(data_dir)) {
+        ai::audit(data_dir, "mcp", name, args, "blocked-stop");
+        return Err("STOP AI aktif. Resume manual dari panel AI Lokana.".into());
+    }
+    if name == "lokana_send_chat"
+        && !ai::send_rate_ok(&ai::send_history(data_dir), ai::now_ms())
+    {
+        ai::audit(data_dir, "mcp", name, args, "blocked-rate-limit");
+        return Err("Rate-limit kirim chat: maks 1 per 10 detik, 20 per jam.".into());
+    }
+    if ai::needs_confirm(name) {
+        let summary = format!("Muse (MCP) meminta: {} — {}", name, def.description);
+        request_consent(data_dir, name, &summary, args, name, consent_timeout_ms())?;
+    }
+    let out = if def.backend {
+        match name {
+            "lokana_stop" => {
+                ai::set_stop(data_dir, true, "mcp")?;
+                Ok(json!({"stopped": true, "note": "Resume hanya manual dari UI Lokana."}).to_string())
+            }
+            "lokana_audit_list" => Ok(ai::audit_list(
+                data_dir,
+                args.get("limit").and_then(|v| v.as_u64()).unwrap_or(20) as usize,
+            ).to_string()),
+            "lokana_excel_read" => {
+                let id = arg_str(args, "workspace_id").ok_or("workspace_id wajib")?;
+                let path = arg_str(args, "path").ok_or("path wajib")?;
+                Ok(crate::workspace::mcp_read_excel(data_dir, id, path,
+                    arg_str(args, "sheet"), arg_str(args, "range")))
+            }
+            "lokana_excel_edit" => {
+                // Backup+audit+izin di workspace::execute path
+                // yang sama dengan excel_apply_edit.
+                let consent_id = format!("ai-{}", ai::args_hash(name, args));
+                execute_write(data_dir, "excel_apply_edit", args, &consent_id)
+            }
+            _ => Err(format!("Tool backend tidak dikenal: {name}")),
+        }
+    } else {
+        let cmd = ai::enqueue(data_dir, "mcp", name, args)?;
+        ai::wait_result(data_dir, &cmd.id, 60_000)
+    };
+    match &out {
+        Ok(_) => {
+            if name == "lokana_send_chat" { ai::record_send(data_dir); }
+            ai::audit(data_dir, "mcp", name, args, "ok");
+        }
+        Err(e) => ai::audit(data_dir, "mcp", name, args, &format!("error: {e}")),
+    }
+    out
+}
+
+/// Edit Excel backend untuk API-key agent (konfirmasi user
+/// sudah di ask_confirmation agent): backup+audit+izin sama
+/// dengan excel_apply_edit MCP.
+pub fn ai_excel_edit(data_dir: &Path, args: &Value) -> Result<String, String> {
+    let consent_id = format!("ai-{}", crate::ai_control::args_hash("lokana_excel_edit", args));
+    execute_write(data_dir, "excel_apply_edit", args, &consent_id)
+}
+
 fn call_tool(data_dir: &Path, name: &str, args: &Value) -> Result<String, String> {
     match name {
         "notifications_list" => Ok(notifications(data_dir, args)),
@@ -822,6 +893,7 @@ fn call_tool(data_dir: &Path, name: &str, args: &Value) -> Result<String, String
         "workspace_create_file" | "excel_apply_edit" | "workspace_delete_file" => {
             call_write_tool(data_dir, name, args, consent_timeout_ms())
         }
+        n if n.starts_with("lokana_") => call_ai_tool(data_dir, n, args),
         _ => Err(format!("Tool tidak dikenal: {name}")),
     }
 }
