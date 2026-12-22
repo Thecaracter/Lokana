@@ -938,20 +938,31 @@ pub fn detached_decision(i: &DetachedInput) -> DetachedDecision {
     DetachedDecision::Attached
 }
 
-/// Raise z-order sekali (murni): fokus Lokana (foreground
-/// baru jadi Lokana) menaikkan Excel free-native sekali
-/// TANPA mencuri fokus (SWP_NOACTIVATE). Dialog modal
-/// Excel terbuka = jangan raise (dialog tidak boleh
-/// tertutup/terganggu), detached/hidden/hung = jangan.
+/// Raise z-order (murni): fokus Lokana (foreground baru
+/// jadi Lokana) ATAU Excel terbaca di BAWAH Lokana dalam
+/// z-order menaikkan Excel free-native TANPA mencuri fokus
+/// (SWP_NOACTIVATE). Cabang below_owner menyembuhkan diri:
+/// klik Lokana menaikkan Lokana di atas Excel (pane
+/// tertutup window Lokana sendiri = risiko nyata
+/// free-native tanpa owner), dan HWND_TOP+NOACTIVATE
+/// terbukti CI tidak bisa melewati window foreground
+/// (dummy z=13 di bawah owner foreground z=10), jadi
+/// raise produk memakai topmost-pulse sesaat
+/// (HWND_TOPMOST lalu HWND_NOTOPMOST, tidak menetap
+/// topmost). Dialog modal Excel terbuka = jangan raise
+/// (dialog tidak boleh tertutup/terganggu),
+/// detached/hidden/hung = jangan. Sudah di atas owner +
+/// bukan transisi foreground = nol sentuhan (idle churn 0).
 pub fn raise_decision(
     owner_foreground: bool,
     was_owner_foreground: bool,
     excel_visible: bool,
     detached: bool,
     dialog_open: bool,
+    below_owner: bool,
 ) -> bool {
-    owner_foreground && !was_owner_foreground && excel_visible
-        && !detached && !dialog_open
+    owner_foreground && excel_visible && !detached && !dialog_open
+        && (!was_owner_foreground || below_owner)
 }
 
 /// Pilih strip MsoCommandBar ATAS saja (murni): ribbon host
@@ -2266,6 +2277,7 @@ pub mod embed_win {
                         || style_changed || owner_changed
                         || (show && !same_rect);
                     let mut landed_fit = same_rect;
+                    let mut pulse_down = false;
                     verified_clamp = false;
                     if need_swp {
                         // Show/hide dihitung SEKALI per transisi
@@ -2278,7 +2290,27 @@ pub mod embed_win {
                             show_counted = true;
                         }
                         let _ = show_counted;
-                        let raise = vis_changed && show;
+                        // Raise pane di atas Lokana pada show
+                        // transition, un-maximize/un-minimize
+                        // reattach, dan intent Explicit
+                        // (open/klik tab) yang memang
+                        // menyentuh: HWND_TOP+NOACTIVATE tidak
+                        // melewati owner foreground (bukti CI
+                        // z dummy=13 owner=10), jadi SWP
+                        // posisi memakai HWND_TOPMOST lalu
+                        // diturunkan HWND_NOTOPMOST sesudah
+                        // loop (topmost-pulse sesaat, Excel
+                        // TIDAK menetap topmost, fokus tidak
+                        // dicuri). Geometry/Monitor rect sync
+                        // tetap SWP_NOZORDER (drag panel tidak
+                        // pulse berulang); celah di bawah
+                        // owner disembuhkan raise_once monitor.
+                        let raise = show && (vis_changed || zoomed
+                            || iconic
+                            || intent == super::GlueIntent::Explicit);
+                        pulse_down = raise
+                            && (get_long(excel, GWL_EXSTYLE) as u32
+                                & WS_EX_TOPMOST.0 == 0);
                         let mut flags = SWP_NOACTIVATE
                             | if raise { SET_WINDOW_POS_FLAGS(0) } else { SWP_NOZORDER }
                             | if show { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
@@ -2299,13 +2331,21 @@ pub mod embed_win {
                         };
                         let mut prev_win: Option<(i32, i32, i32, i32)> = None;
                         landed_fit = false;
-                        // Maks 2 SetWindowPos per glue.
+                        // Maks 2 SetWindowPos posisi per glue
+                        // (+1 pulse-down NOTOPMOST bila raise).
                         for attempt in 0..2 {
                             attempts = attempt + 1;
                             insets_used = insets;
                             let (wx, wy, ww, wh) =
                                 compensated_window_rect(&target, insets);
-                            let insert_after = if raise { Some(HWND_TOP) } else { None };
+                            let insert_after = if pulse_down {
+                                Some(HWND_TOPMOST)
+                            } else if raise {
+                                // Sudah topmost native: cukup
+                                // HWND_TOP, status topmost user
+                                // tidak dicabut pulse-down.
+                                Some(HWND_TOP)
+                            } else { None };
                             let _ = SetWindowPos(ex, insert_after, wx, wy, ww, wh, flags);
                             m.swp_count += 1;
                             m.record(2);
@@ -2333,6 +2373,19 @@ pub mod embed_win {
                                 _ => break,
                             }
                         }
+                    }
+                    if pulse_down {
+                        // Turun dari topmost sesaat ke puncak
+                        // band non-topmost: tetap di atas
+                        // owner foreground, tidak menetap
+                        // topmost (tidak menutupi aplikasi
+                        // lain), fokus tidak dicuri.
+                        let _ = SetWindowPos(
+                            ex, Some(HWND_NOTOPMOST), 0, 0, 0, 0,
+                            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+                        );
+                        m.swp_count += 1;
+                        m.record(2);
                     }
                     // Verifikasi pasca-sentuh: rect + style +
                     // owner + vis + zoomed. landed_fit saja
@@ -2538,7 +2591,7 @@ pub mod embed_win {
                 )
             };
             let deviation_line = format!(
-                "deviasiDariNative: popup={} maximize={} minimize={} maxbox={} minbox={} appwindow={}(native,dibiarkan) owner={} corner=native noactivate=selalu(SWP_NOACTIVATE+SW_SHOWNOACTIVATE) framechanged={}",
+                "deviasiDariNative: popup={} maximize={} minimize={} maxbox={} minbox={} appwindow={}(native,dibiarkan) owner={} corner=native noactivate=selalu(SWP_NOACTIVATE+SW_SHOWNOACTIVATE) raise=topmost-pulse-sesaat(tidak-menetap-topmost) framechanged={}",
                 if style_now & WS_POPUP.0 != 0 { "ADA(native)" } else { "tidak-ada" },
                 if style_now & WS_MAXIMIZE.0 != 0 { "ADA" } else { "dicabut" },
                 if style_now & WS_MINIMIZE.0 != 0 { "ADA" } else { "dicabut" },
@@ -2693,10 +2746,64 @@ pub mod embed_win {
         super::lock_recover(glue_memory())
             .get(&raw).map(|m| m.detached).unwrap_or(false)
     }
-    /// Raise Excel free-native SEKALI saat Lokana baru jadi
-    /// foreground, tanpa mencuri fokus (SWP_NOACTIVATE
-    /// HWND_TOP NOMOVE NOSIZE). Dialog modal Excel terbuka
-    /// = tidak raise. Return true bila raise dilakukan.
+    /// Excel di atas Lokana dalam z-order? Baca saja
+    /// (rantai GW_HWNDNEXT dari puncak, yang pertama
+    /// ketemu menang). Keduanya tidak ketemu = anggap di
+    /// atas supaya bacaan rusak tidak memicu pulse tiap
+    /// tick (churn); alive/visible dicek pemanggil.
+    pub fn z_above_owner(excel: isize, owner: isize) -> bool {
+        unsafe {
+            let mut cur = match GetTopWindow(None) {
+                Ok(h) if !h.0.is_null() => h,
+                _ => return true,
+            };
+            for _ in 0..1000 {
+                if cur.0 as isize == excel {
+                    return true;
+                }
+                if cur.0 as isize == owner {
+                    return false;
+                }
+                match GetWindow(cur, GW_HWNDNEXT) {
+                    Ok(next) if !next.0.is_null() => cur = next,
+                    _ => return true,
+                }
+            }
+            true
+        }
+    }
+    /// Topmost-pulse sesaat: HWND_TOPMOST lalu
+    /// HWND_NOTOPMOST, keduanya SWP_NOACTIVATE NOMOVE
+    /// NOSIZE. HWND_TOP+NOACTIVATE terbukti CI tidak
+    /// melewati owner foreground (z dummy=13 owner=10
+    /// sesudah show), sedangkan NOTOPMOST sesudah
+    /// TOPMOST menaruh Excel di puncak band non-topmost
+    /// (di atas owner foreground) tanpa menetap topmost
+    /// dan tanpa mencuri fokus. Sudah topmost native =
+    /// nol sentuhan (status user tidak dicabut).
+    /// Return jumlah SetWindowPos untuk counter churn.
+    fn raise_pulse_noactivate(excel: isize) -> u32 {
+        if get_long(excel, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 {
+            return 0;
+        }
+        unsafe {
+            let _ = SetWindowPos(
+                hwnd(excel), Some(HWND_TOPMOST), 0, 0, 0, 0,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+            );
+            let _ = SetWindowPos(
+                hwnd(excel), Some(HWND_NOTOPMOST), 0, 0, 0, 0,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+            );
+        }
+        2
+    }
+    /// Raise Excel free-native saat Lokana baru jadi
+    /// foreground ATAU Excel terbaca di bawah Lokana,
+    /// tanpa mencuri fokus (topmost-pulse NOACTIVATE).
+    /// Dialog modal Excel terbuka = tidak raise. Sudah
+    /// di atas owner dan bukan transisi = nol sentuhan.
+    /// Return true bila raise dilakukan.
     pub fn raise_once_if_owner_foreground(excel: isize, owner: isize) -> bool {
         let _serializer = lock_serializer();
         if !alive(excel) || is_hung(excel) {
@@ -2714,16 +2821,14 @@ pub mod embed_win {
             }
         };
         let dialog_open = !excel_dialogs(excel).is_empty();
+        let below_owner = !z_above_owner(excel, owner);
         let do_raise = super::raise_decision(
             owner_fg, was_fg, is_visible(excel), detached, dialog_open,
+            below_owner,
         );
+        let mut pulse_swp = 0u32;
         if do_raise {
-            unsafe {
-                let _ = SetWindowPos(
-                    hwnd(excel), Some(HWND_TOP), 0, 0, 0, 0,
-                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
-                );
-            }
+            pulse_swp = raise_pulse_noactivate(excel);
         }
         let mut mem = super::lock_recover(glue_memory());
         if let Some(m) = mem.get_mut(&excel) {
@@ -2734,8 +2839,10 @@ pub mod embed_win {
                 m.owner_was_foreground = owner_fg;
             }
             if do_raise {
-                m.swp_count += 1;
-                m.record(2);
+                m.swp_count += pulse_swp;
+                for _ in 0..pulse_swp {
+                    m.record(2);
+                }
             }
         }
         do_raise
@@ -3837,12 +3944,18 @@ mod tests {
     #[test]
     fn raise_once_on_owner_focus_not_over_dialog() {
         use super::raise_decision;
-        assert!(raise_decision(true, false, true, false, false));
-        assert!(!raise_decision(true, true, true, false, false), "sekali saja");
-        assert!(!raise_decision(true, false, true, false, true), "dialog Excel jangan ditutup raise");
-        assert!(!raise_decision(true, false, false, false, false));
-        assert!(!raise_decision(true, false, true, true, false), "detached tidak di-raise");
-        assert!(!raise_decision(false, false, true, false, false));
+        assert!(raise_decision(true, false, true, false, false, false));
+        assert!(!raise_decision(true, true, true, false, false, false),
+            "sudah di atas owner + bukan transisi = nol sentuhan");
+        assert!(raise_decision(true, true, true, false, false, true),
+            "di bawah owner foreground = sembuhkan pane tertutup");
+        assert!(!raise_decision(true, false, true, false, true, true),
+            "dialog Excel jangan ditutup raise");
+        assert!(!raise_decision(true, false, false, false, false, true));
+        assert!(!raise_decision(true, false, true, true, false, true),
+            "detached tidak di-raise");
+        assert!(!raise_decision(false, false, true, false, false, true),
+            "Lokana bukan foreground = jangan rebut z-order aplikasi lain");
     }
 
     #[test]

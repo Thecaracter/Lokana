@@ -62,9 +62,34 @@ Sumber:
    `ownerAktual=`, style aktual, `ribbonHealthPost=`.
 2. Rect sync intent saja (Monitor/Geometry/Explicit),
    dedupe geometri, settled nol sentuhan, monitor
-   tidak churn. Fokus Lokana raise Excel sekali
-   NOACTIVATE; dialog modal Excel = tidak raise.
+   tidak churn. Fokus Lokana raise Excel NOACTIVATE;
+   dialog modal Excel = tidak raise.
    Modal/switch tetap hide.
+2b. **Veto korektor CI merah (harness:790): invariant
+   harness TIDAK dilemahkan.** Show sesudah hide dengan
+   owner foreground menaruh dummy z=13 di bawah owner
+   z=10: `HWND_TOP`+`SWP_NOACTIVATE` tidak melewati
+   window foreground, dan tanpa owner itu berarti pane
+   tertutup window Lokana sendiri di PC nyata (bukan
+   artefak CI). Alternatif ditolak: aktivasi Excel lalu
+   refokus Lokana (aktivasi owner menaikkan owner lagi
+   + rebut fokus), topmost permanen (menutupi aplikasi
+   lain), owner kembali (membatalkan free-native).
+   Raise produk diperkuat **topmost-pulse sesaat**:
+   `HWND_TOPMOST` lalu `HWND_NOTOPMOST`, keduanya
+   NOACTIVATE/NOMOVE/NOSIZE, pada show transition,
+   un-maximize/un-minimize reattach, intent Explicit
+   yang menyentuh, dan monitor saat Lokana foreground
+   tapi Excel terbaca di bawah Lokana (`z_above_owner`
+   baca-saja, sembuh sendiri; sudah di atas = nol
+   sentuhan, idle churn tetap 0). Excel tidak menetap
+   topmost (harness mengassert `WS_EX_TOPMOST`=0
+   sesudah show/reattach/popup), status topmost native
+   user tidak dicabut, dialog modal tetap tidak
+   di-raise. Risiko sisa PC: pulse menyentuh exstyle
+   topmost sesaat dua kali per raise; acceptance PC
+   wajib membuktikan ribbon tetap Full + Save As aman
+   sesudah raise, bukan hanya CI hijau.
 3. Multi-tab: tab lama tidak di-hide sebelum target
    visible terverifikasi; sesudah target visible
    ditunggu ribbon Full (maks 1,5 dtk, diag

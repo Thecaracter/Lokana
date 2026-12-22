@@ -788,6 +788,8 @@ fn embed_glue_harness_windows() {
     println!("HARNESS show focus fg {fg_before}->{fg_after} owner={} z dummy={z_dummy} owner={z_owner}", owner.0 as isize);
     assert_eq!(fg_before, fg_after, "show does not steal focus");
     assert!(z_dummy >= 0 && z_owner >= 0 && z_dummy < z_owner, "glued Excel above owner in z-order");
+    assert_eq!(embed_win::ex_style(dummy) as u32 & WS_EX_TOPMOST.0, 0,
+        "raise topmost-pulse tidak meninggalkan Excel menetap topmost");
 
     // Maximize oleh user sesudah settled idle = detached:
     // monitor TIDAK melawan; klik tab (Explicit) reattach.
@@ -823,6 +825,8 @@ fn embed_glue_harness_windows() {
     println!("HARNESS un-maximize focus fg {fg_before}->{fg_after} z dummy={z_dummy} owner={z_owner}");
     assert_eq!(fg_before, fg_after, "reattach explicit fokus dikembalikan");
     assert!(z_dummy >= 0 && z_owner >= 0 && z_dummy < z_owner, "z-order above owner after reattach");
+    assert_eq!(embed_win::ex_style(dummy) as u32 & WS_EX_TOPMOST.0, 0,
+        "reattach raise tidak meninggalkan topmost");
     unsafe {
         assert!(!IsZoomed(embed_win::hwnd(dummy)).as_bool(), "un-maximized by explicit reattach");
     }
@@ -1262,6 +1266,8 @@ fn embed_glue_harness_windows() {
     assert_eq!(fg_before, fg_after, "popup show does not steal focus");
     assert!(z_popup >= 0 && z_owner >= 0 && z_popup < z_owner,
         "popup glued di atas owner dalam z-order");
+    assert_eq!(embed_win::ex_style(popup_dummy) as u32 & WS_EX_TOPMOST.0, 0,
+        "popup raise tidak meninggalkan topmost");
     let st = embed_win::style(popup_dummy) as u32;
     assert_ne!(st & WS_POPUP.0, 0, "WS_POPUP tetap sesudah hide/show");
     // Churn nol sesudah settle: tick monitor tidak mengubah

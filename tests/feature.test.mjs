@@ -1820,8 +1820,10 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "top strip saja bukan status bar, wait kriteria Full");
   assert.ok(glueRs.includes("detached_decision") && glueRs.includes("user_detach_not_fought_reattach_explicit")
     && glueRs.includes("raise_once_if_owner_foreground")
-    && glueRs.includes("raise_once_on_owner_focus_not_over_dialog"),
-    "detached tidak dilawan, raise sekali tanpa dialog");
+    && glueRs.includes("raise_once_on_owner_focus_not_over_dialog")
+    && glueRs.includes("HWND_TOPMOST") && glueRs.includes("HWND_NOTOPMOST")
+    && glueRs.includes("z_above_owner") && glueRs.includes("below_owner"),
+    "detached tidak dilawan, raise topmost-pulse di bawah owner tanpa dialog");
   assert.ok(wsRs.includes("prev_hide_hwnd") && wsRs.includes("Target visible terverifikasi")
     && wsRs.includes("reassert sesudah visible"),
     "tab lama hide + reassert hanya sesudah target visible");
