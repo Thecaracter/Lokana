@@ -900,6 +900,33 @@ pub fn compensated_window_rect(
     )
 }
 
+/// Exit-restore sudah mulai (veto2 V3): glue apa pun
+/// sesudah ini dilarang menempel/menyembunyikan lagi
+/// window yang sedang dipulihkan jadi jendela Excel
+/// normal. Flag diset SEBELUM detach/restore exit dan
+/// dicek glue DI DALAM serializer yang sama dengan
+/// restore: glue yang sudah jalan selesai dulu lalu
+/// restore menang; glue yang antre sesudah restore
+/// melihat flag dan tidak menyentuh window. Tanpa ini
+/// exit di fase glue/reassert/verify bisa kalah urutan
+/// dari glue completion yang mendarat sesudah restore.
+static EXIT_RESTORE_STARTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub fn mark_exit_restore_started() {
+    EXIT_RESTORE_STARTED.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub fn exit_restore_started() -> bool {
+    EXIT_RESTORE_STARTED.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Keputusan glue saat exit (murni, veto2 V3).
+#[allow(dead_code)]
+pub fn glue_allowed_during_exit(exit_restore_started: bool) -> bool {
+    !exit_restore_started
+}
+
 #[cfg(target_os = "windows")]
 pub mod embed_win {
     use super::{compensated_window_rect, frame_insets, pane_target, scale_vs_dpi_suspicious, EmbedRect};
@@ -1659,6 +1686,16 @@ pub mod embed_win {
         // glue serial, di luar lock state pemanggil. Counter
         // memory tidak balapan read-modify-write.
         let _serializer = lock_serializer();
+        // Veto2 V3: exit-restore menang. Cek di dalam
+        // serializer yang sama dengan restore exit, jadi
+        // tidak ada glue yang mendarat sesudah window
+        // dipulihkan normal lalu menempelkannya lagi.
+        if !super::glue_allowed_during_exit(super::exit_restore_started()) {
+            return format!(
+                "Lokana v{} Excel diag seq={} visible={}\nexit-restore: glue dilewati, window Excel dipulihkan normal dan tidak ditempel lagi.",
+                env!("CARGO_PKG_VERSION"), seq, show,
+            );
+        }
         unsafe {
             let ex = hwnd(excel);
             let fg_before = GetForegroundWindow().0 as isize;

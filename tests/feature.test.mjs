@@ -1619,3 +1619,186 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "regresi murni tiap blocker teruji di Rust");
   console.log("veto PR27 7-blocker tests OK");
 }
+
+// ---- Veto2 PR #27: V1 marker/error, V2 restore atomik, V3 exit glue/verify ----
+{
+  // V1: marker HWND workbook segera sesudah Open lolos
+  // read-only, sebelum Activate/ribbon/diag.
+  const openStart = wsRs.indexOf("fn excel_com_open(");
+  const openEnd = wsRs.indexOf("fn excel_com_ribbon_reassert", openStart);
+  assert.ok(openStart > 0 && openEnd > openStart, "veto2 V1: slice excel_com_open ditemukan");
+  const openSlice = wsRs.slice(openStart, openEnd);
+  const wbOpenAt = openSlice.indexOf("$excel.Workbooks.Open($env:LOKANA_XL_PATH");
+  const earlyMarkerAt = openSlice.indexOf("$wbWinHwndEarly");
+  const activateAt = openSlice.indexOf("$wb.Windows.Item(1).Activate()");
+  const ribbonAt = openSlice.indexOf("Restore-LokanaRibbon $excel");
+  assert.ok(wbOpenAt > 0 && earlyMarkerAt > wbOpenAt && activateAt > earlyMarkerAt && ribbonAt > earlyMarkerAt,
+    "veto2 V1: marker workbook sesudah Open, sebelum Activate/ribbon");
+  assert.ok(openSlice.includes("+ '|wb')") && wsRs.includes("parse_com_marker_workbook")
+    && wsRs.includes("com_error_workbook_hwnd") && wsRs.includes("lokanaWbHwnd="),
+    "veto2 V1: marker |wb dipropagasikan lewat token error");
+  assert.ok(wsRs.includes("cleanup.close_orphan = false"),
+    "veto2 V1: window workbook hidup tidak di-orphan-close cleanup");
+  // V1: registrasi jalur error SEBELUM rollback tab lama,
+  // probe fallback bila marker tidak sampai.
+  const errStart = wsRs.indexOf("let (hwnd_raw, com_diag) = match com");
+  const errEnd = wsRs.indexOf("if !embed_win::alive(hwnd_raw)", errStart);
+  assert.ok(errStart > 0 && errEnd > errStart, "veto2 V1: slice jalur error open ditemukan");
+  const errSlice = wsRs.slice(errStart, errEnd);
+  assert.ok(errSlice.indexOf("register_error_workbook(") > 0
+    && errSlice.indexOf("register_error_workbook(") < errSlice.indexOf("rollback_failed_open("),
+    "veto2 V1: window hidup terdaftar tab sebelum rollback");
+  assert.ok(errSlice.includes("excel_com_probe_workbook(&target_s)")
+    && errSlice.includes("lokanaFreshOpenError=1"),
+    "veto2 V1: probe+register fallback jalur error Fresh");
+  assert.ok(wsRs.includes("veto2_marker_error_registration_decisions"),
+    "veto2 V1: regresi parse marker/error-registration nyata di Rust");
+  // V2: restore satu job antrean, *Now langsung, flag
+  // hanya bila tuntas, resume show berikut.
+  const restoreStart = js.indexOf("function xlTabsRestore()");
+  const restoreEnd = js.indexOf('el("xlEmbedBtn")', restoreStart);
+  assert.ok(restoreStart > 0 && restoreEnd > restoreStart, "veto2 V2: slice xlTabsRestore ditemukan");
+  const restoreSlice = js.slice(restoreStart, restoreEnd);
+  assert.ok(restoreSlice.includes("xlEnqueueOpen(() => xlTabsRestoreNow())")
+    && restoreSlice.includes("await xlTabActivateNow(tab)")
+    && !restoreSlice.includes("await xlTabActivate(tab)"),
+    "veto2 V2: restore atomik satu job, anti-deadlock *Now langsung");
+  assert.ok(restoreSlice.includes("xlTabsRestoreJob")
+    && restoreSlice.includes("if (complete) {\n    xlTabsRestored = true;")
+    && !restoreSlice.includes("xlTabsRestored = true;\n  let st"),
+    "veto2 V2: flag restored hanya bila tuntas, job dedupe");
+  assert.ok(restoreSlice.includes("existing.filter(t => !t.open && t.path !== xlTabsRestoreTargetPath)")
+    && restoreSlice.includes("finExisting.every(t => t.open)"),
+    "veto2 V2: resume hanya tab belum terbuka, tuntas terverifikasi backend");
+  // V3: registry+persist completion sebelum glue/
+  // reassert/verify; exit flag sebelum detach; glue
+  // cek flag di dalam serializer.
+  const glueArmStart = wsRs.indexOf("Completion::Glue {");
+  const glueArmEnd = wsRs.indexOf("ribbon_watchdog_reset()", glueArmStart);
+  assert.ok(glueArmStart > 0 && glueArmEnd > glueArmStart, "veto2 V3: slice completion glue ditemukan");
+  const glueArmSlice = wsRs.slice(glueArmStart, glueArmEnd);
+  const regAt = glueArmSlice.indexOf("registry_upsert(tab.clone(), hwnd_raw, orig, orig_ex)");
+  const persistAt = glueArmSlice.indexOf("persist_tabs(&app)", regAt);
+  const glueAt = glueArmSlice.indexOf("embed_win::glue(excel, owner, rect, show, gen, true)");
+  const reassertAt = glueArmSlice.indexOf("excel_com_ribbon_reassert(focus_hwnd");
+  const verifyAt = glueArmSlice.indexOf("Verifikasi jendela bertahan");
+  assert.ok(regAt > 0 && persistAt > regAt && glueAt > persistAt
+    && reassertAt > glueAt && verifyAt > reassertAt,
+    "veto2 V3: registry+persist sebelum glue/reassert/verify");
+  assert.ok(glueArmSlice.includes("completion_cancel_status("),
+    "veto2 V3: cancel/exit fase glue-verify ditangani completion");
+  const exitStart = wsRs.indexOf("pub fn restore_workbook_windows_on_exit");
+  const exitEnd = wsRs.indexOf("pub async fn xl_excel_embed_close", exitStart);
+  assert.ok(exitStart > 0 && exitEnd > exitStart, "veto2 V3: slice exit ditemukan");
+  const exitSlice = wsRs.slice(exitStart, exitEnd);
+  assert.ok(exitSlice.indexOf("mark_exit_restore_started()") > 0
+    && exitSlice.indexOf("mark_exit_restore_started()") < exitSlice.indexOf("detach_all_windows"),
+    "veto2 V3: flag exit ditandai sebelum detach/restore");
+  const glueFnStart = glueRs.indexOf("pub fn glue(");
+  const glueFnSlice = glueRs.slice(glueFnStart, glueFnStart + 1600);
+  assert.ok(glueFnSlice.indexOf("lock_serializer()") > 0
+    && glueFnSlice.indexOf("glue_allowed_during_exit") > glueFnSlice.indexOf("lock_serializer()"),
+    "veto2 V3: glue cek flag exit di dalam serializer restore");
+  console.log("veto2 PR27 V1/V2/V3 tests OK");
+}
+
+// Veto2 V2 perilaku sungguhan: eval slice produksi
+// xlEnqueueOpen + xlTabsRestore dengan backend stub.
+{
+  const queueStart = js.indexOf("let xlOpenChain");
+  const queueEnd = js.indexOf("function xlOpenFile(", queueStart);
+  const restoreStart = js.indexOf("let xlTabsRestoreJob");
+  const restoreEnd = js.indexOf('el("xlEmbedBtn")', restoreStart);
+  assert.ok(queueStart > 0 && queueEnd > queueStart
+    && restoreStart > 0 && restoreEnd > restoreStart,
+    "veto2 V2 behavior: slice antrean+restore ditemukan");
+  const slice = js.slice(queueStart, queueEnd) + "\n" + js.slice(restoreStart, restoreEnd);
+  const makeRestore = (tabs, opts = {}) => {
+    const order = [];
+    const backend = { tabs, embedded: false };
+    const failOnce = new Set(opts.failOnce || []);
+    let api;
+    const factory = new Function(
+      "invoke", "xlTabsRender", "xlTabsRefresh", "xlEmbedSync", "xlTabActivateNow",
+      "let xlTabsRestored = false; let xlTabsRestoreTargetPath = null; let excelMainOpen = true;\n" + slice
+        + "\nreturn { xlTabsRestore, xlEnqueueOpen,"
+        + " get restored() { return xlTabsRestored; },"
+        + " setOpen(v) { excelMainOpen = v; } };"
+    );
+    api = factory(
+      async (cmd) => {
+        assert.equal(cmd, "xl_workbook_tabs");
+        return { tabs: backend.tabs.map(t => ({ ...t })), embedded: backend.embedded };
+      },
+      () => {},
+      async () => {},
+      () => {},
+      async (tab) => {
+        order.push(tab.path);
+        await new Promise(r => setTimeout(r, 5));
+        if (failOnce.has(tab.path)) { failOnce.delete(tab.path); return false; }
+        const real = backend.tabs.find(t => t.path === tab.path);
+        if (real) {
+          real.open = true;
+          backend.tabs.forEach(t => { t.active = t.path === tab.path; });
+          backend.embedded = true;
+        }
+        if (opts.closeAfter === tab.path) api.setOpen(false);
+        return true;
+      }
+    );
+    return { api, order, backend };
+  };
+  const tab = (path, active) => ({ path, exists: true, open: false, active, detached: false });
+  // Atomik: pick user yang masuk sesudah show antre di
+  // belakang SELURUH restore, aktif akhir = pick.
+  {
+    const { api, order, backend } = makeRestore([tab("A", false), tab("B", true), tab("P", false)]);
+    backend.tabs[2].open = true;
+    const restore = api.xlTabsRestore();
+    const pick = api.xlEnqueueOpen(async () => {
+      order.push("pick");
+      backend.tabs.forEach(t => { t.active = t.path === "P"; });
+    });
+    await Promise.all([restore, pick]);
+    assert.deepEqual(order, ["A", "B", "pick"],
+      "veto2 V2: pick tidak menyela restore atomik");
+    assert.equal(backend.tabs.find(t => t.active).path, "P",
+      "veto2 V2: aktif akhir pilihan user");
+    assert.equal(api.restored, true, "veto2 V2: restored sesudah tuntas");
+  }
+  // Gagal satu tab: flag tidak diset, aktif sesi tetap
+  // akhir, show berikut resume tab gagal + aktif terakhir.
+  {
+    const { api, order, backend } = makeRestore(
+      [tab("A", false), tab("B", true)], { failOnce: ["A"] });
+    await api.xlTabsRestore();
+    assert.deepEqual(order, ["A", "B"], "veto2 V2: aktif sesi terakhir walau tab lain gagal");
+    assert.equal(api.restored, false, "veto2 V2: gagal = flag restored tidak diset");
+    assert.equal(backend.tabs.find(t => t.active).path, "B");
+    order.length = 0;
+    await api.xlTabsRestore();
+    assert.deepEqual(order, ["A", "B"],
+      "veto2 V2: resume membuka tab gagal lalu aktif sesi terakhir lagi");
+    assert.equal(api.restored, true, "veto2 V2: resume tuntas = restored");
+    assert.equal(backend.tabs.find(t => t.active).path, "B",
+      "veto2 V2: aktif akhir sesi sesudah resume");
+  }
+  // Terputus panel ditutup di tengah: resume show berikut
+  // hanya tab yang belum terbuka.
+  {
+    const { api, order, backend } = makeRestore(
+      [tab("A", false), tab("B", true)], { closeAfter: "A" });
+    await api.xlTabsRestore();
+    assert.deepEqual(order, ["A"], "veto2 V2: terputus berhenti sebelum tab berikut");
+    assert.equal(api.restored, false, "veto2 V2: terputus = belum restored");
+    api.setOpen(true);
+    order.length = 0;
+    await api.xlTabsRestore();
+    assert.deepEqual(order, ["B"], "veto2 V2: resume hanya tab belum terbuka");
+    assert.equal(api.restored, true);
+    assert.equal(backend.tabs.find(t => t.active).path, "B",
+      "veto2 V2: aktif sesi asli pulih sesudah terputus");
+  }
+  console.log("veto2 V2 restore behavior OK");
+}

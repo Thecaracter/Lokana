@@ -9058,6 +9058,8 @@ function xlOpenFile(wsId, rel, sheet) {
   return xlEnqueueOpen(() => xlOpenFileNow(wsId, rel, sheet));
 }
 async function xlOpenFileNow(wsId, rel, sheet) {
+  // Pilihan eksplisit user menang atas target restore.
+  xlTabsRestoreTargetPath = null;
   try {
     let items = JSON.parse(localStorage.getItem("lokana.xlRecent") || "[]");
     items = items.filter(it => !(it.wsId === wsId && it.rel === rel));
@@ -9840,6 +9842,12 @@ const XL_TAB_H = 40;
 let xlTabsState = { tabs: [], active_path: "" };
 let xlCloseTabPending = null;
 let xlTabsRestored = false;
+// Target aktif sesi restore (veto2 V2): aktivasi tab
+// pending di tengah restore menggeser active_path
+// backend, jadi aktif sesi asli diingat antar-resume
+// sampai restore tuntas. Pilihan eksplisit user
+// (buka file / klik tab) membatalkannya.
+let xlTabsRestoreTargetPath = null;
 function xlTabsRender(state) {
   if (state && Array.isArray(state.tabs)) xlTabsState = state;
   const box = el("xlTabs");
@@ -9902,10 +9910,15 @@ function xlTabsEmptyState() {
   xlPaintButtons();
 }
 function xlTabActivate(tab) {
+  // Klik tab eksplisit user menang atas target restore;
+  // restore internal memakai xlTabActivateNow langsung.
+  xlTabsRestoreTargetPath = null;
   return xlEnqueueOpen(() => xlTabActivateNow(tab));
 }
 async function xlTabActivateNow(tab) {
-  if (xlEmbedBusy) return;
+  // Return sukses/gagal nyata (veto2 V2): restore atomik
+  // memakai ini untuk memutuskan flag restored + resume.
+  if (xlEmbedBusy) return false;
   xlEmbedBusy = true;
   xlState.wsId = tab.ws_id; xlState.rel = tab.rel;
   const host = el("xlExcelHost");
@@ -9922,9 +9935,11 @@ async function xlTabActivateNow(tab) {
     if (appLocked || !excelMainOpen || xlEmbedModalOpen() || linkPopupOpen) await xlEmbedHideNow();
     xlEmbedSync(false);
     xlEmbedDiagRefresh();
+    return !!st.embedded;
   } catch (e) {
     xlErr(e);
     await xlTabsRecoverUi();
+    return false;
   } finally {
     xlEmbedBusy = false;
     xlPaintButtons();
@@ -9971,24 +9986,94 @@ el("xlCloseTabSave")?.addEventListener("click", () => xlCloseTabDialogDone(true)
 el("xlCloseTabDiscard")?.addEventListener("click", () => xlCloseTabDialogDone(false));
 el("xlCloseTabCancel")?.addEventListener("click", () => xlCloseTabDialogDone(null));
 el("xlTabAddBtn")?.addEventListener("click", () => el("wsPickFileBtn").click());
-// Restore sesi sekali per jalan aplikasi: semua tab sesi
-// yang file-nya ada dibuka lagi (aktif terakhir), file
-// hilang tetap tampil bertanda "hilang", tidak dibuka.
-async function xlTabsRestore() {
-  if (xlTabsRestored) { await xlTabsRefresh(); return; }
-  xlTabsRestored = true;
+// Restore sesi ATOMIK (veto2 V2): SATU job xlEnqueueOpen
+// yang memanggil xlTabActivateNow langsung (anti-deadlock,
+// bukan xlTabActivate yang mengantre lagi per tab). Lama:
+// flag restored diset sebelum kerja + tiap tab antre
+// terpisah, jadi pick user bisa menyela di tengah restore
+// (aktif akhir salah) dan restore terputus/gagal tidak
+// pernah dilanjutkan show berikut. Sekarang pick/klik tab
+// yang masuk sesudah show antre di BELAKANG seluruh
+// restore, lalu aktif akhir = pilihan user itu; flag
+// restored hanya diset bila restore benar-benar tuntas
+// (terverifikasi state backend), terputus (panel ditutup)
+// atau ada tab gagal = show berikut me-resume tab yang
+// belum terbuka saja, aktif sesi tetap terakhir.
+let xlTabsRestoreJob = null;
+function xlTabsRestore() {
+  if (xlTabsRestored) return xlTabsRefresh();
+  if (xlTabsRestoreJob) return xlTabsRestoreJob;
+  const job = xlEnqueueOpen(() => xlTabsRestoreNow());
+  xlTabsRestoreJob = job;
+  const clear = () => { if (xlTabsRestoreJob === job) xlTabsRestoreJob = null; };
+  job.then(clear, clear);
+  return job;
+}
+async function xlTabsRestoreNow() {
+  if (xlTabsRestored) { await xlTabsRefresh(); return true; }
+  if (!excelMainOpen) return false;
   let st;
-  try { st = await invoke("xl_workbook_tabs"); } catch (_) { return; }
+  try { st = await invoke("xl_workbook_tabs"); } catch (_) { return false; }
   xlTabsRender(st);
-  if (st.embedded) { xlEmbedSync(false); return; }
-  if (st.tabs.some(t => t.open && !t.detached)) { xlEmbedSync(false); return; }
   const existing = st.tabs.filter(t => t.exists);
-  if (!existing.length) return;
-  const order = [...existing.filter(t => !t.active), ...existing.filter(t => t.active)];
-  for (const tab of order) {
-    if (!excelMainOpen) break;
-    await xlTabActivate(tab);
+  if (!existing.length) {
+    xlTabsRestored = true;
+    xlTabsRestoreTargetPath = null;
+    return true;
   }
+  // Target aktif sesi diingat antar-resume: aktivasi
+  // pending di attempt terputus/gagal menggeser
+  // active_path backend, target asli tidak boleh hilang.
+  if (!xlTabsRestoreTargetPath
+    || !existing.some(t => t.path === xlTabsRestoreTargetPath)) {
+    const sessionActive = existing.find(t => t.active) || null;
+    xlTabsRestoreTargetPath = sessionActive ? sessionActive.path : null;
+  }
+  const active = existing.find(t => t.path === xlTabsRestoreTargetPath) || null;
+  // Tab yang belum terbuka dibuka; tab open+detached
+  // (dilepas user jadi jendela normal) tidak dipaksa
+  // menempel lagi. Aktif sesi selalu terakhir supaya
+  // aktif akhir benar, termasuk bila aktif sudah terbuka
+  // tapi belum tertempel (resume sesudah terputus).
+  const order = existing.filter(t => !t.open && t.path !== xlTabsRestoreTargetPath);
+  // Aktif didorong terakhir juga bila tab pending dibuka
+  // di resume: membuka pending menggeser aktif backend,
+  // jadi aktif sesi harus diaktifkan ulang paling akhir.
+  if (active && !active.detached
+    && (order.length > 0 || !active.open || !st.embedded || !active.active)) {
+    order.push(active);
+  } else if (!active && !st.embedded && !order.length) {
+    const showable = existing.filter(t => !t.detached);
+    if (showable.length) order.push(showable[showable.length - 1]);
+  }
+  let complete = true;
+  for (const tab of order) {
+    if (!excelMainOpen) { complete = false; break; }
+    const ok = await xlTabActivateNow(tab);
+    if (!ok) complete = false;
+  }
+  if (complete) {
+    // Verifikasi tuntas dari state nyata, bukan asumsi:
+    // semua tab file-ada terbuka + ada yang tertempel
+    // (atau aktif memang detached pilihan user).
+    try {
+      const fin = await invoke("xl_workbook_tabs");
+      xlTabsRender(fin);
+      const finExisting = fin.tabs.filter(t => t.exists);
+      const finActive = finExisting.find(t => t.active) || null;
+      complete = finExisting.every(t => t.open)
+        && (!!fin.embedded || !finActive || !!finActive.detached
+          || !finExisting.some(t => !t.detached));
+      if (complete && fin.embedded) xlEmbedSync(false);
+    } catch (_) {
+      complete = false;
+    }
+  }
+  if (complete) {
+    xlTabsRestored = true;
+    xlTabsRestoreTargetPath = null;
+  }
+  return complete;
 }
 el("xlEmbedBtn")?.addEventListener("click", () => xlEnqueueOpen(() => xlEmbedOpen(true)));
 el("xlEmbedRetryBtn").addEventListener("click", () => xlEnqueueOpen(() => xlEmbedOpen(true)));

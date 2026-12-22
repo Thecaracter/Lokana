@@ -142,3 +142,39 @@ blocker: unit test murni Rust (`veto_pr27_blocker_decisions`,
 + feature tests UI/COM markers. CI tidak punya Microsoft
 Excel berlisensi: hijau CI bukan bukti PC; acceptance
 manual di atas tetap wajib sebelum merge/release.
+
+## Perbaikan veto2 PR #27 (V1-V3)
+
+V1. Fresh timeout/error sesudah `Workbooks.Open`: marker
+HWND workbook (`hwnd|alerts0|wb`) ditulis segera sesudah
+Open lolos cek read-only, sebelum Activate/WindowState/
+ribbon/diag. Runner COM mempropagasikannya lewat token
+error dan tidak meng-orphan-close window itu; jalur error
+open mendaftarkan window hidup sebagai tab + persist sesi
+SEBELUM rollback tab lama. Marker tidak sampai (hang di
+dalam Open) = probe yatim jalur error + register window
+hidup non-read-only yang sama. Window hidup selalu tab.
+
+V2. Restore atomik resume: `xlTabsRestore` satu job
+`xlEnqueueOpen` yang memanggil `xlTabActivateNow` langsung
+(anti-deadlock). Pick/klik tab user antre di belakang
+seluruh restore sehingga aktif akhir pilihan user; flag
+restored hanya diset bila tuntas terverifikasi state
+backend. Terputus (panel ditutup) atau tab gagal = show
+berikut me-resume tab belum terbuka, target aktif sesi
+diingat antar-resume dan diaktifkan terakhir.
+
+V3. Exit fase glue/verify: registry + persist tab pada
+completion SEBELUM glue/reassert/verify, opening tetap
+true sampai verify tuntas sehingga exit/detach/close di
+fase itu tercatat cancel dan ditangani completion. Flag
+exit-restore ditandai sebelum detach exit dan dicek glue
+di dalam serializer yang sama dengan restore, jadi glue
+tidak menempelkan lagi window yang sudah dipulihkan.
+Window baru selalu ikut restore exit + sesi persisten.
+
+Regresi: unit test Rust
+`veto2_marker_error_registration_decisions`, feature test
+urutan marker/registrasi/restore/exit, dan behavior test
+restore sungguhan (atomik vs pick, gagal resume, terputus
+resume) di `tests/feature.test.mjs`.
