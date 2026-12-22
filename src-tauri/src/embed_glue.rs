@@ -3459,11 +3459,16 @@ mod tests {
     }
 
     fn tab(path: &str) -> WorkbookTab {
+        let name = path
+            .rsplit(['\\', '/'])
+            .next()
+            .unwrap_or(path)
+            .to_string();
         WorkbookTab {
             ws_id: "ws1".into(),
-            rel: path.rsplit('\\').next().unwrap_or(path).into(),
+            rel: name.clone(),
             path: path.into(),
-            name: path.rsplit('\\').next().unwrap_or(path).into(),
+            name,
         }
     }
 
