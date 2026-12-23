@@ -1877,7 +1877,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(js.includes("aiPollSchedule") && js.includes("MCP mati = nol poll idle")
     && js.includes("ai-poll-wake") && !js.includes("setTimeout(tick, 1000)"),
     "poll event wake + safety 30 detik, bukan 1 detik");
-  for (const id of ["agentBtn","xlCopilotBtn","excelBtn","excelClose","updateBtn",
+  for (const id of ["agentBtn","xlCopilotBtn","excelBtn","excelClose", // updateBtn TIDAK redundant: wajib terlihat (Pak)
     "xlOpenFileBtn","parkedDone","apiKeySettingsBtn","compClose","lockNowBtn",
     "splitBtn","notifBtn"]) {
     const m = html.match(new RegExp('<button[^>]*id="' + id + '"[^>]*>'));
@@ -2098,7 +2098,16 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   // Audit duplikat: 13 tombol redundant hidden-not-deleted,
   // termasuk xlFocusBtn (mode fokus via Ctrl+Shift+M).
   const redundant = [...html.matchAll(/redundantHidden/g)].length;
-  assert.ok(redundant >= 13, "UI tombol redundant disembunyikan: " + redundant);
+  assert.ok(redundant >= 12, "UI tombol redundant disembunyikan: " + redundant);
+  // Cek update WAJIB terlihat di header (permintaan Pak):
+  // bukan redundant, titik merah saat update tersedia.
+  assert.ok(html.includes('id="updateBtn" class="toolBtn wide"')
+    && !html.includes('id="updateBtn" class="toolBtn wide redundantHidden"')
+    && html.includes('id="updateDot" class="updateDot"')
+    && css.includes(".updateDot{") && css.includes("background:#EF4444")
+    && js.includes("function refreshUpdateDot()")
+    && js.includes('el("updateDot").hidden = !pendingLatest'),
+    "tombol Cek update terlihat + titik merah update tersedia");
   assert.ok(html.includes('id="xlFocusBtn" class="xlFocusToggle redundantHidden"')
     && html.includes('data-redundant="mode fokus via Ctrl+Shift+M"'),
     "UI xlFocusBtn redundant hidden, backend tetap");
