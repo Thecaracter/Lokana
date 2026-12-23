@@ -1,6 +1,6 @@
 [package]
 name = "lokana"
-version = "0.3.17"
+version = "0.3.18"
 description = "Lokana - ruang kerja admin: WA pelanggan + Excel asli + AI yang minta izin dulu"
 authors = ["Agung Indra Oktoverianto"]
 edition = "2021"

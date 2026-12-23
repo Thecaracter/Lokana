@@ -7,6 +7,23 @@
 <link rel="stylesheet" href="style.css"/>
 </head>
 <body>
+  <!-- v0.3.18 icon set Lokana sendiri (inline SVG, digambar
+       untuk proyek ini): grid 24, stroke 1.75, ujung bulat,
+       motif konstelasi logo #8 Premium Minimal Tech.
+       Bukan aset Linear/Arc/Raycast/Notion/Ferdium dan
+       bukan logo brand pihak ketiga. -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="lk-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="lk-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+      <symbol id="lk-spark" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><circle cx="12" cy="12" r="3.2"/><circle cx="19" cy="5" r="1.4"/><path d="m14.5 9.5 3.2-3.2"/></symbol>
+      <symbol id="lk-sheet" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2.5"/><path d="M4 9h16M4 15h16M10 9v12M16 9v12"/></symbol>
+      <symbol id="lk-clip" viewBox="0 0 24 24"><path d="m20 12.5-8.2 8.2a5 5 0 0 1-7-7L13 5.5a3.3 3.3 0 0 1 4.7 4.7l-8 8a1.7 1.7 0 0 1-2.4-2.4l7-7"/></symbol>
+      <symbol id="lk-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+      <symbol id="lk-file" viewBox="0 0 24 24"><path d="M6 2.5h8L19 7.5v14H6z"/><path d="M13.5 2.5v5.5H19"/></symbol>
+      <symbol id="lk-send" viewBox="0 0 24 24"><path d="M20.5 3.5 10 14M20.5 3.5 14 20.5l-4-6.5-6.5-4z"/></symbol>
+    </defs>
+  </svg>
   <aside id="sidebar">
     <div id="activePill" hidden></div>
     <div id="servicesWrap">
@@ -15,9 +32,9 @@
       <div id="svcFadeBottom" class="svcFade" aria-hidden="true" hidden></div>
     </div>
     <button id="parkedBtn" title="Layanan nonaktif" aria-label="Buka layanan nonaktif" aria-haspopup="dialog" hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8"/><path d="M3 3h18v5H3z"/><path d="M10 12h4"/></svg><span id="parkedCount" class="parkedCount" aria-hidden="true"></span></button>
-    <button id="excelSideBtn" class="svc excelSideBtn" title="Excel" aria-label="Buka Excel" aria-pressed="false"><span class="excelGlyph" aria-hidden="true">X</span></button>
-    <button id="museSideBtn" class="svc museSideBtn" title="Muse — buka/tutup panel AI kanan" aria-label="Buka atau tutup panel Muse" aria-pressed="false"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M12 2l1.9 6.1L20 10l-6.1 1.9L12 18l-1.9-6.1L4 10l6.1-1.9L12 2z"/><path d="M19 15l.9 2.6L22.5 18.5l-2.6.9L19 22l-.9-2.6-2.6-.9 2.6-.9L19 15z"/></svg></button>
-    <button id="addBtn" title="Tambah layanan" aria-label="Tambah layanan">+</button>
+    <button id="excelSideBtn" class="svc excelSideBtn" title="Excel" aria-label="Buka Excel" aria-pressed="false"><svg class="lkIcon lkIconLg" aria-hidden="true"><use href="#lk-sheet"/></svg></button>
+    <button id="museSideBtn" class="svc museSideBtn" title="Muse — buka/tutup panel AI kanan" aria-label="Buka atau tutup panel Muse" aria-pressed="false"><svg class="lkIcon lkIconLg" aria-hidden="true"><use href="#lk-spark"/></svg></button>
+    <button id="addBtn" title="Tambah layanan" aria-label="Tambah layanan"><svg class="lkIcon" aria-hidden="true"><use href="#lk-plus"/></svg></button>
     <button id="lockBtn" title="Kunci aplikasi" aria-label="Kunci aplikasi"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></button>
     <button id="settingsBtn" title="Pengaturan" aria-label="Pengaturan"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
   </aside>
@@ -612,7 +629,7 @@
     </div>
     <form id="agentForm" class="agentInputBar">
       <input id="agentFileInput" type="file" accept=".xlsx,.csv,.tsv,.txt,.json,.md" hidden/>
-      <button id="agentAttachBtn" type="button" class="toolBtn musePlusBtn" title="Tambah lampiran" aria-label="Tambah lampiran">＋</button>
+      <button id="agentAttachBtn" type="button" class="toolBtn musePlusBtn" title="Tambah lampiran" aria-label="Tambah lampiran"><svg class="lkIcon" aria-hidden="true"><use href="#lk-clip"/></svg></button>
       <input id="agentInput" type="text" autocomplete="off" aria-label="Perintah untuk Muse" aria-describedby="agentHint" placeholder="Tanya Muse…"/>
       <button id="agentSendBtn" type="submit" class="btnPrimary">Kirim</button>
     </form>
@@ -622,11 +639,11 @@
   <main id="excelPanel" class="excelMain xlDesktop xlSimple" aria-label="Excel" hidden>
     <div id="xlTabBar" class="xlTabBar" aria-label="Workbook Excel terbuka">
       <div id="xlTabs" class="xlTabs" role="tablist" aria-label="Tab workbook"></div>
-      <button type="button" id="xlTabAddBtn" class="xlTabAddBtn" title="Buka workbook lain" aria-label="Buka workbook lain" aria-haspopup="dialog" aria-expanded="false" aria-controls="xlFilePopup">＋</button>
+      <button type="button" id="xlTabAddBtn" class="xlTabAddBtn" title="Buka workbook lain" aria-label="Buka workbook lain" aria-haspopup="dialog" aria-expanded="false" aria-controls="xlFilePopup"><svg class="lkIcon" aria-hidden="true"><use href="#lk-plus"/></svg></button>
       <span class="xlTabBarSpacer"></span>
       <button type="button" id="xlOpenFileBtn" class="xlOpenFileBtn redundantHidden" aria-haspopup="dialog" aria-expanded="false" title="Buka file Excel" hidden data-redundant="buka file via xlTabAddBtn" aria-hidden="true" tabindex="-1">＋ Buka file</button>
       <button type="button" id="xlCopilotBtn" class="xlCopilotToggle redundantHidden" title="Buka/tutup AI controller Muse" hidden data-redundant="panel AI via museSideBtn" aria-hidden="true" tabindex="-1">Muse</button>
-      <button type="button" id="xlFocusBtn" class="xlFocusToggle" aria-pressed="false" title="Mode Fokus (Ctrl+Shift+M, Esc untuk keluar)">⛶</button>
+      <button type="button" id="xlFocusBtn" class="xlFocusToggle redundantHidden" aria-pressed="false" title="Mode Fokus (Ctrl+Shift+M, Esc untuk keluar)" hidden data-redundant="mode fokus via Ctrl+Shift+M" aria-hidden="true" tabindex="-1">⛶</button>
     </div>
     <div class="excelBody xlSimpleBody">
       <div class="xlFilePopup" id="xlFilePopup" role="dialog" aria-label="Buka file Excel" hidden>
@@ -649,7 +666,7 @@
       <section class="xlPreview xlSimplePreview" aria-label="Microsoft Excel">
         <div id="wsStoppedBanner" class="wsStoppedBanner" role="alert" hidden><div><strong>Akses file sedang berhenti.</strong></div><button id="wsResumeBtn" type="button" class="btnPrimary">Lanjutkan</button></div>
         <div id="xlWelcome" class="xlWelcome"><span class="excelGlyph huge" aria-hidden="true">X</span><h3>Mau membuka file apa?</h3><p>Klik Buka file.</p><div class="xlWelcomeBtns"><button id="xlEmptyOpen" type="button" class="btnPrimary btnLarge">Buka file</button><button id="xlEmptyFolder" type="button" class="btnGhost btnLarge">Pilih folder</button></div><p class="xlDropHint">Tarik file ke sini juga bisa.</p></div>
-        <div id="xlEmbedError" class="xlEmbedError" role="alert" hidden><strong>Belum muncul di dalam Lokana.</strong><span id="xlEmbedErrorText"></span><button id="xlEmbedRetryBtn" type="button" class="btnPrimary">Coba lagi</button></div>
+        <div id="xlEmbedError" class="xlEmbedError" role="alert" hidden><strong>Belum muncul di dalam Lokana.</strong><span id="xlEmbedErrorText"></span><div id="xlEmbedErrorDetail" class="wsDiag" hidden></div><span><button id="xlEmbedRetryBtn" type="button" class="btnPrimary">Coba lagi</button> <button id="xlEmbedDetailBtn" type="button" class="btnGhost" aria-expanded="false">Detail teknis</button></span></div>
         <div id="xlExcelHost" class="xlExcelHost" aria-label="Microsoft Excel di dalam Lokana" hidden><div class="xlExcelHostMsg"><span class="excelGlyph huge" aria-hidden="true">X</span><span id="xlEmbedStatus">Menyiapkan…</span></div></div>
       </section>
     </div>

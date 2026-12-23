@@ -1344,3 +1344,184 @@ body.drawerOccupied .excelMain{right:0}
   .svc{width:38px;height:38px}
   #zoomLabel{display:none}
 }
+
+/* v0.3.18 calm premium UI pass. Lapisan visual saja:
+   geometri embed TIDAK berubah (sidebar/topbar tetap,
+   xlTabBar tetap 40px = XL_TAB_H, panel Muse tetap
+   380px) supaya child-embed/ribbon/taskbar/idle aman.
+   Palette calm navy/sky/teal, aksen kecil, tanpa
+   saturasi penuh. Hierarki: header > tab Excel >
+   panel Muse; satu aksi primer per permukaan. */
+:root{
+  --space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-5:24px;
+  --text-xs:11px;--text-sm:12.5px;--text-md:13.5px;--text-lg:16px;--text-xl:20px;
+  --leading:1.55;--radius-lg:18px;
+  --hairline:color-mix(in srgb,var(--border) 72%,transparent);
+  --surface-1:linear-gradient(180deg,var(--chrome),var(--panel));
+  --surface-2:linear-gradient(180deg,var(--panel),var(--chrome));
+  --shadow-soft:0 10px 30px rgba(2,8,23,.28);
+  --shadow-lift:0 16px 42px rgba(2,8,23,.38)}
+body{font-size:var(--text-md);line-height:var(--leading);
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+h1,h2,h3{letter-spacing:-.02em;line-height:1.25}
+button{font:inherit}
+button:disabled,[aria-disabled="true"]{opacity:.42;cursor:default!important;
+  transform:none!important;box-shadow:none!important}
+button:focus-visible,a:focus-visible,[tabindex]:focus-visible{
+  outline:2px solid var(--sky);outline-offset:2px;box-shadow:var(--focus-ring)}
+
+/* Header: hierarki nama aktif > alat; alat icon-only tenang */
+#topbar{gap:var(--space-3);padding:0 var(--space-4);
+  background:var(--surface-1);border-bottom:1px solid var(--hairline);
+  box-shadow:0 6px 20px rgba(2,8,23,.16)}
+#activeName{font-size:15px;font-weight:750;letter-spacing:-.01em}
+.topLeft,.topTools{gap:6px}
+.toolBtn{border-radius:11px;color:var(--muted)}
+.toolBtn:hover{background:var(--raised);color:var(--text);
+  box-shadow:inset 0 0 0 1px var(--hairline)}
+.toolBtn:active{background:var(--pressed)}
+.toolBtn[aria-pressed="true"]{background:var(--accent-dim);color:var(--sky);
+  box-shadow:inset 0 0 0 1px var(--border-strong)}
+.zoomCtl{background:var(--panel);border:1px solid var(--hairline);
+  border-radius:999px;padding:2px;gap:2px}
+.zoomCtl button{border:0;background:transparent;border-radius:999px}
+.zoomCtl button:hover{background:var(--raised)}
+.appVersion{font-size:var(--text-xs);color:var(--faint);
+  font-variant-numeric:tabular-nums;letter-spacing:.04em}
+#toast{border-radius:999px;padding:7px 16px;font-size:var(--text-sm);
+  background:var(--raised);border:1px solid var(--border-strong);
+  box-shadow:var(--shadow-lift)}
+
+/* Sidebar layanan: tile tenang, aktif jelas tanpa ramai */
+#sidebar{background:var(--surface-1);border-right:1px solid var(--hairline);
+  padding:12px 0;gap:10px}
+#services{gap:10px;padding:2px 0}
+.svc{border-radius:16px;background:var(--panel);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
+.svc:hover{background:var(--raised);border-color:var(--border-strong)}
+.svc:active{transform:translateY(0) scale(.97)}
+.svc.active{background:var(--navy);border-color:var(--sky);
+  box-shadow:0 10px 24px rgba(2,8,23,.32),var(--focus-ring)}
+.svc[aria-pressed="true"]{border-color:var(--teal)}
+#addBtn,#parkedBtn,#settingsBtn,#lockBtn{background:var(--panel);
+  border-color:var(--hairline);color:var(--muted)}
+#addBtn:hover,#parkedBtn:hover,#settingsBtn:hover,#lockBtn:hover{
+  background:var(--raised);color:var(--text);border-color:var(--border-strong)}
+
+/* Tab Excel: pill di dalam bar 40px yang sama; aktif =
+   permukaan naik + garis teal tipis, tutup hanya menonjol
+   saat hover/fokus tab. */
+.xlTabBar{height:40px;padding:5px 10px;gap:8px;align-items:center;
+  background:var(--surface-1);border-bottom:1px solid var(--hairline)}
+.xlTabs{gap:6px;align-items:center;scrollbar-width:none}
+.xlTabs::-webkit-scrollbar{display:none}
+.xlTab{height:30px;padding:0 6px 0 13px;border:1px solid transparent;
+  border-radius:999px;background:transparent;color:var(--muted);
+  font-size:var(--text-sm);font-weight:600;gap:7px;
+  transition:background .15s var(--ease-out),color .15s var(--ease-out),
+    border-color .15s var(--ease-out)}
+.xlTab:hover{background:var(--raised);color:var(--text);border-color:var(--hairline)}
+.xlTab[aria-selected="true"]{background:var(--navy);color:var(--cloud);
+  border-color:var(--border-strong);font-weight:750;
+  box-shadow:inset 0 -2px 0 var(--teal),0 6px 16px rgba(2,8,23,.24)}
+.xlTabClose{opacity:0;border-radius:999px;padding:1px 6px;color:var(--muted)}
+.xlTab:hover .xlTabClose,.xlTab[aria-selected="true"] .xlTabClose,
+.xlTabClose:focus-visible{opacity:1}
+.xlTabClose:hover{background:var(--hover);color:var(--text)}
+.xlTabAddBtn{width:30px;height:30px;background:var(--panel);
+  border-color:var(--hairline);color:var(--muted)}
+.xlTabAddBtn:hover{background:var(--raised);color:var(--teal);
+  border-color:var(--border-strong)}
+.xlTabAddBtn:active{transform:scale(.94)}
+
+/* Panel Muse kanan: header ringkas, bubble bernapas,
+   input pill dengan fokus jelas; lebar tetap 380px. */
+#agentPanel{background:var(--surface-2);border-left:1px solid var(--hairline);
+  box-shadow:-16px 0 40px rgba(2,8,23,.26)}
+#agentPanel .drawerHead{padding:14px 16px 10px;gap:8px;
+  border-bottom:1px solid var(--hairline);background:transparent}
+#agentPanel .drawerHead h2{font-size:var(--text-lg);font-weight:750}
+.aiModeSwitch{margin:12px 16px 0;background:var(--chrome);
+  border:1px solid var(--hairline);padding:3px}
+.aiModeSwitch button{padding:8px 12px;font-size:var(--text-sm);color:var(--muted);
+  transition:background .15s var(--ease-out),color .15s var(--ease-out)}
+.aiModeSwitch button:hover{color:var(--text)}
+.aiModeSwitch button[aria-selected="true"]{background:var(--navy);
+  color:var(--cloud);box-shadow:inset 0 -2px 0 var(--teal)}
+#agentPanel .agentChatList{padding:16px;gap:12px}
+#agentPanel .agentBubble{font-size:var(--text-md);line-height:var(--leading)}
+#agentPanel .agentBubble.user{background:var(--navy);
+  border-color:var(--hairline);border-radius:18px 18px 6px 18px;
+  padding:10px 14px;box-shadow:var(--shadow-soft)}
+#agentPanel .agentEmpty{padding:36px 20px;color:var(--muted);
+  font-size:var(--text-md);line-height:var(--leading)}
+#agentPanel .agentInputBar{margin:10px 14px 16px;padding:6px;
+  border:1px solid var(--hairline);border-radius:999px;background:var(--chrome);
+  transition:border-color .15s var(--ease-out),box-shadow .15s var(--ease-out)}
+#agentPanel .agentInputBar:focus-within{border-color:var(--sky);
+  box-shadow:var(--focus-ring)}
+#agentPanel #agentSendBtn{padding:9px 18px;font-weight:750}
+#agentPanel #agentSendBtn:disabled{opacity:.42}
+.museChip{background:var(--panel);border-color:var(--hairline);color:var(--text-2)}
+.museChip:hover{background:var(--raised);color:var(--teal)}
+
+/* Permukaan Excel kosong/popup/error: satu kartu tenang */
+.xlWelcome{border:1px solid var(--hairline);border-radius:var(--radius-lg);
+  background:var(--surface-2);box-shadow:var(--shadow-soft);
+  padding:32px 28px;gap:12px}
+.xlWelcome h3{font-size:var(--text-xl);font-weight:750}
+.xlWelcome p{color:var(--muted);font-size:var(--text-md)}
+.xlFilePopup{border:1px solid var(--hairline);border-radius:var(--radius-lg);
+  background:var(--surface-2);box-shadow:var(--shadow-lift);padding:18px;gap:12px}
+.xlEmbedError{border:1px solid color-mix(in srgb,#F59E0B 55%,transparent);
+  background:rgba(245,158,11,.10);border-radius:var(--radius-lg);
+  padding:16px 18px;gap:10px;font-size:var(--text-md);line-height:var(--leading)}
+.btnPrimary{box-shadow:0 8px 20px rgba(2,8,23,.24)}
+.btnPrimary:hover{transform:translateY(-1px)}
+.btnPrimary:active{transform:translateY(0)}
+.btnGhost{border:1px solid var(--hairline)}
+.btnGhost:hover{border-color:var(--border-strong)}
+.drawer,.picker{border:1px solid var(--hairline);box-shadow:var(--shadow-lift)}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:var(--border-strong);
+  border-radius:999px;border:3px solid transparent;background-clip:padding-box}
+
+/* Responsive: teks/alat menyusut, geometri embed tetap.
+   Tab tetap 40px; panel Muse tidak melebar. */
+@media (max-width:1100px){
+  #activeName{max-width:22vw}
+  .topTools{gap:4px}
+}
+@media (max-width:820px){
+  #topbar{padding:0 10px;gap:8px}
+  #activeName{font-size:14px;max-width:18vw}
+  .xlTab{max-width:160px}
+  #agentPanel .drawerHead{padding:12px 12px 8px}
+  #agentPanel .agentChatList{padding:12px}
+  .xlWelcome{padding:24px 18px}
+}
+@media (max-width:560px){
+  .xlTab{max-width:118px;padding-left:10px}
+  .xlTabBar{padding:5px 6px;gap:5px}
+  .xlWelcome h3{font-size:18px}
+  #agentPanel .agentInputBar{margin:8px 10px 12px}
+}
+@media (prefers-reduced-motion:reduce){
+  .xlTab,.toolBtn,.svc,.btnPrimary{transition:none!important}
+  .btnPrimary:hover,.svc:hover{transform:none}
+}
+
+/* v0.3.18 icon set Lokana sendiri: satu bahasa visual
+   (grid 24, stroke 1.75, ujung bulat, currentColor)
+   untuk sidebar/header/tab/panel Muse. Logo #8
+   Premium Minimal Tech (lokana-mark.png) tidak diubah. */
+.lkIcon{width:18px;height:18px;fill:none;stroke:currentColor;
+  stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.lkIconLg{width:22px;height:22px}
+.lkIconSm{width:13px;height:13px;stroke-width:2}
+#addBtn,.xlTabAddBtn,#agentAttachBtn{display:grid;place-items:center}
+.excelSideBtn{color:var(--teal)}
+.excelSideBtn[aria-pressed="true"]{color:var(--cloud)}
+.museSideBtn{color:var(--sky)}
+.museSideBtn[aria-pressed="true"]{color:var(--cloud)}
+.xlTabClose{display:grid;place-items:center;width:20px;height:20px;padding:0}

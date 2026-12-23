@@ -97,9 +97,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.17");
-assert.equal(tauriConf.version, "0.3.17");
-assert.ok(cargoToml.includes('version = "0.3.17"'));
+assert.equal(pkg.version, "0.3.18");
+assert.equal(tauriConf.version, "0.3.18");
+assert.ok(cargoToml.includes('version = "0.3.18"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -2001,4 +2001,129 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && aiRs.includes("URL kosong ditolak"),
     "veto2-2 draft label/URL kosong ditolak sejak register");
   console.log("korektor veto ronde2 PR29 tests OK");
+}
+
+// v0.3.18 satu instance + error layperson (screenshot Pak:
+// attach=nativeOM hwndCOM!=hwndTertempel windowsInstance=[]).
+{
+  // Akar: nativeOM = instance pemilik window tertempel
+  // menurut konstruksi; Application.Hwnd SDI (workbook
+  // aktif) dan Windows=[] tidak boleh menolaknya.
+  assert.ok(wsRs.includes("(($attach -eq 'nativeOM') -and (($winHwndNativeOM -eq [int64]$env:LOKANA_XL_HWND)"),
+    "veto gate nativeOM: identitas Window.Hwnd/window set wajib");
+  assert.ok(!wsRs.includes("[IntPtr](try"),
+    "veto cast-of-try PowerShell dihapus");
+  assert.ok(wsRs.includes("$candExcel7Raw = try { [int64]$parts[1] } catch { 0 }")
+    && wsRs.includes("$candExcel7 = [IntPtr]$candExcel7Raw"),
+    "veto pola cast variabel terbukti");
+  assert.ok(wsRs.includes("$env:LOKANA_XL_PID -ne '0'")
+    && wsRs.includes("$candPid -ne '0'")
+    && wsRs.includes("if ($pidCocok -and (($candWinHwnd -eq [int64]$env:LOKANA_XL_HWND) -or ($candWbWins -contains [int64]$env:LOKANA_XL_HWND)))")
+    && !wsRs.includes("$candHwnd"),
+    "veto adopsi hanya PID cocok bukan 0 + candWin/candWbWins, tanpa bare candHwnd");
+  assert.ok(wsRs.includes('layperson_com_error(&format!(\n                "COM Excel antrean penuh')
+    && wsRs.includes('layperson_com_error(&format!("Gagal menjalankan COM Automation Excel')
+    && wsRs.includes('"COM Excel timeout {timeout_ms}ms')
+    && wsRs.includes('layperson_com_error(&format!(\n                        "Gagal menunggu COM Automation Excel')
+    && wsRs.includes('format!("{e} lokanaFreshOpenError=1")')
+    && !wsRs.includes("({e}). lokanaFreshOpenError=1"),
+    "veto semua kegagalan COM layperson + kurung 3612 diperbaiki");
+  assert.ok(js.includes("showToast(xlSplitError(s.detail).lay)")
+    && js.includes("showToast(xlSplitError(st.detail).lay)")
+    && js.includes('el("xlEmbedStatus").textContent = xlSplitError(st.detail).lay')
+    && !js.includes("showToast(st.detail)") && !js.includes("showToast(s.detail)"),
+    "veto toast/status UI hanya layperson");
+  assert.ok(wsRs.includes("Get-LokanaWindowSet")
+    && wsRs.includes("$app.Windows.Item($i).Hwnd")
+    && wsRs.includes("$app.Workbooks.Item($i).Windows.Item(1).Hwnd")
+    && wsRs.includes("workbookWindowsInstance"),
+    "v0.3.18 window set via Item + Workbooks, bukan foreach kosong");
+  assert.ok(!wsRs.includes("foreach ($w in $excel.Windows)"),
+    "v0.3.18 enumerasi foreach Windows lama dihapus");
+  // ROT beda pulih via adopsi kandidat PID+window, bukan
+  // throw mentah / instance kedua.
+  assert.ok(wsRs.includes("nativeOM-adopsi")
+    && wsRs.includes("LOKANA_XL_CANDIDATES")
+    && wsRs.includes("LOKANA_XL_PID")
+    && wsRs.includes("attach_candidate_envs")
+    && wsRs.includes("excel_pid(h)"),
+    "v0.3.18 adopsi kandidat terverifikasi PID+window set");
+  assert.ok(wsRs.includes("tidak membuka instance/copy kedua"),
+    "v0.3.18 tetap tidak membuka copy kedua");
+  // Error mentah PowerShell tidak tampil ke user.
+  assert.ok(wsRs.includes("sanitize_powershell_error")
+    && wsRs.includes("layperson_com_error")
+    && wsRs.includes("|||LOKANA_DETAIL|||"),
+    "v0.3.18 sanitizer + pisah layperson/detail");
+  assert.ok(js.includes("xlSplitError")
+    && js.includes('showToast("Gagal: " + parts.lay)')
+    && js.includes("errParts.lay")
+    && !js.includes('el("xlEmbedErrorText").textContent = String(e)'),
+    "v0.3.18 banner/toast layperson saja");
+  assert.ok(html.includes('id="xlEmbedDetailBtn"')
+    && html.includes("Detail teknis")
+    && html.includes('id="xlEmbedErrorDetail"')
+    && js.includes("xlEmbedDetailBtn"),
+    "v0.3.18 tombol Detail teknis membuka diag terpisah");
+  assert.ok(existsSync("docs/REVIEW-v0.3.18.md"),
+    "REVIEW v0.3.18 ada");
+  console.log("v0.3.18 satu-instance/layperson tests OK");
+}
+
+// v0.3.18 calm premium UI (tambahan Pak): lapisan visual
+// saja, geometri embed tidak berubah.
+{
+  assert.ok(css.includes("v0.3.18 calm premium UI pass")
+    && css.includes("--space-4:16px") && css.includes("--text-md:13.5px")
+    && css.includes("--hairline:") && css.includes("--shadow-soft:"),
+    "UI token spacing/typography/elevation calm premium");
+  assert.ok(css.includes(".xlTabBar{height:40px")
+    && css.includes('.xlTab[aria-selected="true"]')
+    && css.includes("box-shadow:inset 0 -2px 0 var(--teal)"),
+    "UI tab Excel pill aktif teal, bar tetap 40px");
+  assert.ok(css.includes("#agentPanel .agentInputBar:focus-within")
+    && css.includes('.aiModeSwitch button[aria-selected="true"]')
+    && css.includes("#agentPanel .agentBubble.user"),
+    "UI panel Muse header/switch/bubble/input fokus");
+  assert.ok(css.includes("button:disabled,[aria-disabled=\"true\"]")
+    && css.includes("button:focus-visible")
+    && css.includes('.toolBtn[aria-pressed="true"]')
+    && css.includes(".svc:active"),
+    "UI icon states hover/active/focus/disabled/pressed");
+  assert.ok(css.includes("@media (max-width:1100px)")
+    && css.includes("@media (max-width:820px)")
+    && css.includes("@media (max-width:560px)")
+    && css.includes("prefers-reduced-motion:reduce"),
+    "UI responsive + reduced motion");
+  // Audit duplikat: 13 tombol redundant hidden-not-deleted,
+  // termasuk xlFocusBtn (mode fokus via Ctrl+Shift+M).
+  const redundant = [...html.matchAll(/redundantHidden/g)].length;
+  assert.ok(redundant >= 13, "UI tombol redundant disembunyikan: " + redundant);
+  assert.ok(html.includes('id="xlFocusBtn" class="xlFocusToggle redundantHidden"')
+    && html.includes('data-redundant="mode fokus via Ctrl+Shift+M"'),
+    "UI xlFocusBtn redundant hidden, backend tetap");
+  console.log("v0.3.18 calm premium UI tests OK");
+}
+
+// v0.3.18 icon set sendiri + logo #8 dipertahankan.
+{
+  for (const id of ["lk-plus","lk-x","lk-spark","lk-sheet","lk-clip","lk-folder","lk-file","lk-send"]) {
+    assert.ok(html.includes('id="' + id + '"'), "icon sprite sendiri: " + id);
+  }
+  assert.ok(css.includes(".lkIcon{width:18px;height:18px;fill:none;stroke:currentColor")
+    && css.includes("stroke-width:1.75"),
+    "icon set satu bahasa visual stroke 1.75 currentColor");
+  assert.ok(html.includes('<use href="#lk-sheet"/>')
+    && html.includes('<use href="#lk-spark"/>')
+    && html.includes('<use href="#lk-clip"/>')
+    && js.includes('<use href="#lk-x"/>'),
+    "icon terpasang sidebar Excel/Muse, lampiran, tutup tab");
+  assert.ok(html.includes('src="lokana-mark.png"'),
+    "logo #8 Premium Minimal Tech dipertahankan");
+  const review18 = readFileSync("docs/REVIEW-v0.3.18.md", "utf8");
+  assert.ok(review18.includes("Simple Icons") && review18.includes("CC0")
+    && review18.includes("Lucide") && review18.includes("ISC")
+    && review18.includes("Premium Minimal Tech"),
+    "sumber/inspirasi + lisensi tercatat di REVIEW");
+  console.log("v0.3.18 icon set/logo tests OK");
 }
