@@ -1728,9 +1728,9 @@ fn excel_com_powershell_cleanup(
     {
         let queue_deadline = com_queue_deadline_ms(timeout_ms);
         let Some(_gate) = com_gate_acquire(queue_deadline) else {
-            return Err(format!(
+            return Err(layperson_com_error(&format!(
                 "COM Excel antrean penuh: menunggu giliran single-flight lewat deadline {queue_deadline}ms, PowerShell tidak di-spawn. Coba lagi sebentar."
-            ));
+            )));
         };
         // Marker hwnd instance yang dibuat skrip (ditulis
         // skrip sesudah New-Object) untuk cleanup orphan.
@@ -1962,6 +1962,56 @@ fn kill_process_tree(root_pid: u32) {
     }
 }
 
+/// v0.3.18: stderr PowerShell mentah (stack `At line:`/
+/// `CategoryInfo`/`FullyQualifiedErrorId`/excerpt `+ throw`)
+/// tidak pernah tampil ke user. Ambil baris pesan nyata saja.
+pub fn sanitize_powershell_error(raw: &str) -> String {
+    let mut kept: Vec<String> = Vec::new();
+    for line in raw.lines() {
+        let t = line.trim();
+        if t.is_empty()
+            || t.starts_with("At line:")
+            || t.starts_with("+")
+            || t.contains("CategoryInfo")
+            || t.contains("FullyQualifiedErrorId")
+            || t.starts_with("~~~")
+        {
+            continue;
+        }
+        kept.push(t.to_string());
+    }
+    let joined = kept.join(" ");
+    if joined.is_empty() {
+        "Excel tidak memberi alasan yang bisa dibaca.".to_string()
+    } else {
+        joined
+    }
+}
+
+/// v0.3.18: pisah pesan layperson (banner/toast) dari diag
+/// teknis. Format: `layperson |||LOKANA_DETAIL||| diag`.
+/// UI menampilkan bagian pertama; detail hanya di balik
+/// tombol Detail teknis. Token internal rollback tetap di
+/// bagian detail supaya parsing pemanggil tidak berubah.
+pub fn layperson_com_error(detail: &str) -> String {
+    let clean = sanitize_powershell_error(detail);
+    let lay = if clean.contains("Attach instance Excel")
+        || clean.contains("instance Excel beda")
+        || clean.contains("pemilik tab gagal")
+    {
+        "Excel yang tertempel tidak bisa dihubungi Lokana, jadi file belum dibuka supaya tidak terbuka dua kali. Tutup Excel lain bila ada, lalu coba lagi."
+    } else if clean.contains("terkunci/read-only") || clean.contains("READ-ONLY") {
+        "File ini sedang terbuka di Excel lain, jadi Lokana tidak membukanya dua kali. Tutup Excel itu, lalu coba lagi."
+    } else if clean.contains("antrean penuh") {
+        "Excel sedang sibuk menangani permintaan lain. Tunggu sebentar, lalu coba lagi."
+    } else if clean.contains("timeout") {
+        "Excel tidak merespons. Tunggu sebentar, periksa dialog Excel bila ada, lalu coba lagi."
+    } else {
+        "Excel asli gagal dibuka di dalam Lokana. Coba lagi; bila tetap gagal, buka Detail teknis untuk laporannya."
+    };
+    format!("{lay} |||LOKANA_DETAIL||| {clean}")
+}
+
 #[cfg(target_os = "windows")]
 fn run_powershell_raw(
     script: &str,
@@ -1975,7 +2025,7 @@ fn run_powershell_raw(
         .stderr(std::process::Stdio::piped());
     for (k, v) in envs { cmd.env(k, v); }
     let mut child = cmd.spawn().map_err(|e| ComRunError {
-        msg: format!("Gagal menjalankan COM Automation Excel: {e}"),
+        msg: layperson_com_error(&format!("Gagal menjalankan COM Automation Excel: {e}")),
         killed: false,
     })?;
     let root_pid = child.id();
@@ -2073,10 +2123,10 @@ fn run_powershell_raw(
                     let (_o, out_detached, _e, err_detached) =
                         collect_pair(&out_rx, &err_rx);
                     return Err(ComRunError {
-                        msg: format!(
+                        msg: layperson_com_error(&format!(
                             "COM Excel timeout {timeout_ms}ms: Excel tidak merespons (Not Responding/dialog menunggu?). Tree PowerShell COM dihentikan (readerDetach stdout={} stderr={}), Excel tidak dibunuh.",
                             out_detached as u8, err_detached as u8
-                        ),
+                        )),
                         killed: true,
                     });
                 }
@@ -2095,9 +2145,9 @@ fn run_powershell_raw(
                 }
                 let _ = collect_pair(&out_rx, &err_rx);
                 return Err(ComRunError {
-                    msg: format!(
+                    msg: layperson_com_error(&format!(
                         "Gagal menunggu COM Automation Excel: {e}. Tree PowerShell dihentikan supaya tidak leak."
-                    ),
+                    )),
                     killed: true,
                 });
             }
@@ -2115,10 +2165,13 @@ fn run_powershell_raw(
     };
     if !status.success() {
         return Err(ComRunError {
-            msg: format!(
+            msg: layperson_com_error(&format!(
                 "Excel asli/COM gagal: {}{}",
-                String::from_utf8_lossy(&stderr).trim(), reader_note
-            ),
+                sanitize_powershell_error(
+                    &String::from_utf8_lossy(&stderr)
+                ),
+                reader_note
+            )),
             killed: false,
         });
     }
@@ -2198,6 +2251,44 @@ mod com_logic_tests {
             "timeout nyata tetap menghabiskan attempt");
         assert_eq!(watchdog_attempt_refund(
             "attach=nativeOM ribbonHeight=0->0", 0, 1, true), None);
+    }
+    #[test]
+    fn powershell_error_sanitized_and_layperson() {
+        let raw = "Attach instance Excel beda attach=nativeOM hwndCOM=132760 hwndTertempel=67140 windowsInstance=[] attachErr=[]\nAt line:90 char:5\n+     throw \"Attach instance Excel beda\"\n+     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n    + CategoryInfo          : OperationStopped: (Attach:String) [], RuntimeException\n    + FullyQualifiedErrorId : Attach instance Excel beda";
+        let clean = sanitize_powershell_error(raw);
+        assert!(clean.contains("hwndCOM=132760"));
+        assert!(!clean.contains("At line"));
+        assert!(!clean.contains("CategoryInfo"));
+        assert!(!clean.contains("FullyQualifiedErrorId"));
+        let msg = layperson_com_error(raw);
+        let (lay, detail) = msg.split_once("|||LOKANA_DETAIL|||").unwrap();
+        assert!(lay.contains("tidak bisa dihubungi"));
+        assert!(!lay.contains("hwndCOM"));
+        assert!(detail.contains("windowsInstance=[]"));
+        assert!(!detail.contains("FullyQualifiedErrorId"));
+    }
+    #[test]
+    fn layperson_timeout_antrean_token_detail() {
+        // Timeout: substring watchdog tetap di detail.
+        let t = layperson_com_error("COM Excel timeout 8000ms: Excel tidak merespons");
+        let (lay, detail) = t.split_once("|||LOKANA_DETAIL|||").unwrap();
+        assert!(lay.contains("tidak merespons") && !lay.contains("8000ms"));
+        assert!(detail.contains("COM Excel timeout 8000ms"));
+        // Antrean: com_queue_full/refund tetap bekerja dari
+        // string terbungkus (substring di detail).
+        let q = layperson_com_error(
+            "COM Excel antrean penuh: menunggu giliran single-flight lewat deadline 4000ms, PowerShell tidak di-spawn. Coba lagi sebentar.",
+        );
+        assert!(com_queue_full(&q));
+        assert_eq!(watchdog_attempt_refund(&q, 0, 1, true), Some(0));
+        let (lay, detail) = q.split_once("|||LOKANA_DETAIL|||").unwrap();
+        assert!(lay.contains("sedang sibuk") && !lay.contains("antrean penuh"));
+        assert!(detail.contains("antrean penuh"));
+        // Token internal sesudah marker tetap di detail.
+        let tok = format!("{q} lokanaFreshOpenError=1");
+        let (lay, detail) = tok.split_once("|||LOKANA_DETAIL|||").unwrap();
+        assert!(!lay.contains("lokanaFreshOpenError"));
+        assert!(detail.contains("lokanaFreshOpenError=1"));
     }
     #[test]
     fn orphan_marker_validation_and_alerts0() {
@@ -3543,7 +3634,7 @@ Write-Output ("{0}|{1}|appHwnd={2} wbWindowHwnd={0} attach={8} wbSudahTerbuka={9
         target.to_string_lossy().to_string(),
     )]);
     let out = excel_com_acquire_run(&script, &envs, attach_hwnd)
-        .map_err(|e| format!("Excel asli gagal dibuka di dalam Lokana ({e}). lokanaFreshOpenError=1"))?;
+        .map_err(|e| format!("{e} lokanaFreshOpenError=1"))?;
     let hwnd_raw: isize = out.split('|').next().and_then(|v| v.trim().parse().ok())
         .filter(|v| *v != 0)
         .ok_or("Excel asli tidak memberi handle jendela. lokanaFreshOpenError=1")?;
@@ -3660,11 +3751,15 @@ function Get-LokanaExcelFromExcel7($excel7) {
 const ATTACH_BODY_PS: &str = r#"
 $ErrorActionPreference = 'Stop'
 $attach = 'gagal'; $excel = $null; $win = $null; $attachErr = ''
+$winHwndNativeOM = 0
 $excel7 = [IntPtr][int64]$env:LOKANA_XL_EXCEL7
 if ($excel7 -ne [IntPtr]::Zero) {
   try {
     $win = Get-LokanaWindowFromExcel7 $excel7
-    if ($null -ne $win) { $excel = $win.Application; $attach = 'nativeOM' }
+    if ($null -ne $win) {
+      $excel = $win.Application; $attach = 'nativeOM'
+      $winHwndNativeOM = try { [int64]$win.Hwnd } catch { 0 }
+    }
   } catch { $attachErr = "nativeOM:$($_.Exception.Message)" }
 } else { $attachErr = 'nativeOM:EXCEL7 child tidak ditemukan' }
 if ($null -eq $excel) {
@@ -3672,26 +3767,77 @@ if ($null -eq $excel) {
   catch { $attachErr = "$attachErr rot:$($_.Exception.Message)" }
 }
 $attachErr = ($attachErr -replace '[|\r\n]', ' ')
+function Get-LokanaWindowSet($app) {
+  # v0.3.18: indeks Item(1..Count), bukan foreach COM yang
+  # bisa kosong; window workbook tersembunyi/child-embed
+  # tidak ada di Application.Windows, jadi set kedua dibaca
+  # lewat Workbooks[].Windows.Item(1).Hwnd.
+  $wins = @(); $wbWins = @()
+  try {
+    $n = [int]$app.Windows.Count
+    for ($i = 1; $i -le $n; $i++) { try { $wins += [int64]$app.Windows.Item($i).Hwnd } catch {} }
+  } catch {}
+  try {
+    $m = [int]$app.Workbooks.Count
+    for ($i = 1; $i -le $m; $i++) { try { $wbWins += [int64]$app.Workbooks.Item($i).Windows.Item(1).Hwnd } catch {} }
+  } catch {}
+  # PSCustomObject: return array bersarang ter-flatten PS.
+  return [pscustomobject]@{ Wins = $wins; WbWins = $wbWins }
+}
 if ($null -eq $excel) {
   if ($env:LOKANA_XL_ATTACH_REQUIRED -eq '1') {
-    throw "Attach instance Excel pemilik tab gagal (hwndTertempel=$env:LOKANA_XL_HWND excel7=$env:LOKANA_XL_EXCEL7 attachErr=[$attachErr]); tidak membuka instance/copy kedua."
+    throw "Attach instance Excel pemilik tab gagal attach=$attach hwndTertempel=$env:LOKANA_XL_HWND excel7=$env:LOKANA_XL_EXCEL7 windowsInstance=[] workbookWindowsInstance=[] winHwndNativeOM=$winHwndNativeOM attachErr=[$attachErr]; tidak membuka instance/copy kedua."
   }
   Write-Output ("attach=gagal hwndTertempel={0} excel7={1} restore TIDAK diterapkan attachErr=[{2}]" -f $env:LOKANA_XL_HWND, $env:LOKANA_XL_EXCEL7, $attachErr)
   exit 0
 }
 $hwndCOM = try { [int64]$excel.Hwnd } catch { 0 }
-# SDI multi-workbook: Application.Hwnd = window AKTIF
-# instance, boleh berbeda dari window workbook tertempel
-# bila tab lain yang aktif. Instance benar bila window
-# tertempel ada di $excel.Windows instance ini.
-$winHwnds = @()
-foreach ($w in $excel.Windows) { try { $winHwnds += [int64]$w.Hwnd } catch {} }
-$instanceBenar = ($hwndCOM -eq [int64]$env:LOKANA_XL_HWND) -or ($winHwnds -contains [int64]$env:LOKANA_XL_HWND)
+$set = Get-LokanaWindowSet $excel
+$winHwnds = @($set.Wins); $wbWinHwnds = @($set.WbWins)
+# v0.3.18 akar false-reject v0.3.17: nativeOM dari EXCEL7
+# descendant hwndTertempel = instance pemilik window itu
+# menurut konstruksi. Application.Hwnd SDI = window workbook
+# AKTIF (boleh tab lain) dan Application.Windows bisa []
+# untuk window tersembunyi/child-embed; keduanya bukan bukti
+# instance beda dan tidak boleh menolak nativeOM.
+$instanceBenar = (($attach -eq 'nativeOM') -and (($winHwndNativeOM -eq [int64]$env:LOKANA_XL_HWND) -or ($winHwnds -contains [int64]$env:LOKANA_XL_HWND) -or ($wbWinHwnds -contains [int64]$env:LOKANA_XL_HWND))) -or ($hwndCOM -eq [int64]$env:LOKANA_XL_HWND) -or ($winHwnds -contains [int64]$env:LOKANA_XL_HWND) -or ($wbWinHwnds -contains [int64]$env:LOKANA_XL_HWND)
+if (-not $instanceBenar -and $env:LOKANA_XL_CANDIDATES) {
+  # Pulih, bukan throw: ROT memberi instance lain; adopsi
+  # kandidat XLMAIN yang window/PID-nya cocok window
+  # tertempel (PID dari Rust GetWindowThreadProcessId).
+  foreach ($cand in ($env:LOKANA_XL_CANDIDATES -split ';')) {
+    if (-not $cand) { continue }
+    $parts = $cand -split ':'
+    if ($parts.Count -lt 2) { continue }
+    $candExcel7Raw = try { [int64]$parts[1] } catch { 0 }
+    $candExcel7 = [IntPtr]$candExcel7Raw
+    $candPid = if ($parts.Count -ge 3) { $parts[2] } else { '' }
+    if ($candExcel7 -eq [IntPtr]::Zero) { continue }
+    try {
+      $candWin = Get-LokanaWindowFromExcel7 $candExcel7
+      if ($null -eq $candWin) { continue }
+      $candApp = $candWin.Application
+      $candWinHwnd = try { [int64]$candWin.Hwnd } catch { 0 }
+      $candSet = Get-LokanaWindowSet $candApp
+      $candWbWins = @($candSet.WbWins)
+      $pidCocok = ($env:LOKANA_XL_PID -and $env:LOKANA_XL_PID -ne '0' -and $candPid -and $candPid -ne '0' -and $candPid -eq $env:LOKANA_XL_PID)
+      if ($pidCocok -and (($candWinHwnd -eq [int64]$env:LOKANA_XL_HWND) -or ($candWbWins -contains [int64]$env:LOKANA_XL_HWND))) {
+        $excel = $candApp; $win = $candWin; $attach = 'nativeOM-adopsi'
+        $winHwndNativeOM = $candWinHwnd
+        $hwndCOM = try { [int64]$excel.Hwnd } catch { 0 }
+        $winHwnds = @($candSet.Wins); $wbWinHwnds = $candWbWins
+        $instanceBenar = $true
+        break
+      }
+    } catch { $attachErr = "$attachErr adopsi:$($_.Exception.Message)" }
+  }
+  $attachErr = ($attachErr -replace '[|\r\n]', ' ')
+}
 if (-not $instanceBenar) {
   if ($env:LOKANA_XL_ATTACH_REQUIRED -eq '1') {
-    throw "Attach instance Excel beda (attach=$attach hwndCOM=$hwndCOM hwndTertempel=$env:LOKANA_XL_HWND windowsInstance=[$($winHwnds -join ',')] attachErr=[$attachErr]); tidak membuka instance/copy kedua."
+    throw "Attach instance Excel beda attach=$attach hwndCOM=$hwndCOM hwndTertempel=$env:LOKANA_XL_HWND windowsInstance=[$($winHwnds -join ',')] workbookWindowsInstance=[$($wbWinHwnds -join ',')] winHwndNativeOM=$winHwndNativeOM attachErr=[$attachErr]; tidak membuka instance/copy kedua."
   }
-  Write-Output ("attach={0}-beda hwndCOM={1} hwndTertempel={2} windowsInstance=[{3}] restore TIDAK diterapkan (instance lain, bukan sukses) attachErr=[{4}]" -f $attach, $hwndCOM, $env:LOKANA_XL_HWND, ($winHwnds -join ','), $attachErr)
+  Write-Output ("attach={0}-beda hwndCOM={1} hwndTertempel={2} windowsInstance=[{3}] workbookWindowsInstance=[{4}] winHwndNativeOM={5} restore TIDAK diterapkan (instance lain, bukan sukses) attachErr=[{6}]" -f $attach, $hwndCOM, $env:LOKANA_XL_HWND, ($winHwnds -join ','), ($wbWinHwnds -join ','), $winHwndNativeOM, $attachErr)
   exit 0
 }
 "#;
@@ -3715,6 +3861,25 @@ fn com_excel_acquire_ps(attach_hwnd: Option<isize>) -> String {
     }
 }
 #[cfg(target_os = "windows")]
+/// Kandidat adopsi v0.3.18: semua XLMAIN hidup sebagai
+/// `hwnd:excel7:pid` + PID window tertempel, supaya attach
+/// ROT-beda bisa pulih ke instance pemilik window tertempel
+/// (verifikasi PID + window set), bukan throw / instance kedua.
+#[cfg(target_os = "windows")]
+fn attach_candidate_envs(hwnd: isize) -> Vec<(&'static str, String)> {
+    let candidates = embed_win::excel_main_windows()
+        .into_iter()
+        .map(|(h, excel7, _visible)| {
+            format!("{h}:{excel7}:{}", embed_win::excel_pid(h))
+        })
+        .collect::<Vec<_>>()
+        .join(";");
+    vec![
+        ("LOKANA_XL_CANDIDATES", candidates),
+        ("LOKANA_XL_PID", embed_win::excel_pid(hwnd).to_string()),
+    ]
+}
+#[cfg(target_os = "windows")]
 fn com_attach_envs(
     attach_hwnd: Option<isize>,
     mut envs: Vec<(&'static str, String)>,
@@ -3726,6 +3891,7 @@ fn com_attach_envs(
             embed_win::excel7_child(hwnd).to_string(),
         ));
         envs.push(("LOKANA_XL_ATTACH_REQUIRED", "1".to_string()));
+        envs.extend(attach_candidate_envs(hwnd));
         envs.push(("LOKANA_OLEACC_DLL", oleacc_dll_file_name()));
         envs.push(("LOKANA_OLEACC_SRC", OLEACC_SRC.to_string()));
     }
@@ -3860,9 +4026,7 @@ Write-Output ("attach={0} hwndCOM={1} hwndTertempel={2} wbWindowHwnd={3} excel7=
     // Watchdog/open reassert: timeout lebih pendek (8s)
     // supaya Excel hung tidak menggantung inflight lama;
     // open pertama tetap 20s lewat excel_com_open.
-    match excel_com_powershell_timeout(
-        &script,
-        &[
+    let mut reassert_envs: Vec<(&str, String)> = vec![
             ("LOKANA_XL_HWND", expect_hwnd.to_string()),
             ("LOKANA_XL_EXCEL7", excel7.to_string()),
             ("LOKANA_XL_PATH", target_path.to_string()),
@@ -3871,7 +4035,11 @@ Write-Output ("attach={0} hwndCOM={1} hwndTertempel={2} wbWindowHwnd={3} excel7=
             ("LOKANA_XL_ACTIVATE", if activate { "1".into() } else { "0".into() }),
             ("LOKANA_OLEACC_DLL", oleacc_dll_file_name()),
             ("LOKANA_OLEACC_SRC", OLEACC_SRC.to_string()),
-        ],
+        ];
+    reassert_envs.extend(attach_candidate_envs(expect_hwnd));
+    match excel_com_powershell_timeout(
+        &script,
+        &reassert_envs,
         COM_WATCHDOG_TIMEOUT_MS,
     ) {
         Ok(out) => out.trim().to_string(),
@@ -3936,9 +4104,7 @@ if (-not $masih -and $sisa -eq 0) {
 Write-Output ("wbFound=1 saved={0} readOnly={1} closed={2} workbooksAfter={3} quit={4} attach={5} hwndCOM={6}" -f $saved, $ro, $(if ($masih) { 0 } else { 1 }), $sisa, $quit, $attach, $hwndCOM)
 "#;
     let script = format!("{}\n{}", attach_ps(), body);
-    let out = excel_com_powershell_attached(
-        &script,
-        &[
+    let mut close_envs: Vec<(&str, String)> = vec![
             ("LOKANA_XL_HWND", expect_hwnd.to_string()),
             ("LOKANA_XL_EXCEL7", excel7.to_string()),
             ("LOKANA_XL_PATH", target_path.to_string()),
@@ -3946,7 +4112,11 @@ Write-Output ("wbFound=1 saved={0} readOnly={1} closed={2} workbooksAfter={3} qu
             ("LOKANA_XL_ATTACH_REQUIRED", "1".to_string()),
             ("LOKANA_OLEACC_DLL", oleacc_dll_file_name()),
             ("LOKANA_OLEACC_SRC", OLEACC_SRC.to_string()),
-        ],
+        ];
+    close_envs.extend(attach_candidate_envs(expect_hwnd));
+    let out = excel_com_powershell_attached(
+        &script,
+        &close_envs,
         COM_TIMEOUT_MS,
         expect_hwnd,
     )?;
@@ -4355,11 +4525,11 @@ fn xl_excel_embed_open_sync(
                 // instance pertama.
                 match excel_com_probe_workbook(&target_s) {
                     Err(e) => Err(format!(
-                        "Deteksi workbook yatim gagal sebelum membuka tab baru: {e} Tab lama dipulihkan; coba lagi."
+                        "{e} deteksiWorkbookYatimGagal=1 tabLamaDipulihkan=1"
                     )),
-                    Ok(Some((hwnd, true, _visible))) => Err(format!(
-                        "File sudah terbuka READ-ONLY di instance Excel lain (hwnd={hwnd}); tab read-only tidak ditempel. Tutup instance itu lalu coba lagi; tab lama dipulihkan."
-                    )),
+                    Ok(Some((hwnd, true, _visible))) => Err(layperson_com_error(&format!(
+                        "File sudah terbuka READ-ONLY di instance Excel lain hwnd={hwnd} tabReadOnlyTidakDitempel=1 tabLamaDipulihkan=1"
+                    ))),
                     Ok(Some((hwnd, false, was_visible))) => {
                         // Adopsi: tunggu ribbon Full sebelum
                         // glue; reassert COM sesudah visible.

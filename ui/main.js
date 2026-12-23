@@ -8885,7 +8885,17 @@ async function applyConfigFromRust() {
 // ---- Excel & Workspace berizin ----
 const xlState = { workspaces: [], stopped: false, wsId: null, rel: null, sheet: null, preview: null, edits: new Map(), sel: null };
 function xlColName(c) { let s = ""; while (c > 0) { s = String.fromCharCode(65 + ((c - 1) % 26)) + s; c = Math.floor((c - 1) / 26); } return s || "A"; }
-function xlErr(e) { const msg = typeof e === "string" ? e : (e && e.message) || String(e); xlState.lastError = msg; xlDiag(); showToast("Gagal: " + msg); }
+// v0.3.18: backend memisah pesan layperson dari diag teknis
+// (|||LOKANA_DETAIL|||). Banner/toast hanya layperson; diag
+// (attach/hwnd/attachErr) hanya di Detail teknis. Stack
+// PowerShell mentah tidak pernah tampil.
+function xlSplitError(e) {
+  const msg = typeof e === "string" ? e : (e && e.message) || String(e);
+  const at = msg.indexOf("|||LOKANA_DETAIL|||");
+  if (at < 0) return { lay: msg, detail: "" };
+  return { lay: msg.slice(0, at).trim(), detail: msg.slice(at + "|||LOKANA_DETAIL|||".length).trim() };
+}
+function xlErr(e) { const parts = xlSplitError(e); xlState.lastError = parts.lay; xlState.lastErrorDetail = parts.detail; xlDiag(); showToast("Gagal: " + parts.lay); }
 let xlEmbedDiagText = "";
 async function xlEmbedDiagRefresh() {
   try { xlEmbedDiagText = await invoke("xl_excel_embed_diag"); } catch (_) {}
@@ -8908,6 +8918,7 @@ function xlDiag(extra) {
   if (r && r.errors && r.errors.length) lines.push("Error/alasan: " + r.errors.join(" | "));
   if (r && r.rejected && r.rejected.length) lines.push("Ditolak: " + r.rejected.slice(0, 8).join(" | "));
   if (xlState.lastError) lines.push("Error terakhir: " + xlState.lastError);
+  if (xlState.lastErrorDetail) lines.push("Detail teknis error: " + xlState.lastErrorDetail);
   if (xlEmbedDiagText) lines.push(xlEmbedDiagText);
   if (extra) lines.push(extra);
   d.textContent = lines.join("\n");
@@ -9889,7 +9900,7 @@ el("xlComEditBtn")?.addEventListener("click", () => {
 
 // v0.1.9 deep real-Excel COM: detect, chart, pivot refresh (consent + backup + audit in backend)
 el("xlExcelStatusBtn")?.addEventListener("click", async () => {
-  try { const s = await invoke("xl_excel_status"); showToast(s.detail); }
+  try { const s = await invoke("xl_excel_status"); showToast(xlSplitError(s.detail).lay); }
   catch (e) { xlErr(e); }
 });
 function xlComAction(action, label) {
@@ -10139,11 +10150,11 @@ async function xlEmbedOpen(manual) {
     if (appLocked || !excelMainOpen || xlEmbedModalOpen() || linkPopupOpen) await xlEmbedHideNow();
     if (window.__xlEmbedded) el("xlEmbedError").hidden = true;
     excelPanel.classList.toggle("xlEmbedded", window.__xlEmbedded);
-    el("xlEmbedStatus").textContent = st.detail;
+    el("xlEmbedStatus").textContent = xlSplitError(st.detail).lay;
       xlEmbedSync(false);
     xlEmbedDiagRefresh();
     xlTabsRefresh();
-    if (manual) showToast(st.detail);
+    if (manual) showToast(xlSplitError(st.detail).lay);
   } catch (e) {
     // Blocker 1: tab lama sudah di-rollback backend —
     // pulihkan UI dari state nyata dulu, baru tampilkan
@@ -10156,7 +10167,12 @@ async function xlEmbedOpen(manual) {
       excelPanel.classList.remove("xlEmbedded");
       if (!recovered || !recovered.tabs.length) host.hidden = true;
     }
-    el("xlEmbedErrorText").textContent = String(e);
+    const errParts = xlSplitError(e);
+    el("xlEmbedErrorText").textContent = errParts.lay;
+    el("xlEmbedErrorDetail").textContent = errParts.detail;
+    el("xlEmbedErrorDetail").hidden = true;
+    el("xlEmbedDetailBtn").hidden = !errParts.detail;
+    el("xlEmbedDetailBtn").setAttribute("aria-expanded", "false");
     el("xlEmbedError").hidden = false;
     showToast("Excel tidak bisa ditempel. Alasan dan tombol coba lagi tampil di atas tabel.");
   } finally {
@@ -10205,7 +10221,7 @@ function xlTabsRender(state) {
     }
     const x = document.createElement("span");
     x.className = "xlTabClose";
-    x.textContent = "×";
+    x.innerHTML = '<svg class="lkIcon lkIconSm" aria-hidden="true"><use href="#lk-x"/></svg>';
     x.title = "Tutup " + tab.name;
     x.setAttribute("aria-label", "Tutup " + tab.name);
     x.setAttribute("role", "button");
@@ -10303,7 +10319,7 @@ async function xlTabCloseNow(tab, save) {
       excelPanel.classList.toggle("xlEmbedded", window.__xlEmbedded);
       xlEmbedSync(false);
     }
-    if (st.detail) showToast(st.detail);
+    if (st.detail) showToast(xlSplitError(st.detail).lay);
     xlEmbedDiagRefresh();
   } catch (e) { xlErr(e); await xlTabsRecoverUi(); }
   xlPaintButtons();
@@ -10412,6 +10428,11 @@ async function xlTabsRestoreNow() {
 }
 el("xlEmbedBtn")?.addEventListener("click", () => xlEnqueueOpen(() => xlEmbedOpen(true)));
 el("xlEmbedRetryBtn").addEventListener("click", () => xlEnqueueOpen(() => xlEmbedOpen(true)));
+el("xlEmbedDetailBtn").addEventListener("click", () => {
+  const d = el("xlEmbedErrorDetail");
+  d.hidden = !d.hidden;
+  el("xlEmbedDetailBtn").setAttribute("aria-expanded", String(!d.hidden));
+});
 el("xlEmbedDetachBtn")?.addEventListener("click", () => xlEnqueueOpen(async () => {
   try {
     await invoke("xl_excel_embed_detach");
