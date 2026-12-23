@@ -1,8 +1,8 @@
 import assert from "node:assert";
 import { readFileSync, existsSync } from "node:fs";
-const html = readFileSync("ui/index.html", "utf8");
-const js = readFileSync("ui/main.js", "utf8");
-const css = readFileSync("ui/style.css", "utf8");
+const html = readFileSync("ui/index.html", "utf8").replace(/\r\n/g, "\n"); // Windows checkout CRLF
+const js = readFileSync("ui/main.js", "utf8").replace(/\r\n/g, "\n");
+const css = readFileSync("ui/style.css", "utf8").replace(/\r\n/g, "\n");
 const build = readFileSync(".github/workflows/build.yml", "utf8");
 // versionNewer logic mirrored from ui/main.js
 function versionNewer(latest, current) {
@@ -114,7 +114,7 @@ assert.ok(libRs.includes("set_power_hints") && libRs.includes("efficiency_status
 const agentRs = readFileSync("src-tauri/src/agent.rs", "utf8");
 assert.ok(agentRs.includes("scrape_diff_result") && agentRs.includes("scrape_snapshots"));
 assert.ok(agentRs.includes("CADANGAN SAJA"));
-const wsRs = readFileSync("src-tauri/src/workspace.rs", "utf8");
+const wsRs = readFileSync("src-tauri/src/workspace.rs", "utf8").replace(/\r\n/g, "\n");
 const glueRs = readFileSync("src-tauri/src/embed_glue.rs", "utf8");
 assert.ok(wsRs.includes("preview_workbook_cached") && wsRs.includes("invalidate_excel_cache"));
 const xlRs = readFileSync("src-tauri/src/excel.rs", "utf8");
