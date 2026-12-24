@@ -8,3 +8,5 @@ Kanal uji beta, terpisah dari stabil v0.3.18. Pengguna stabil tidak menerima upd
 - Updater beta terpisah: build beta hanya mengecek prerelease beta berikutnya.
 
 Belum diklaim sembuh sebelum tes PC: buka 2 file, pindah WA↔Excel 10x ribbon File–View klikable, satu taskbar, edit/save, resize pas, login bertahan.
+
+- Pindah layanan tidak reload lagi: penyebabnya batas "Hidup bareng" default 1, jadi setiap pindah menghancurkan webview sebelumnya lalu membuat ulang. Default sekarang 5 (lazy tapi cached, migrasi sekali dari 1), idle reaper menghormati cache, state/login/scroll bertahan selama di dalam cache.

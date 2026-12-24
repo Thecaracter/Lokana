@@ -2397,3 +2397,19 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && existsSync("docs/RELEASE-NOTES-v0.3.19-beta.1.md"), "dokumen kanal beta ada");
   console.log("beta channel tests OK");
 }
+
+// --- switch layanan tidak reload (beta fix) ---
+{
+  const lib = readFileSync("src-tauri/src/lib.rs", "utf8");
+  const eff = readFileSync("src-tauri/src/efficiency.rs", "utf8");
+  assert.ok(lib.includes("max_alive: Mutex::new(5)"), "default cache 5, bukan 1");
+  assert.ok(js.includes("lokana.maxAliveV2"), "migrasi sekali dari default lama 1");
+  assert.ok(eff.includes("pub fn reaper_may_evict"), "reaper menghormati cache");
+  // Simulasi LRU switch berulang dengan cache 5: 4 layanan
+  // bolak-balik 20x tidak pernah recreate setelah pertama.
+  const cache = new Map(); let creates = 0;
+  const sw = (id) => { if (!cache.has(id)) { creates++; cache.set(id, true); if (cache.size > 5) cache.delete(cache.keys().next().value); } else { cache.delete(id); cache.set(id, true); } };
+  for (let i = 0; i < 20; i++) for (const id of ["wa","gmail","yt","li"]) sw(id);
+  assert.equal(creates, 4, "switch berulang dalam cache tidak recreate");
+  console.log("switch cache tests OK");
+}

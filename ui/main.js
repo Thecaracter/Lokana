@@ -7284,7 +7284,7 @@ function validateImport(snap) {
   if (snap.data["lokana.maxAlive"] !== undefined
       && !MAX_ALIVE_VALUES.includes(String(snap.data["lokana.maxAlive"]))) {
     const curMax = localStorage.getItem("lokana.maxAlive");
-    snap.data["lokana.maxAlive"] = MAX_ALIVE_VALUES.includes(String(curMax)) ? String(curMax) : "1";
+    snap.data["lokana.maxAlive"] = MAX_ALIVE_VALUES.includes(String(curMax)) ? String(curMax) : "5";
   }
   // S1 (v0.17.2): the keys below used to ride the import
   // unvalidated. A wild zoom ("abc" or 999) failed serde in
@@ -7599,8 +7599,8 @@ async function reloadImportedState(oldUrls, oldPinned) {
   // Push the restored settings into Rust. The maxAlive value
   // goes through parseInt with a hard fallback so a corrupt
   // stored string can never reach set_max_alive as NaN.
-  const importedMax = parseInt(localStorage.getItem("lokana.maxAlive") || "1", 10);
-  invoke("set_max_alive", { max: Number.isNaN(importedMax) ? 1 : importedMax });
+  const importedMax = parseInt(localStorage.getItem("lokana.maxAlive") || "5", 10);
+  invoke("set_max_alive", { max: Number.isNaN(importedMax) ? 5 : importedMax });
   resyncMute();
   pushAgentConfig();
   for (const id of pinned) invoke("set_pinned", { id, pinned: true });
@@ -8762,12 +8762,21 @@ async function init() {
   // "Hidup bareng" setting: how many non-pinned services may stay
   // alive. Stored locally, pushed to Rust on startup and on change.
   const maxAliveSel = el("maxAlive");
-  const savedMax = localStorage.getItem("lokana.maxAlive") || "1";
+  // Lazy tapi cached: default lama 1 membuat setiap pindah
+  // layanan menghancurkan webview sebelumnya lalu membuat
+  // ulang (terasa reload terus). Migrasi sekali ke 5; pilihan
+  // manual sesudahnya (termasuk kembali ke 1) dihormati.
+  if (!localStorage.getItem("lokana.maxAliveV2")) {
+    const legacyMax = parseInt(localStorage.getItem("lokana.maxAlive") || "1", 10);
+    if (Number.isNaN(legacyMax) || legacyMax <= 1) localStorage.setItem("lokana.maxAlive", "5");
+    localStorage.setItem("lokana.maxAliveV2", "1");
+  }
+  const savedMax = localStorage.getItem("lokana.maxAlive") || "5";
   maxAliveSel.value = savedMax;
   const savedMaxParsed = parseInt(savedMax, 10);
-  invoke("set_max_alive", { max: Number.isNaN(savedMaxParsed) ? 1 : savedMaxParsed });
+  invoke("set_max_alive", { max: Number.isNaN(savedMaxParsed) ? 5 : savedMaxParsed });
   maxAliveSel.addEventListener("change", () => {
-    localStorage.setItem("lokana.maxAlive", maxAliveSel.value); scheduleConfigSave();
+    localStorage.setItem("lokana.maxAlive", maxAliveSel.value); localStorage.setItem("lokana.maxAliveV2", "1"); scheduleConfigSave();
     invoke("set_max_alive", { max: Number(maxAliveSel.value) });
   });
 
