@@ -1212,6 +1212,14 @@ fn spawn_idle_webview_reaper(app: tauri::AppHandle) {
         let urls = state.service_urls.lock().unwrap().clone();
         let last_used = state.last_used.lock().unwrap().clone();
         let alive = state.alive_mru.lock().unwrap().clone();
+        // Cached set bertahan: selama jumlah hidup <= batas
+        // "Hidup bareng", reaper tidak membunuh webview idle —
+        // kembali ke layanan itu tidak reload. Battery saver
+        // tetap boleh menghemat seperti semula.
+        let max_alive = *state.max_alive.lock().unwrap();
+        if !efficiency::reaper_may_evict(alive.len(), max_alive, hints.battery_saver) {
+            continue;
+        }
         for label in alive {
             let id = id_from_label(&label).to_string();
             let visible = active.as_deref() == Some(label.as_str()) || protected.contains(&label);
@@ -6940,7 +6948,7 @@ pub fn run() {
                 .build(),
         )
         .manage(AppState {
-            max_alive: Mutex::new(1),
+            max_alive: Mutex::new(5), // lazy-cached: switch tidak reload (beta fix)
             split_ratio: Mutex::new(0.5),
             zoom: Mutex::new(HashMap::new()),
             adblock_script: Mutex::new(BUNDLED_YT_ADBLOCK.to_string()),

@@ -1745,7 +1745,7 @@ function processIconFile(file) {
 // showed for brand services). Uploaded images always win: render()
 // handles them before calling this.
 function glyphSvg(key, px, col) {
-  return '<svg viewBox="0 0 24 24" width="' + px + '" height="' + px + '" fill="none" stroke="' + col + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + GLYPHS[key] + "</svg>";
+  return '<svg viewBox="0 0 24 24" width="' + px + '" height="' + px + '" fill="none" stroke="' + col + '" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + GLYPHS[key] + "</svg>";
 }
 
 // CSS filter for an uploaded icon image with a hue shift (0 = none).
@@ -6126,9 +6126,13 @@ el("permSave").addEventListener("click", async () => {
 // Update source: Lokana releases only. Flexible in-app update so
 // users do not reinstall manually: check -> download setup.exe ->
 // SHA-256 verify -> session gate -> re-hash at install click.
-const UPDATE_SOURCE_URL = "https://api.github.com/repos/Thecaracter/Lokana/releases/latest";
+// Penomoran kecil saja, bukan kanal terpisah: build uji
+// 0.3.19-1, 0.3.19-2, ... lalu final 0.3.19. Angka tengah
+// (3) tidak naik; updater semver menerima urutan ini dan
+// satu endpoint latest.json melayani semuanya.
+const UPDATE_STABLE_URL = "https://api.github.com/repos/Thecaracter/Lokana/releases/latest";
 function getUpdateSource() { return "lokana"; }
-function updateSourceUrl() { return UPDATE_SOURCE_URL; }
+function updateSourceUrl() { return UPDATE_STABLE_URL; }
 let appVer = "";
 let updateAssetUrl = "";
 let updateReleaseUrl = ""; // S26: the release page, for "Buka di browser"
@@ -6226,13 +6230,29 @@ function refreshUpdateDot() {
   el("updateDot").hidden = !pendingLatest;
 }
 function versionNewer(latest, current) {
-  // Prerelease suffixes are stripped before the numeric compare,
-  // so a prerelease tag reads as its base version while a higher
-  // base still counts as newer.
-  const a = String(latest).split("-")[0].split(".").map(n => parseInt(n, 10) || 0);
-  const b = String(current).split("-")[0].split(".").map(n => parseInt(n, 10) || 0);
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+  // Semver: 0.3.19-2 > 0.3.19-1 > 0.3.18, dan final
+  // 0.3.19 > semua 0.3.19-N. Angka tengah tidak naik.
+  const parse = v => {
+    const s = String(v).replace(/^v/, "");
+    const [base, pre = ""] = s.split("-", 2);
+    return { base: base.split(".").map(n => parseInt(n, 10) || 0),
+             pre: pre ? pre.split(".") : null };
+  };
+  const a = parse(latest), b = parse(current);
+  for (let i = 0; i < Math.max(a.base.length, b.base.length); i++) {
+    if ((a.base[i] || 0) !== (b.base[i] || 0)) return (a.base[i] || 0) > (b.base[i] || 0);
+  }
+  if (!a.pre && b.pre) return true;
+  if (a.pre && !b.pre) return false;
+  if (!a.pre && !b.pre) return false;
+  for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i++) {
+    const x = a.pre[i], y = b.pre[i];
+    if (x === undefined) return false;
+    if (y === undefined) return true;
+    const xn = /^\d+$/.test(x), yn = /^\d+$/.test(y);
+    if (xn && yn && Number(x) !== Number(y)) return Number(x) > Number(y);
+    if (xn !== yn) return !xn;
+    if (!xn && x !== y) return x > y;
   }
   return false;
 }
@@ -6248,7 +6268,8 @@ async function checkUpdate(manual) {
       headers: { "Accept": "application/vnd.github+json" },
     });
     if (!res.ok) throw new Error("http " + res.status);
-    const rel = await res.json();
+    const payload = await res.json();
+    let rel = payload;
     // The fetch succeeded: only now is the check schedule consumed.
     // A failed check (offline at startup, say) must not burn the
     // day's slot the way the pre-v0.8.0 code did.
@@ -7253,7 +7274,7 @@ function validateImport(snap) {
   if (snap.data["lokana.maxAlive"] !== undefined
       && !MAX_ALIVE_VALUES.includes(String(snap.data["lokana.maxAlive"]))) {
     const curMax = localStorage.getItem("lokana.maxAlive");
-    snap.data["lokana.maxAlive"] = MAX_ALIVE_VALUES.includes(String(curMax)) ? String(curMax) : "1";
+    snap.data["lokana.maxAlive"] = MAX_ALIVE_VALUES.includes(String(curMax)) ? String(curMax) : "5";
   }
   // S1 (v0.17.2): the keys below used to ride the import
   // unvalidated. A wild zoom ("abc" or 999) failed serde in
@@ -7568,8 +7589,8 @@ async function reloadImportedState(oldUrls, oldPinned) {
   // Push the restored settings into Rust. The maxAlive value
   // goes through parseInt with a hard fallback so a corrupt
   // stored string can never reach set_max_alive as NaN.
-  const importedMax = parseInt(localStorage.getItem("lokana.maxAlive") || "1", 10);
-  invoke("set_max_alive", { max: Number.isNaN(importedMax) ? 1 : importedMax });
+  const importedMax = parseInt(localStorage.getItem("lokana.maxAlive") || "5", 10);
+  invoke("set_max_alive", { max: Number.isNaN(importedMax) ? 5 : importedMax });
   resyncMute();
   pushAgentConfig();
   for (const id of pinned) invoke("set_pinned", { id, pinned: true });
@@ -8731,12 +8752,21 @@ async function init() {
   // "Hidup bareng" setting: how many non-pinned services may stay
   // alive. Stored locally, pushed to Rust on startup and on change.
   const maxAliveSel = el("maxAlive");
-  const savedMax = localStorage.getItem("lokana.maxAlive") || "1";
+  // Lazy tapi cached: default lama 1 membuat setiap pindah
+  // layanan menghancurkan webview sebelumnya lalu membuat
+  // ulang (terasa reload terus). Migrasi sekali ke 5; pilihan
+  // manual sesudahnya (termasuk kembali ke 1) dihormati.
+  if (!localStorage.getItem("lokana.maxAliveV2")) {
+    const legacyMax = parseInt(localStorage.getItem("lokana.maxAlive") || "1", 10);
+    if (Number.isNaN(legacyMax) || legacyMax <= 1) localStorage.setItem("lokana.maxAlive", "5");
+    localStorage.setItem("lokana.maxAliveV2", "1");
+  }
+  const savedMax = localStorage.getItem("lokana.maxAlive") || "5";
   maxAliveSel.value = savedMax;
   const savedMaxParsed = parseInt(savedMax, 10);
-  invoke("set_max_alive", { max: Number.isNaN(savedMaxParsed) ? 1 : savedMaxParsed });
+  invoke("set_max_alive", { max: Number.isNaN(savedMaxParsed) ? 5 : savedMaxParsed });
   maxAliveSel.addEventListener("change", () => {
-    localStorage.setItem("lokana.maxAlive", maxAliveSel.value); scheduleConfigSave();
+    localStorage.setItem("lokana.maxAlive", maxAliveSel.value); localStorage.setItem("lokana.maxAliveV2", "1"); scheduleConfigSave();
     invoke("set_max_alive", { max: Number(maxAliveSel.value) });
   });
 
@@ -10150,11 +10180,13 @@ async function xlEmbedOpen(manual) {
     if (appLocked || !excelMainOpen || xlEmbedModalOpen() || linkPopupOpen) await xlEmbedHideNow();
     if (window.__xlEmbedded) el("xlEmbedError").hidden = true;
     excelPanel.classList.toggle("xlEmbedded", window.__xlEmbedded);
-    el("xlEmbedStatus").textContent = xlSplitError(st.detail).lay;
+    const stParts = xlSplitError(st.detail);
+    el("xlEmbedStatus").textContent = stParts.lay;
+    if (stParts.detail) xlState.lastErrorDetail = stParts.detail;
       xlEmbedSync(false);
     xlEmbedDiagRefresh();
     xlTabsRefresh();
-    if (manual) showToast(xlSplitError(st.detail).lay);
+    if (manual) showToast(stParts.lay);
   } catch (e) {
     // Blocker 1: tab lama sudah di-rollback backend —
     // pulihkan UI dari state nyata dulu, baru tampilkan
@@ -10168,13 +10200,14 @@ async function xlEmbedOpen(manual) {
       if (!recovered || !recovered.tabs.length) host.hidden = true;
     }
     const errParts = xlSplitError(e);
+    xlState.lastError = errParts.lay; xlState.lastErrorDetail = errParts.detail; xlDiag();
     el("xlEmbedErrorText").textContent = errParts.lay;
     el("xlEmbedErrorDetail").textContent = errParts.detail;
     el("xlEmbedErrorDetail").hidden = true;
     el("xlEmbedDetailBtn").hidden = !errParts.detail;
     el("xlEmbedDetailBtn").setAttribute("aria-expanded", "false");
     el("xlEmbedError").hidden = false;
-    showToast("Excel tidak bisa ditempel. Alasan dan tombol coba lagi tampil di atas tabel.");
+    showToast("Excel belum muncul di dalam Lokana. Alasan dan tombol Coba lagi ada di panel Excel.");
   } finally {
     xlEmbedBusy = false;
     xlPaintButtons();
@@ -10319,7 +10352,7 @@ async function xlTabCloseNow(tab, save) {
       excelPanel.classList.toggle("xlEmbedded", window.__xlEmbedded);
       xlEmbedSync(false);
     }
-    if (st.detail) showToast(xlSplitError(st.detail).lay);
+    if (st.detail) { const dParts = xlSplitError(st.detail); if (dParts.detail) { xlState.lastErrorDetail = dParts.detail; xlDiag(); } showToast(dParts.lay); }
     xlEmbedDiagRefresh();
   } catch (e) { xlErr(e); await xlTabsRecoverUi(); }
   xlPaintButtons();

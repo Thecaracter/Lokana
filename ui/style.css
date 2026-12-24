@@ -1525,3 +1525,215 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{
 .museSideBtn{color:var(--sky)}
 .museSideBtn[aria-pressed="true"]{color:var(--cloud)}
 .xlTabClose{display:grid;place-items:center;width:20px;height:20px;padding:0}
+
+/* Floating Glass Premium sidebar (preview opsi-c-floating-
+   glass-revisi, intensitas Premium). GEOMETRI EMBED AMAN:
+   footprint kolom tetap 76px dan topbar tetap 44px persis
+   seperti sebelumnya — dock glass melayang DI DALAM kolom
+   76px itu (inset 10px/8px), jadi rect embed Excel/WA
+   (left:76px;top:44px di semua permukaan + hitungan rect
+   di main.js/Rust) tidak bergeser satu piksel pun. Konten
+   native tidak di-rounding/dipangkas. Palette tetap
+   Navy/Ink/Sky/Teal/Cloud + turunan tint/shade saja.
+   Logo #8 dipertahankan; Cek update tetap terlihat di
+   header dengan titik merah saat update tersedia. */
+:root{--navy-2:#1D4066;--navy-3:#0F2438;--sky-soft:#7DD3FC;
+  --teal-soft:#5EEAD4;--dock-ink:#A9BED4;
+  --grad-active:linear-gradient(140deg,var(--sky-soft) 0%,var(--sky) 42%,var(--teal) 100%)}
+/* Aurora Sky-Teal di latar Ink; hanya strip kolom sidebar
+   dan celah chrome yang menampakkannya, permukaan konten
+   tetap opak seperti sebelumnya. */
+body{background:
+  radial-gradient(560px 420px at -40px -6%,rgba(56,189,248,.30),transparent 62%),
+  radial-gradient(520px 460px at -30px 106%,rgba(45,212,191,.26),transparent 64%),
+  linear-gradient(165deg,#101B31 0%,var(--ink) 52%,#08111F 100%)}
+/* Dock: elemen #sidebar tetap fixed 76px; permukaan glass
+   adalah ::before inset, sheen diagonal ::after. */
+#sidebar{width:76px;background:transparent;border-right:0;
+  box-shadow:none;padding:22px 8px 20px;gap:8px;isolation:isolate}
+#sidebar::before{content:"";position:absolute;inset:10px 8px;
+  border-radius:26px;z-index:-1;pointer-events:none;
+  background:linear-gradient(168deg,rgba(248,250,252,.16) 0%,
+    rgba(29,64,102,.62) 34%,rgba(15,36,56,.82) 72%,rgba(11,16,32,.88) 100%);
+  -webkit-backdrop-filter:blur(22px) saturate(160%);
+  backdrop-filter:blur(22px) saturate(160%);
+  border:1px solid rgba(248,250,252,.22);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.38),
+    inset 0 -1px 0 rgba(45,212,191,.20),
+    inset 1px 0 0 rgba(255,255,255,.10),
+    0 24px 54px rgba(0,0,0,.48),0 10px 34px rgba(56,189,248,.17)}
+#sidebar::after{content:"";position:absolute;inset:10px 8px;
+  border-radius:26px;z-index:0;pointer-events:none;
+  background:linear-gradient(115deg,rgba(255,255,255,.14) 0%,transparent 34%)}
+#sidebar>*:not(#activePill){position:relative;z-index:1}
+/* Orb logo #8: squircle gradasi tiga titik, mark Ink. */
+.dockOrb{width:46px;height:46px;flex:none;border-radius:16px;
+  display:grid;place-items:center;color:var(--ink);
+  background:var(--grad-active);margin-bottom:4px;
+  box-shadow:0 12px 28px rgba(45,212,191,.46),
+    inset 0 1px 0 rgba(255,255,255,.75),
+    inset 0 -8px 14px rgba(22,50,79,.22)}
+.dockLogo{width:27px;height:27px}
+/* Kapsul inti Excel+Muse. */
+.dockCore{display:flex;flex-direction:column;gap:6px;padding:6px;
+  border-radius:22px;background:rgba(248,250,252,.055);
+  border:1px solid rgba(248,250,252,.09);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.08)}
+.dockCore .svc{width:48px;height:48px}
+.dockSep{width:30px;height:1px;flex:none;margin:2px 0;
+  background:linear-gradient(90deg,transparent,rgba(248,250,252,.34),transparent)}
+/* Tile layanan: squircle glass; badge boleh keluar tile. */
+#services{gap:8px;padding:6px 8px;align-items:center;
+  scrollbar-width:none}
+#services::-webkit-scrollbar{display:none}
+.svc{border-radius:16px;overflow:visible;color:#C7D8EA;
+  background:rgba(248,250,252,.055);
+  border:1px solid rgba(248,250,252,.09);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.08);
+  transition:transform .22s ease,background .22s ease,
+    color .22s ease,box-shadow .22s ease,border-color .22s ease}
+.svcImg{border-radius:15px}
+.svc:hover{background:linear-gradient(150deg,rgba(248,250,252,.16),rgba(56,189,248,.12));
+  color:#fff;border-color:rgba(248,250,252,.20);
+  transform:translateX(2px)}
+.svc:active{transform:translateX(2px) scale(.96)}
+/* Aktif: gradasi Sky terang -> Sky -> Teal + glow Teal.
+   !important hanya melawan inline background warna brand
+   dari main.js; ikon brand/glyph dipaksa Ink agar kontras
+   di atas gradasi terang (seperti preview). */
+.svc.active,.svc[aria-pressed="true"]{color:var(--ink)!important;
+  background:var(--grad-active)!important;border-color:transparent;
+  box-shadow:0 14px 30px rgba(45,212,191,.48),
+    0 4px 12px rgba(56,189,248,.35),
+    inset 0 1px 0 rgba(255,255,255,.8),
+    inset 0 -8px 14px rgba(22,50,79,.20)}
+.svc.active .svgIcon svg{fill:var(--ink);stroke:var(--ink)}
+.svc.active .txtIcon{color:var(--ink)!important}
+.svc.active .svcName{color:var(--ink);font-weight:700}
+.excelSideBtn{color:var(--teal-soft)}
+.museSideBtn{color:var(--sky-soft)}
+.museSideBtn:hover{box-shadow:0 0 0 1px rgba(56,189,248,.35),
+  0 8px 22px rgba(56,189,248,.28)}
+/* Indikator aktif menyala di tepi dock (posisi Y tetap
+   dihitung positionPill dari rect tile). */
+#activePill{left:6px;width:4px;height:24px;border-radius:99px;
+  background:linear-gradient(var(--sky),var(--teal));
+  box-shadow:0 0 12px rgba(45,212,191,.85);z-index:2}
+.svc .badge{top:-4px;right:-4px;min-width:19px;height:19px;
+  padding:0 5px;border-radius:99px;font-size:10.5px;font-weight:800;
+  background:linear-gradient(140deg,#F87171,#EF4444);color:#fff;
+  border:2px solid #12263F;box-shadow:0 6px 14px rgba(239,68,68,.45)}
+.svc .healthDot{border-color:#12263F}
+.svc .pin{background:var(--teal);box-shadow:0 0 8px rgba(45,212,191,.8)}
+.svcName{color:#8FB4D6}
+.svcFade{z-index:2}
+#svcFadeTop{background:linear-gradient(rgba(29,64,102,.85),transparent)}
+#svcFadeBottom{background:linear-gradient(transparent,rgba(15,36,56,.9))}
+/* Tambah layanan: dashed Sky; grup bawah tenang. */
+#addBtn{width:48px;height:48px;flex:none;border-radius:16px;
+  border:1.5px dashed rgba(56,189,248,.55);background:transparent;
+  color:var(--sky-soft)}
+#addBtn:hover{border-color:var(--teal);color:var(--teal-soft);
+  background:rgba(56,189,248,.10);transform:translateX(2px)}
+#parkedBtn,#lockBtn,#settingsBtn{width:48px;height:48px;flex:none;
+  border-radius:16px;background:transparent;
+  border:1px solid transparent;color:var(--dock-ink)}
+#parkedBtn:hover,#lockBtn:hover,#settingsBtn:hover{color:#fff;
+  background:linear-gradient(150deg,rgba(248,250,252,.16),rgba(56,189,248,.12));
+  border-color:rgba(248,250,252,.14);transform:translateX(2px)}
+.parkedCount{top:-4px;right:-4px;background:rgba(29,64,102,.92);
+  border-color:rgba(125,211,252,.35);color:#fff}
+/* Header tetap 44px/left:76px; bahasa glass yang sama. */
+#topbar{background:linear-gradient(180deg,rgba(29,64,102,.55),rgba(11,16,32,.72));
+  -webkit-backdrop-filter:blur(18px) saturate(150%);
+  backdrop-filter:blur(18px) saturate(150%);
+  border-bottom:1px solid rgba(125,211,252,.18);
+  box-shadow:0 10px 30px rgba(0,0,0,.28)}
+/* Cek update: pill Navy, SELALU terlihat, titik merah. */
+#updateBtn{position:relative;display:inline-flex;align-items:center;
+  gap:7px;height:34px;padding:0 14px;border-radius:999px;
+  background:linear-gradient(140deg,var(--navy-2),var(--navy) 55%,var(--navy-3));
+  color:#fff;font-size:12.5px;font-weight:700;flex:none;
+  box-shadow:0 10px 22px rgba(22,50,79,.32),
+    inset 0 1px 0 rgba(255,255,255,.28),0 0 0 1px rgba(56,189,248,.28)}
+#updateBtn:hover{background:linear-gradient(140deg,var(--navy-2),var(--navy) 55%,var(--navy-3));
+  color:#fff;box-shadow:0 12px 26px rgba(22,50,79,.38),
+    inset 0 1px 0 rgba(255,255,255,.3),0 0 0 1px rgba(45,212,191,.55)}
+#updateBtn .lkIcon{width:16px;height:16px}
+#topbar #updateBtn .btnLabel{display:inline}
+#updateBtn .updateDot{top:-3px;right:-3px;width:11px;height:11px;
+  background:#EF4444;border:2px solid #fff;
+  box-shadow:0 0 0 3px rgba(239,68,68,.22),0 4px 10px rgba(239,68,68,.5)}
+/* Peek saat Excel fullscreen: dock tetap glass. */
+body.excelOpen.xlHideSidebar.xlPeekSidebar #sidebar{box-shadow:none}
+/* Tema glass: dock lebih tembus, aurora lebih terasa. */
+:root[data-theme="glass"] #sidebar::before{
+  background:linear-gradient(168deg,rgba(248,250,252,.14) 0%,
+    rgba(29,64,102,.48) 34%,rgba(15,36,56,.68) 72%,rgba(11,16,32,.76) 100%)}
+/* Tema light: glass terang, teks Navy; gradasi aktif dan
+   pill Cek update tetap sama. */
+:root[data-theme="light"] body{background:
+  radial-gradient(560px 420px at -40px -6%,rgba(56,189,248,.22),transparent 62%),
+  radial-gradient(520px 460px at -30px 106%,rgba(45,212,191,.20),transparent 64%),
+  linear-gradient(165deg,#EFF6FC 0%,var(--cloud) 55%,#E8F3F1 100%)}
+:root[data-theme="light"] #sidebar::before{
+  background:linear-gradient(168deg,rgba(255,255,255,.82) 0%,
+    rgba(248,250,252,.66) 40%,rgba(226,240,250,.72) 100%);
+  border-color:rgba(22,50,79,.14);
+  box-shadow:inset 0 1px 0 #fff,inset 0 -1px 0 rgba(45,212,191,.25),
+    0 24px 54px rgba(22,50,79,.18),0 10px 34px rgba(56,189,248,.16)}
+:root[data-theme="light"] .dockSep{
+  background:linear-gradient(90deg,transparent,rgba(22,50,79,.28),transparent)}
+:root[data-theme="light"] .dockCore{background:rgba(22,50,79,.05);
+  border-color:rgba(22,50,79,.10)}
+:root[data-theme="light"] .svc{background:rgba(22,50,79,.05);
+  border-color:rgba(22,50,79,.10);color:var(--navy)}
+:root[data-theme="light"] .svc:hover{color:var(--navy-3);
+  background:linear-gradient(150deg,rgba(255,255,255,.9),rgba(56,189,248,.16));
+  border-color:rgba(22,50,79,.18)}
+:root[data-theme="light"] .excelSideBtn{color:#0F766E}
+:root[data-theme="light"] .museSideBtn{color:#0284C7}
+:root[data-theme="light"] #parkedBtn,
+:root[data-theme="light"] #lockBtn,
+:root[data-theme="light"] #settingsBtn{color:#475569}
+:root[data-theme="light"] #parkedBtn:hover,
+:root[data-theme="light"] #lockBtn:hover,
+:root[data-theme="light"] #settingsBtn:hover{color:var(--navy-3);
+  background:rgba(56,189,248,.14);border-color:rgba(22,50,79,.14)}
+:root[data-theme="light"] #addBtn{color:#0284C7}
+:root[data-theme="light"] .svc .badge{border-color:#fff}
+:root[data-theme="light"] .svc .healthDot{border-color:#fff}
+:root[data-theme="light"] .svcName{color:#64748B}
+:root[data-theme="light"] #svcFadeTop{background:linear-gradient(rgba(248,250,252,.9),transparent)}
+:root[data-theme="light"] #svcFadeBottom{background:linear-gradient(transparent,rgba(232,243,241,.95))}
+:root[data-theme="light"] #topbar{
+  background:linear-gradient(180deg,rgba(255,255,255,.88),rgba(248,250,252,.74));
+  border-bottom:1px solid rgba(22,50,79,.12);
+  box-shadow:0 10px 30px rgba(22,50,79,.10)}
+/* Sempit: footprint 76px TIDAK menyusut (geometri embed),
+   tile di dalam dock yang mengecil. */
+@media (max-width:820px){
+  #sidebar{width:76px;padding:18px 8px 16px}
+  .svc{width:min(var(--svc),48px);height:min(var(--svc),48px)}
+  body.showNames .svc{height:calc(min(var(--svc),48px) + 14px)}
+}
+@media (max-width:560px){
+  #sidebar{width:76px;padding:16px 8px 14px;gap:6px}
+  #sidebar::before,#sidebar::after{inset:8px 6px;border-radius:22px}
+  .dockOrb{width:42px;height:42px;border-radius:14px}
+  .dockLogo{width:24px;height:24px}
+  .dockCore{padding:5px;border-radius:19px}
+  .dockCore .svc,#addBtn,#parkedBtn,#lockBtn,#settingsBtn{
+    width:44px;height:44px}
+  .svc{width:min(var(--svc),44px);height:min(var(--svc),44px)}
+  body.showNames .svc{height:calc(min(var(--svc),44px) + 14px)}
+  #updateBtn{padding:0 10px}
+}
+@media (max-width:680px){
+  #topbar #updateBtn .btnLabel{display:none}
+}
+@media (prefers-reduced-motion:reduce){
+  .svc,#addBtn,#parkedBtn,#lockBtn,#settingsBtn{transition:none!important}
+  .svc:hover,.svc:active,#addBtn:hover,#parkedBtn:hover,
+  #lockBtn:hover,#settingsBtn:hover{transform:none}
+}

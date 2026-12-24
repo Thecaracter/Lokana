@@ -6,17 +6,37 @@ const css = readFileSync("ui/style.css", "utf8").replace(/\r\n/g, "\n");
 const build = readFileSync(".github/workflows/build.yml", "utf8");
 // versionNewer logic mirrored from ui/main.js
 function versionNewer(latest, current) {
-  const a = String(latest).split("-")[0].split(".").map(n => parseInt(n, 10) || 0);
-  const b = String(current).split("-")[0].split(".").map(n => parseInt(n, 10) || 0);
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+  // Semver prerelease: 0.3.19-beta.2 > 0.3.19-beta.1, dan
+  // 0.3.19 stabil > semua 0.3.19-beta.*, tapi beta basis lebih
+  // tinggi tetap lebih baru dari stabil lama.
+  const parse = v => {
+    const s = String(v).replace(/^v/, "");
+    const [base, pre = ""] = s.split("-", 2);
+    return { base: base.split(".").map(n => parseInt(n, 10) || 0),
+             pre: pre ? pre.split(".") : null };
+  };
+  const a = parse(latest), b = parse(current);
+  for (let i = 0; i < Math.max(a.base.length, b.base.length); i++) {
+    if ((a.base[i] || 0) !== (b.base[i] || 0)) return (a.base[i] || 0) > (b.base[i] || 0);
+  }
+  if (!a.pre && b.pre) return true;
+  if (a.pre && !b.pre) return false;
+  if (!a.pre && !b.pre) return false;
+  for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i++) {
+    const x = a.pre[i], y = b.pre[i];
+    if (x === undefined) return false;
+    if (y === undefined) return true;
+    const xn = /^\d+$/.test(x), yn = /^\d+$/.test(y);
+    if (xn && yn && Number(x) !== Number(y)) return Number(x) > Number(y);
+    if (xn !== yn) return !xn;
+    if (!xn && x !== y) return x > y;
   }
   return false;
 }
 assert.equal(versionNewer("0.2.0", "0.1.0"), true);
 assert.equal(versionNewer("0.1.0", "0.1.0"), false);
 assert.equal(versionNewer("0.1.0", "0.2.0"), false);
-assert.equal(versionNewer("1.0.0-beta", "0.9.9"), true);
+assert.equal(versionNewer("1.0.0-1", "0.9.9"), true);
 // update checker points at Lokana releases only, hash + session gate present
 assert.ok(js.includes("https://api.github.com/repos/Thecaracter/Lokana/releases/latest"));
 assert.ok(!js.includes("aindranto/Sodium/releases"));
@@ -97,9 +117,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.18");
-assert.equal(tauriConf.version, "0.3.18");
-assert.ok(cargoToml.includes('version = "0.3.18"'));
+assert.equal(pkg.version, "0.3.19-1");
+assert.equal(tauriConf.version, "0.3.19-1");
+assert.ok(cargoToml.includes('version = "0.3.19-1"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -779,7 +799,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "APPWINDOW dicabut child-embed (taskbar hanya Lokana)");
   const wsN = wsRs.replace(/\r\n/g, "\n"); // checkout Windows CRLF
   const visAt = wsN.lastIndexOf("if ($attach -eq 'new') { $excel.Visible = $true }\ntry { $excel.Interactive");
-  const openAt = wsN.lastIndexOf("if ($null -eq $wb) { $wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH, 0, $false, 5, '', '', $true) }");
+  const openAt = wsN.lastIndexOf("$wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH, 0, $false, 5, '', '', $true)\n    Set-LokanaComStage 'sesudah-open'\n  } else { Set-LokanaComStage 'workbook-sudah-terbuka' }");
   assert.ok(visAt > 0 && openAt > visAt, "Visible sebelum Workbooks.Open instance baru; instance existing tidak di-Visible paksa");
   assert.ok(wsRs.includes("wait_top_mso") && wsRs.includes("msoWaitMs="),
     "tunggu MsoCommandBar terukur sebelum glue");
@@ -2029,8 +2049,9 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && !wsRs.includes("({e}). lokanaFreshOpenError=1"),
     "veto semua kegagalan COM layperson + kurung 3612 diperbaiki");
   assert.ok(js.includes("showToast(xlSplitError(s.detail).lay)")
-    && js.includes("showToast(xlSplitError(st.detail).lay)")
-    && js.includes('el("xlEmbedStatus").textContent = xlSplitError(st.detail).lay')
+    && js.includes("const stParts = xlSplitError(st.detail)")
+    && js.includes("if (manual) showToast(stParts.lay)")
+    && js.includes('el("xlEmbedStatus").textContent = stParts.lay')
     && !js.includes("showToast(st.detail)") && !js.includes("showToast(s.detail)"),
     "veto toast/status UI hanya layperson");
   assert.ok(wsRs.includes("Get-LokanaWindowSet")
@@ -2135,4 +2156,258 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && review18.includes("Premium Minimal Tech"),
     "sumber/inspirasi + lisensi tercatat di REVIEW");
   console.log("v0.3.18 icon set/logo tests OK");
+}
+
+// Floating Glass Premium sidebar: dock melayang di dalam
+// footprint 76px yang sama, geometri embed tidak bergeser.
+{
+  // Struktur dock: orb logo #8 -> kapsul Excel+Muse ->
+  // layanan -> tambah -> nonaktif/kunci/pengaturan.
+  const order = ['class="dockOrb"', 'class="dockCore"',
+    'id="excelSideBtn"', 'id="museSideBtn"', 'id="servicesWrap"',
+    'id="addBtn"', 'id="parkedBtn"', 'id="lockBtn"', 'id="settingsBtn"'];
+  let at = -1;
+  for (const needle of order) {
+    const i = html.indexOf(needle);
+    assert.ok(i > at, "urutan dock floating glass: " + needle);
+    at = i;
+  }
+  assert.ok(html.includes('viewBox="0 0 512 512"')
+    && html.includes('M188 392V120h76v196h132v76z'),
+    "orb memakai mark logo #8 yang sama");
+  for (const id of ["lk-box", "lk-lock", "lk-gear", "lk-update"]) {
+    assert.ok(html.includes('id="' + id + '"')
+      && html.includes('<use href="#' + id + '"/>'),
+      "ikon modern sprite terpasang: " + id);
+  }
+  assert.ok(js.includes('stroke-width="1.75"')
+    && js.includes("GLYPHS[key]"),
+    "glyph layanan satu bahasa stroke 1.75");
+  // Glass berlapis + gradasi aktif tiga titik + glow.
+  assert.ok(css.includes("#sidebar::before{")
+    && css.includes("inset:10px 8px")
+    && css.includes("blur(22px) saturate(160%)")
+    && css.includes("--grad-active:linear-gradient(140deg,var(--sky-soft) 0%,var(--sky) 42%,var(--teal) 100%)")
+    && css.includes(".dockCore{") && css.includes(".dockOrb{"),
+    "floating glass premium: dock inset, blur 22, gradasi aktif");
+  // Geometri embed aman: kolom 76px + topbar 44px tetap,
+  // termasuk di breakpoint sempit (tile yang mengecil).
+  assert.ok(css.includes("#sidebar{width:76px;background:transparent")
+    && css.includes("#topbar{position:fixed;left:76px;top:0;right:0;height:44px")
+    && css.includes(".excelMain{position:fixed;left:76px;right:0;top:44px;bottom:0")
+    && css.includes("@media (max-width:560px){\n  #sidebar{width:76px"),
+    "geometri embed tetap 76px/44px di semua lebar");
+  // Cek update tetap terlihat + titik merah di pill.
+  assert.ok(html.includes('<use href="#lk-update"/>')
+    && html.includes('id="updateDot" class="updateDot"')
+    && css.includes("#updateBtn .updateDot{top:-3px;right:-3px")
+    && css.includes("background:#EF4444"),
+    "Cek update pill terlihat + titik merah");
+  console.log("floating glass premium sidebar tests OK");
+}
+
+// Excel COM timeout: stage marker + operasi + stderr tail,
+// marker |wb|baru edit/action, gate CloseVisible, dan
+// fail-fast dialog modal. Tanpa bump versi.
+{
+  const pkg = JSON.parse(readFileSync("package.json", "utf8"));
+  assert.equal(pkg.version, "0.3.19-1", "penomoran kecil, tengah tetap 3");
+  // 1 Stage marker LOKANA_COM_STAGE + label operasi di
+  // Detail teknis timeout, stderr tail tidak dibuang.
+  assert.ok(wsRs.includes('"LOKANA_COM_STAGE"')
+    && wsRs.includes("function Set-LokanaComStage($s)")
+    && wsRs.includes("Set-LokanaComStage 'mulai'")
+    && wsRs.includes("lokana-com-stage-"),
+    "stage marker file + helper disuntik runner");
+  for (const stage of ["sebelum-open", "workbooks-open", "sesudah-open",
+    "workbook-sudah-terbuka", "edit-cell", "simpan-workbook",
+    "aktivasi-workbook", "ribbon-restore", "diag-workbook",
+    "attach-instance", "verifikasi-instance", "instance-baru",
+    "probe-workbook", "cari-workbook", "tutup-workbook",
+    "cleanup-finally", "baca-versi"]) {
+    assert.ok(wsRs.includes("Set-LokanaComStage '" + stage + "'"),
+      "stage COM " + stage);
+  }
+  assert.ok(wsRs.includes("Set-LokanaComStage ('aksi-' + $action)"),
+    "stage aksi COM spesifik");
+  for (const op of ['"edit-cell"', '"status-excel"', '"buka-workbook"',
+    '"probe-workbook"', '"ribbon-reassert"', '"cleanup-displayalerts"']) {
+    assert.ok(wsRs.includes('("LOKANA_COM_OPERATION", ' + op),
+      "label operasi COM " + op);
+  }
+  assert.ok(wsRs.includes('format!("aksi-{action}")')
+    && wsRs.includes('format!("tutup-workbook-{mode}")'),
+    "label operasi aksi/tutup spesifik");
+  assert.ok(wsRs.includes("pub fn com_timeout_detail(")
+    && wsRs.includes("operasi={}")
+    && wsRs.includes("stage={}")
+    && wsRs.includes("stderrTail=[{}]")
+    && wsRs.includes("pub fn powershell_stderr_tail(")
+    && wsRs.includes("let (_o, out_detached, stderr_bytes, err_detached)")
+    && !wsRs.includes("let (_o, out_detached, _e, err_detached)"),
+    "timeout detail operasi+stage+stderrTail, stderr tidak dibuang");
+  assert.ok(wsRs.includes("timeout_detail_operation_stage_stderr_tail"),
+    "unit test timeout detail nyata di Rust");
+  // 2 Marker |wb|baru hanya workbook baru dibuka
+  // edit/action; existing tanpa |wb tidak disentuh.
+  const editSlice = wsRs.slice(wsRs.indexOf("fn xl_excel_com_edit_sync"),
+    wsRs.indexOf("pub struct ExcelComStatus"));
+  const actionSlice = wsRs.slice(wsRs.indexOf("fn xl_excel_com_action_sync"),
+    wsRs.indexOf("// ---- v0.2.0: Microsoft Excel ASLI"));
+  for (const [name, slice] of [["edit", editSlice], ["action", actionSlice]]) {
+    assert.ok(slice.includes("+ '|wb|baru')"),
+      name + " marker |wb|baru sesudah Open workbook baru");
+    assert.ok(slice.indexOf("Workbooks.Open") < slice.indexOf("|wb|baru")
+      && slice.indexOf("|wb|baru") < slice.indexOf("workbook-sudah-terbuka"),
+      name + " marker baru hanya cabang Open, bukan existing");
+    assert.ok(!slice.includes("+ '|wb')"),
+      name + " tidak menulis marker registrasi tab |wb polos");
+  }
+  assert.ok(wsRs.includes("pub fn parse_com_marker_workbook_origin(")
+    && wsRs.includes("pub fn new_workbook_timeout_action(")
+    && wsRs.includes("lokanaWbBaruHwnd=")
+    && wsRs.includes("workbook existing tidak disentuh")
+    && wsRs.includes("marker_wb_baru_hanya_workbook_baru")
+    && wsRs.includes("workbook_baru_timeout_targeted_existing_aman"),
+    "timeout targeted hanya workbook baru, existing aman");
+  // Open tab tetap marker |wb registrasi, bukan |wb|baru.
+  const openSlice = wsRs.slice(wsRs.indexOf("fn excel_com_open("),
+    wsRs.indexOf("const OLEACC_SRC"));
+  assert.ok(openSlice.includes("+ '|wb')") && !openSlice.includes("|wb|baru"),
+    "open tab tetap registrasi |wb, bukan targeted close");
+  // 3 CloseVisible hanya bila restore DisplayAlerts
+  // terbukti sukses (token ok eksplisit).
+  assert.ok(wsRs.includes("displayAlertsDipulihkan=ok nilai=")
+    && wsRs.includes("displayAlertsDipulihkan=gagal")
+    && !wsRs.includes('displayAlertsDipulihkan=0 err=" +'),
+    "token restore DisplayAlerts eksplisit ok/gagal");
+  assert.ok(wsRs.includes("pub fn display_alerts_restore_ok(")
+    && wsRs.includes("alerts_restore_ok: bool")
+    && wsRs.includes("alerts_restore_ok && alerts0 == Some(true)")
+    && wsRs.includes("close_visible_hanya_restore_alerts_sukses"),
+    "CloseVisible digate restore sukses ke true");
+  const cleanupSlice = wsRs.slice(wsRs.indexOf("fn com_cleanup_after_kill"),
+    wsRs.indexOf("fn kill_process_tree"));
+  assert.ok(cleanupSlice.includes("alerts_restore_ok =")
+    && cleanupSlice.includes("orphan_timeout_action(")
+    && cleanupSlice.includes("new_workbook_timeout_action(")
+    && cleanupSlice.indexOf("display_alerts_restore_ok(&out, alerts0)")
+      < cleanupSlice.indexOf("OrphanTimeoutAction::CloseVisible"),
+    "cleanup restore dulu, baru keputusan CloseVisible");
+  // 4 Fail-fast dialog modal sebelum antre/spawn, hanya
+  // target eksplisit valid lewat helper excel_dialogs.
+  const runnerSlice = wsRs.slice(wsRs.indexOf("fn excel_com_powershell_cleanup"),
+    wsRs.indexOf("fn com_cleanup_after_kill"));
+  assert.ok(runnerSlice.includes("embed_win::excel_dialogs(modal_target)")
+    && runnerSlice.includes("modal_dialog_fail_fast(")
+    && runnerSlice.includes("stage=praflight-dialog-modal")
+    && runnerSlice.indexOf("excel_dialogs(modal_target)")
+      < runnerSlice.indexOf("com_gate_acquire(queue_deadline)"),
+    "fail-fast dialog modal sebelum gate/spawn");
+  assert.ok(wsRs.includes("pub fn modal_dialog_fail_fast(")
+    && wsRs.includes("dialog_modal_fail_fast_hanya_target_valid")
+    && wsRs.includes("dialog yang menunggu jawaban")
+    && glueRs.includes("pub fn is_enabled(")
+    && glueRs.includes("WS_DISABLED")
+    && runnerSlice.includes("embed_win::is_enabled(modal_target)"),
+    "keputusan modal murni + owner nonaktif + layperson dialog");
+  console.log("excel COM timeout stage/marker/gate/modal tests OK");
+}
+
+// Teks Jessica (tone/impact): judul banner menyebut Excel,
+// timeout layperson menyebut file aman, toast lokasi benar,
+// status embed awam + detail teknis sesudah separator.
+// Tanpa bump versi.
+{
+  const pkgJ = JSON.parse(readFileSync("package.json", "utf8"));
+  assert.equal(pkgJ.version, "0.3.19-1", "penomoran kecil, tengah tetap 3");
+  // 1 Judul: subjek Excel eksplisit, bukan "Belum muncul" saja.
+  assert.ok(html.includes("<strong>Excel belum muncul di dalam Lokana.</strong>"),
+    "judul banner Excel belum muncul");
+  assert.ok(!html.includes("<strong>Belum muncul di dalam Lokana.</strong>"),
+    "judul lama tanpa subjek dibuang");
+  // 2 Timeout layperson: akibat + file tidak ditutup paksa
+  // + langkah jawab dialog; ms/operasi/stage tetap detail.
+  assert.ok(wsRs.includes("Excel tidak merespons, jadi permintaan ini dihentikan — file Anda tidak ditutup paksa. Tunggu sebentar, jawab dialog Excel bila ada, lalu coba lagi."),
+    "timeout layperson file aman + langkah");
+  assert.ok(wsRs.includes("pub fn layperson_detail(")
+    && wsRs.includes('format!("{lay} |||LOKANA_DETAIL||| {detail}")'),
+    "helper separator awam/detail tunggal");
+  // 3 Toast: judul sama banner, lokasi panel Excel
+  // (bukan "di atas tabel"); detail status masuk diag.
+  assert.ok(js.includes('showToast("Excel belum muncul di dalam Lokana. Alasan dan tombol Coba lagi ada di panel Excel.")'),
+    "toast embed gagal lokasi benar");
+  assert.ok(!js.includes("di atas tabel"), "toast lama di atas tabel dibuang");
+  assert.ok(js.includes("const stParts = xlSplitError(st.detail)")
+    && js.includes("if (stParts.detail) xlState.lastErrorDetail = stParts.detail")
+    && js.includes("if (manual) showToast(stParts.lay)"),
+    "status embed: awam tampil/toast, detail ke diag");
+  assert.ok(js.includes("xlState.lastError = errParts.lay; xlState.lastErrorDetail = errParts.detail; xlDiag();"),
+    "error embed: awam+detail tercatat di diag");
+  // 4 Status embed bermasalah: awam tanpa istilah teknis,
+  // istilah teknis sesudah separator (tetap bisa dilapor).
+  for (const lay of [
+    "Excel belum mau menempel rapi di Lokana.",
+    "Excel tidak merespons di dalam Lokana. Lokana menunggu sampai Excel responsif lagi; file Anda tidak ditutup paksa.",
+    "File ini hanya bisa dibaca karena sedang terbuka di Excel lain.",
+    "Excel terbuka, tapi menu atasnya (File, Home, Insert) belum muncul.",
+    "Excel terbuka, tapi menu atasnya belum tampil penuh.",
+    "Excel belum tampil di dalam Lokana — coba lagi.",
+    "Microsoft Excel belum terdeteksi di komputer ini",
+    "dan siap dipakai di Lokana.",
+  ]) {
+    assert.ok(wsRs.includes(lay), "status awam: " + lay);
+  }
+  for (const tech of [
+    "circuit breaker aktif {} detik lagi",
+    "Excel NOT RESPONDING di dalam Lokana",
+    "file READ-ONLY (terkunci instance Excel lain",
+    "RIBBON HILANG (tab File/Home/Insert tidak ada)",
+    "ribbon BELUM PENUH (tabs-only/minimized)",
+    "embedded=false; belum ada window Excel tertempel.",
+  ]) {
+    assert.ok(wsRs.includes(tech), "detail teknis tetap ada: " + tech);
+    // Istilah teknis hanya sesudah layperson_detail(,
+    // bukan string status polos yang tampil ke awam.
+    const at = wsRs.indexOf(tech);
+    assert.ok(wsRs.slice(Math.max(0, at - 600), at).includes("layperson_detail("),
+      "teknis sesudah separator: " + tech);
+  }
+  assert.ok(!wsRs.includes('"Belum ditempel di Lokana. Klik coba lagi."'),
+    "status lama ditempel dibuang");
+  assert.ok(!wsRs.includes('detail: format!("Thread'),
+    "Thread gagal tidak tampil mentah ke toast/status");
+  assert.ok(wsRs.includes("Tab tetangga belum bisa dibuka. Klik tab {} untuk mencoba lagi."),
+    "toast tab tetangga: instruksi di bagian awam");
+  console.log("teks Jessica judul/timeout/toast/status-embed tests OK");
+}
+
+// Penomoran kecil saja, bukan kanal beta terpisah.
+{
+  assert.equal(versionNewer("0.3.19-2", "0.3.19-1"), true);
+  assert.equal(versionNewer("0.3.19-1", "0.3.19-2"), false);
+  assert.equal(versionNewer("0.3.19", "0.3.19-9"), true);
+  assert.equal(versionNewer("0.3.19-1", "0.3.18"), true);
+  assert.equal(versionNewer("0.3.18", "0.3.19-1"), false);
+  assert.ok(!js.includes("latest-beta") && !build.includes("latest-beta")
+    && !build.includes("--prerelease"), "tidak ada kanal beta terpisah");
+  assert.ok(existsSync("docs/PENOMORAN.md")
+    && existsSync("docs/RELEASE-NOTES-v0.3.19-1.md"), "dokumen penomoran ada");
+  console.log("penomoran tests OK");
+}
+
+// --- switch layanan tidak reload ---
+{
+  const lib = readFileSync("src-tauri/src/lib.rs", "utf8");
+  const eff = readFileSync("src-tauri/src/efficiency.rs", "utf8");
+  assert.ok(lib.includes("max_alive: Mutex::new(5)"), "default cache 5, bukan 1");
+  assert.ok(js.includes("lokana.maxAliveV2"), "migrasi sekali dari default lama 1");
+  assert.ok(eff.includes("pub fn reaper_may_evict"), "reaper menghormati cache");
+  // Simulasi LRU switch berulang dengan cache 5: 4 layanan
+  // bolak-balik 20x tidak pernah recreate setelah pertama.
+  const cache = new Map(); let creates = 0;
+  const sw = (id) => { if (!cache.has(id)) { creates++; cache.set(id, true); if (cache.size > 5) cache.delete(cache.keys().next().value); } else { cache.delete(id); cache.set(id, true); } };
+  for (let i = 0; i < 20; i++) for (const id of ["wa","gmail","yt","li"]) sw(id);
+  assert.equal(creates, 4, "switch berulang dalam cache tidak recreate");
+  console.log("switch cache tests OK");
 }

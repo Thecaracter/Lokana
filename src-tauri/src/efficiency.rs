@@ -98,6 +98,19 @@ pub fn idle_webview_action(
     }
 }
 
+/// Apakah idle reaper boleh membunuh webview sama sekali.
+/// Di dalam batas cache (alive <= max, max 0 = tanpa batas)
+/// jawabannya tidak: layanan yang sudah dibuka tetap hidup
+/// terparkir, jadi pindah layanan tidak reload/recreate dan
+/// state/login/scroll bertahan. Battery saver mengalahkan
+/// cache demi hemat baterai.
+pub fn reaper_may_evict(alive: usize, max_alive: usize, battery_saver: bool) -> bool {
+    if battery_saver {
+        return true;
+    }
+    max_alive > 0 && alive > max_alive
+}
+
 /// Heuristic heavy-service classifier from the service URL.
 /// Social/video/marketplace pages keep large JS heaps alive;
 /// everything else gets the normal idle leash.
@@ -259,5 +272,15 @@ mod tests {
     fn diff_token_saving_never_negative() {
         assert_eq!(diff_token_saving(4000, 400), 900);
         assert_eq!(diff_token_saving(400, 4000), 0);
+    }
+
+    #[test]
+    fn reaper_keeps_cached_set() {
+        // Switch berulang di dalam cache: tidak ada yang dibunuh.
+        assert!(!reaper_may_evict(1, 5, false));
+        assert!(!reaper_may_evict(5, 5, false));
+        assert!(reaper_may_evict(6, 5, false));
+        assert!(!reaper_may_evict(99, 0, false));
+        assert!(reaper_may_evict(1, 5, true));
     }
 }

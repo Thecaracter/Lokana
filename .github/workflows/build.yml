@@ -79,7 +79,11 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         shell: powershell
         run: |
-          npx tauri build --target ${{ matrix.target }} --bundles nsis,msi
+          # Penomoran 0.3.19-1: prerelease numerik diterima
+          # MSI (<=65535), jadi nsis,msi seperti biasa.
+          $bundles = "nsis,msi"
+          Write-Host "Bundles: $bundles"
+          npx tauri build --target ${{ matrix.target }} --bundles $bundles
           Write-Host "BUILD_EXIT=$LASTEXITCODE"
           exit $LASTEXITCODE
       - name: Verify installer artifact, PE arch, silent install test
@@ -96,7 +100,7 @@ jobs:
           $sig = Get-ChildItem -Recurse $bundle -Filter "*setup.exe.sig" | Select-Object -First 1
           if (-not $sig) { throw "updater signature .sig not found (createUpdaterArtifacts/signing broken)" }
           Write-Host "Updater signature: $($sig.FullName) ($($sig.Length) bytes)"
-          Write-Host "MSI: $($msi.FullName) ($($msi.Length) bytes)"
+          if ($msi) { Write-Host "MSI: $($msi.FullName) ($($msi.Length) bytes)" }
           # PE machine type of the app exe must match the target arch
           # (the NSIS stub itself is always 32-bit, so check Lokana.exe).
           $exe = "src-tauri/target/${{ matrix.target }}/release/lokana.exe"
@@ -208,6 +212,9 @@ jobs:
           PYEOF
           assets=$(find dist -type f \( -name '*setup.exe' -o -name '*.msi' -o -name '*.sig' -o -name 'latest.json' \) | sort)
           echo "$assets"
+          # Satu kanal saja: penomoran kecil 0.3.19-1, -2, ...
+          # lalu final 0.3.19; rilis biasa --latest, updater
+          # semver yang mengurutkan.
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" $assets --clobber
             gh release edit "$GITHUB_REF_NAME" --title "Lokana $GITHUB_REF_NAME" --notes-file "$notes" --latest
