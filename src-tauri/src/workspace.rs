@@ -24,10 +24,11 @@ use crate::embed_glue::{
     hide_ribbon_gate, hung_circuit_open, mark_exit_restore_started,
     hung_recovery_decision, lock_recover, monitor_sleep_ms, monitor_spawn_decision, monitor_tick,
     oleacc_dll_name, return_reassert_due, ribbon_backoff_ms, ribbon_reassert_due,
-    watchdog_probe_due,
+    watchdog_escalation, watchdog_probe_due,
     watchdog_should_stop,
     watchdog_stop_reason, watchdog_tick_decision, workbook_path_key, BoolGuard, EmbedRect,
-    EmbedState, GlueIntent, HungRecovery, RibbonHealth, TickOutcome, WatchdogTick, WorkbookTab,
+    EmbedState, GlueIntent, HungRecovery, RibbonHealth, TickOutcome, WatchdogEscalation,
+    WatchdogTick, WorkbookTab,
     WorkbookTabs, HUNG_RECOVERY_COOLDOWN_MS,
 };
 #[cfg(target_os = "windows")]
@@ -3394,6 +3395,13 @@ static RIBBON_RETURN_PENDING: std::sync::atomic::AtomicBool =
 #[cfg(target_os = "windows")]
 static RIBBON_STOPPED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+/// Eskalasi relayout frame (v0.3.19-4): sesudah watchdog
+/// berhenti spawn COM (COM sehat, host h=0), satu relayout
+/// frame per transisi visible dicoba sebelum menyerah.
+/// Reset di open + transisi hidden->visible.
+#[cfg(target_os = "windows")]
+static RIBBON_RELAYOUT_DONE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 /// Circuit breaker hung + diag watchdog (audit hang):
 /// streak deteksi IsHungAppWindow, probe Full terakhir
 /// (throttle EnumChildWindows), error terakhir untuk
@@ -3474,6 +3482,7 @@ fn ribbon_watchdog_reset() {
     RIBBON_WAS_VISIBLE.store(true, Ordering::SeqCst);
     RIBBON_RETURN_PENDING.store(false, Ordering::SeqCst);
     RIBBON_STOPPED.store(false, Ordering::SeqCst);
+    RIBBON_RELAYOUT_DONE.store(false, Ordering::SeqCst);
     RIBBON_HUNG_STOPPED.store(false, Ordering::SeqCst);
     RIBBON_HUNG_RECOVER_AFTER_MS.store(0, Ordering::SeqCst);
     RIBBON_HUNG_STREAK.store(0, Ordering::SeqCst);
@@ -3510,7 +3519,45 @@ fn ribbon_watchdog_tick(excel_hwnd: isize) {
     );
     RIBBON_WAS_VISIBLE.store(was_visible, Ordering::SeqCst);
     match decision {
-        WatchdogTick::Hidden | WatchdogTick::Stopped => return,
+        WatchdogTick::Hidden => return,
+        WatchdogTick::Stopped => {
+            // Eskalasi v0.3.19-4: berhenti spawn COM bukan
+            // menyerah permanen. Satu relayout frame per
+            // transisi visible; sesudahnya budget COM segar
+            // satu putaran (attempts=0, backoff dari sekarang)
+            // supaya restore COM menilai layout baru.
+            // Dialog modal/hung = tunda, relayout tidak
+            // terbakar. Relayout sudah dicoba = diam + diag.
+            if watchdog_escalation(true, RIBBON_RELAYOUT_DONE.load(Ordering::SeqCst))
+                != WatchdogEscalation::RelayoutFrame
+                || RIBBON_INFLIGHT.load(Ordering::SeqCst)
+                || embed_win::is_hung(excel_hwnd)
+                || !embed_win::excel_dialogs(excel_hwnd).is_empty()
+            {
+                return;
+            }
+            RIBBON_RELAYOUT_DONE.store(true, Ordering::SeqCst);
+            let (health, top) = embed_win::ribbon_relayout(excel_hwnd);
+            RIBBON_STOPPED.store(false, Ordering::SeqCst);
+            RIBBON_ATTEMPTS.store(0, Ordering::SeqCst);
+            RIBBON_LAST_MS.store(now_ms(), Ordering::SeqCst);
+            RIBBON_LAST_FULL_MS.store(0, Ordering::SeqCst);
+            *lock_recover(ribbon_last_error()) = format!(
+                "relayout frame eskalasi watchdog: health={health:?} top={top:?}; budget COM segar satu putaran"
+            );
+            let watchdog_diag = ribbon_watchdog_diag(excel_hwnd);
+            let mut guard = lock_recover(embed_state());
+            if let Some(st) = guard.as_mut() {
+                if st.excel_hwnd == excel_hwnd && st.open_id == open_id {
+                    st.com_diag = format!(
+                        "{} | relayoutFrame=1 health={health:?} top={top:?} | {}",
+                        st.com_diag, watchdog_diag
+                    );
+                    st.diag = format!("{}\nCOM: {}", st.diag, st.com_diag);
+                }
+            }
+            return;
+        }
         WatchdogTick::Run { reset: true } => {
             // Service switch back / panel reopen: fresh budget
             // + return-pending. Probe segera; ribbon belum
@@ -3523,6 +3570,7 @@ fn ribbon_watchdog_tick(excel_hwnd: isize) {
                 Ordering::SeqCst,
             );
             RIBBON_STOPPED.store(false, Ordering::SeqCst);
+            RIBBON_RELAYOUT_DONE.store(false, Ordering::SeqCst);
             RIBBON_HUNG_STREAK.store(0, Ordering::SeqCst);
             RIBBON_LAST_FULL_MS.store(0, Ordering::SeqCst);
             RIBBON_LAST_PROBE_MS.store(0, Ordering::SeqCst);

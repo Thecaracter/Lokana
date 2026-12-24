@@ -852,22 +852,51 @@ pub const WS_CLIPSIBLINGS_BIT: isize = 0x0400_0000;
 pub const WS_EX_TOOLWINDOW_BIT: isize = 0x0000_0080;
 pub const WS_EX_APPWINDOW_BIT: isize = 0x0004_0000;
 /// Style child-embed (murni): WS_CHILD+CLIPSIBLINGS+VISIBLE,
-/// WS_CAPTION+WS_SYSMENU DIPERTAHANKAN (skenario kolaps A:
-/// caption/QAT/tab ribbon Office hidup di strip non-client
-/// caption; mencabutnya = ribbon hilang, bukti v0.3.10).
-/// Yang dicabut hanya popup/thickframe/min-max box/state
-/// supaya Excel tidak bisa di-resize/minimize/maximize
-/// keluar pane. Caption+QAT tampil di dalam pane seperti
-/// Excel asli; tombol close sysmenu tetap ada (klik =
-/// WM_CLOSE Excel, dialog simpan Excel yang memutuskan),
-/// drag caption dikoreksi glue monitor ke pane. Urutan
-/// MSDN SetParent: style diubah SEBELUM SetParent.
+/// frame native Excel DIPERTAHANKAN UTUH — caption, sysmenu,
+/// THICKFRAME, dan min/max box tidak dicabut (v0.3.19-4,
+/// screenshot Papah: ribbon hilang lagi, strip atas kosong
+/// besar, hanya Name Box). Mencabut thickframe/min-max box
+/// adalah deviasi frame keluarga skenario kolaps A yang
+/// belum pernah A/B: Office menggambar caption+QAT+tab
+/// ribbon di strip non-client frame native, dan free-native
+/// (frame utuh) ribbon-nya muncul pada open pertama.
+/// Yang dicabut hanya WS_POPUP (wajib child) dan state
+/// minimize/maximize (supaya tidak meninggalkan pane);
+/// drag caption/resize tepi/min-max dikoreksi glue monitor
+/// kembali ke pane. Urutan MSDN SetParent: style diubah
+/// SEBELUM SetParent.
 pub fn child_embed_style(cur: isize) -> isize {
     (cur | WS_CHILD_BIT | WS_CLIPSIBLINGS_BIT | WS_VISIBLE_BIT
-        | WS_CAPTION_BIT | WS_SYSMENU_BIT)
-        & !(WS_POPUP_BIT
-            | WS_MINIMIZEBOX_BIT | WS_MAXIMIZEBOX_BIT
-            | WS_THICKFRAME_BIT | WS_MINIMIZE_BIT | WS_MAXIMIZE_BIT)
+        | WS_CAPTION_BIT | WS_SYSMENU_BIT | WS_THICKFRAME_BIT)
+        & !(WS_POPUP_BIT | WS_MINIMIZE_BIT | WS_MAXIMIZE_BIT)
+}
+
+/// Eskalasi watchdog ribbon (murni, v0.3.19-4): COM sehat
+/// tapi host MsoCommandBar tetap h=0 membuat watchdog
+/// BERHENTI permanen sampai switch berikutnya — screenshot
+/// Papah membuktikan keadaan itu menetap (strip kosong,
+/// Name Box saja). Berhenti spawn COM tetap benar, tetapi
+/// satu relayout frame (SWP_FRAMECHANGED + WM_NCCALCSIZE
+/// lewat SetWindowPos rect sama) per transisi visible wajib
+/// dicoba sebelum menyerah: layout docking Office dibangun
+/// ulang dari frame, bukan dari COM. Sesudah relayout,
+/// budget COM segar satu putaran; relayout kedua pada
+/// transisi yang sama tidak pernah (anti churn/kedip).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WatchdogEscalation {
+    /// Belum stopped: jalur watchdog biasa.
+    Normal,
+    /// Stopped dan relayout belum dicoba transisi ini.
+    RelayoutFrame,
+    /// Stopped dan relayout sudah dicoba: diam + diag.
+    GiveUp,
+}
+pub fn watchdog_escalation(stopped: bool, relayout_done: bool) -> WatchdogEscalation {
+    match (stopped, relayout_done) {
+        (false, _) => WatchdogEscalation::Normal,
+        (true, false) => WatchdogEscalation::RelayoutFrame,
+        (true, true) => WatchdogEscalation::GiveUp,
+    }
 }
 
 /// Keputusan show(true) (murni, veto PR #29): child yang
@@ -3237,6 +3266,41 @@ pub mod embed_win {
             m.settled_since = None;
         }
     }
+    /// Relayout frame ribbon (v0.3.19-4, eskalasi watchdog
+    /// sekali per transisi visible): COM sehat tapi host
+    /// MsoCommandBar h=0 = layout docking Office kolaps,
+    /// bukan state ribbon. SetWindowPos rect yang SAMA +
+    /// SWP_FRAMECHANGED memaksa WM_NCCALCSIZE/layout ulang
+    /// dari frame native tanpa mengubah geometri pane,
+    /// tanpa SW_HIDE, tanpa rebut fokus. Serializer sama
+    /// dengan glue. Return health sesudah relayout.
+    pub fn ribbon_relayout(raw: isize) -> (super::RibbonHealth, Option<(i32, i32, bool)>) {
+        let _serializer = lock_serializer();
+        if alive(raw) && is_visible(raw) && !is_hung(raw) {
+            if let Some(r) = window_rect(hwnd(raw)) {
+                // Koordinat SetWindowPos child = client
+                // parent; top-level = layar. Rect layar
+                // dikonversi hanya untuk child.
+                let (mut x, mut y) = (r.left, r.top);
+                if is_child_embedded(raw) {
+                    let parent = get_long(raw, GWLP_HWNDPARENT);
+                    let mut origin = POINT { x: 0, y: 0 };
+                    if unsafe { ClientToScreen(hwnd(parent), &mut origin) }.as_bool() {
+                        x -= origin.x;
+                        y -= origin.y;
+                    }
+                }
+                unsafe {
+                    let _ = SetWindowPos(
+                        hwnd(raw), None, x, y,
+                        (r.right - r.left).max(1), (r.bottom - r.top).max(1),
+                        SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED,
+                    );
+                }
+            }
+        }
+        ribbon_health_of(raw)
+    }
     pub fn is_detached(raw: isize) -> bool {
         super::lock_recover(glue_memory())
             .get(&raw).map(|m| m.detached).unwrap_or(false)
@@ -4486,14 +4550,22 @@ mod tests {
         assert_ne!(child & WS_CHILD_BIT, 0);
         assert_ne!(child & WS_CLIPSIBLINGS_BIT, 0);
         assert_ne!(child & WS_VISIBLE_BIT, 0, "move-hide butuh tetap visible");
-        for bit in [WS_POPUP_BIT, WS_MINIMIZEBOX_BIT, WS_MAXIMIZEBOX_BIT,
-                    WS_THICKFRAME_BIT, WS_MAXIMIZE_BIT, WS_MINIMIZE_BIT] {
-            assert_eq!(child & bit, 0, "frame top-level dicabut {bit:#x}");
+        for bit in [WS_POPUP_BIT, WS_MAXIMIZE_BIT, WS_MINIMIZE_BIT] {
+            assert_eq!(child & bit, 0, "popup/state dicabut {bit:#x}");
         }
-        // Skenario kolaps A: caption+sysmenu WAJIB utuh di
-        // child (QAT/tab ribbon Office di strip caption).
-        assert_ne!(child & WS_CAPTION_BIT, 0, "caption dipertahankan di child");
-        assert_ne!(child & WS_SYSMENU_BIT, 0, "sysmenu/QAT dipertahankan di child");
+        // v0.3.19-4: frame native UTUH di child — caption,
+        // sysmenu, thickframe, min/max box dipertahankan
+        // (deviasi frame = keluarga kolaps ribbon A).
+        for bit in [WS_CAPTION_BIT, WS_SYSMENU_BIT, WS_THICKFRAME_BIT,
+                    WS_MINIMIZEBOX_BIT, WS_MAXIMIZEBOX_BIT] {
+            assert_ne!(child & bit, 0, "frame native utuh {bit:#x}");
+        }
+        // Eskalasi watchdog: stopped -> relayout sekali ->
+        // menyerah; tidak stopped = jalur biasa.
+        assert_eq!(watchdog_escalation(false, false), WatchdogEscalation::Normal);
+        assert_eq!(watchdog_escalation(false, true), WatchdogEscalation::Normal);
+        assert_eq!(watchdog_escalation(true, false), WatchdogEscalation::RelayoutFrame);
+        assert_eq!(watchdog_escalation(true, true), WatchdogEscalation::GiveUp);
         // Caption yang sudah ter-strip versi lama dipulihkan.
         let stripped = excel & !(WS_CAPTION_BIT | WS_SYSMENU_BIT);
         assert_ne!(child_embed_style(stripped) & WS_CAPTION_BIT, 0,

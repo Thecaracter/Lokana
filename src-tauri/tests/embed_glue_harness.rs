@@ -784,10 +784,10 @@ fn embed_glue_harness_windows() {
     println!("HARNESS post-glue style={st:#x} exstyle={ex:#x}");
     assert_ne!(st & WS_CHILD.0, 0, "child-embed: WS_CHILD terpasang");
     assert_ne!(st & WS_CAPTION.0, 0, "child-embed: caption+QAT dipertahankan (skenario A)");
-    assert_eq!(st & WS_THICKFRAME.0, 0, "child-embed: thickframe dicabut");
+    assert_ne!(st & WS_THICKFRAME.0, 0, "child-embed v0.3.19-4: thickframe native utuh");
     assert_eq!(st & WS_POPUP.0, 0, "child-embed: popup dicabut");
-    assert_eq!(st & WS_MAXIMIZEBOX.0, 0, "child-embed: maxbox dicabut");
-    assert_eq!(st & WS_MINIMIZEBOX.0, 0, "child-embed: minbox dicabut");
+    assert_ne!(st & WS_MAXIMIZEBOX.0, 0, "child-embed v0.3.19-4: maxbox native utuh");
+    assert_ne!(st & WS_MINIMIZEBOX.0, 0, "child-embed v0.3.19-4: minbox native utuh");
     assert!(diag.contains("mode=child-embed")
         && diag.contains(&format!("ownerAktual={}", owner.0 as isize)),
         "child-embed parent=Lokana:\n{diag}");
@@ -1350,9 +1350,9 @@ fn embed_glue_harness_windows() {
     assert_eq!(st & WS_POPUP.0, 0, "child-embed: WS_POPUP dicabut");
     assert_ne!(st & WS_CHILD.0, 0, "child-embed: WS_CHILD terpasang");
     assert_ne!(st & WS_CAPTION.0, 0, "child-embed: caption+QAT dipertahankan (skenario A)");
-    assert_eq!(st & WS_THICKFRAME.0, 0, "child-embed: thickframe dicabut");
-    assert_eq!(st & WS_MAXIMIZEBOX.0, 0, "child-embed: maxbox dicabut");
-    assert_eq!(st & WS_MINIMIZEBOX.0, 0, "child-embed: minbox dicabut");
+    assert_ne!(st & WS_THICKFRAME.0, 0, "child-embed v0.3.19-4: thickframe native utuh");
+    assert_ne!(st & WS_MAXIMIZEBOX.0, 0, "child-embed v0.3.19-4: maxbox native utuh");
+    assert_ne!(st & WS_MINIMIZEBOX.0, 0, "child-embed v0.3.19-4: minbox native utuh");
     assert!(popup_diag.contains("popup=0"), "diag popup=0:\n{popup_diag}");
     assert!(popup_diag.contains("mode=child-embed"),
         "mode child-embed:\n{popup_diag}");

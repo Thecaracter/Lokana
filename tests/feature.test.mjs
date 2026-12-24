@@ -117,9 +117,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.19-3");
-assert.equal(tauriConf.version, "0.3.19-3");
-assert.ok(cargoToml.includes('version = "0.3.19-3"'));
+assert.equal(pkg.version, "0.3.19-4");
+assert.equal(tauriConf.version, "0.3.19-4");
+assert.ok(cargoToml.includes('version = "0.3.19-4"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -829,7 +829,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && glueRs.includes("watchdog_stop_resets_on_hide_then_visible"),
     "unit kunci watchdog stop reset hide->visible");
   assert.ok(wsRs.includes("watchdog_tick_decision(")
-    && wsRs.includes("WatchdogTick::Hidden | WatchdogTick::Stopped"),
+    && wsRs.includes("WatchdogTick::Hidden => return") && wsRs.includes("WatchdogTick::Stopped => {"),
     "tick memakai keputusan murni, hide sebelum stopped");
   assert.ok(!wsN2.includes("if RIBBON_STOPPED.load(Ordering::SeqCst) {\n        return;\n    }\n    if !visible"),
     "urutan lama STOPPED-sebelum-!visible sudah hilang");
@@ -2211,7 +2211,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // fail-fast dialog modal. Tanpa bump versi.
 {
   const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkg.version, "0.3.19-3", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkg.version, "0.3.19-4", "penomoran kecil, tengah tetap 3");
   // 1 Stage marker LOKANA_COM_STAGE + label operasi di
   // Detail teknis timeout, stderr tail tidak dibuang.
   assert.ok(wsRs.includes('"LOKANA_COM_STAGE"')
@@ -2320,7 +2320,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // Tanpa bump versi.
 {
   const pkgJ = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkgJ.version, "0.3.19-3", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkgJ.version, "0.3.19-4", "penomoran kecil, tengah tetap 3");
   // 1 Judul: subjek Excel eksplisit, bukan "Belum muncul" saja.
   assert.ok(html.includes("<strong>Excel belum muncul di dalam Lokana.</strong>"),
     "judul banner Excel belum muncul");
@@ -2432,4 +2432,23 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(!js.includes("buang duplikat persis") && js.includes("svcTag"),
     "akun tidak dihapus senyap, ikon Muse diberi tag nama");
   console.log("v0.3.19-2 blank/yatim/dobel tests OK");
+}
+
+// --- v0.3.19-4 screenshot: ribbon hilang lagi, strip kosong ---
+{
+  const glue = readFileSync("src-tauri/src/embed_glue.rs", "utf8");
+  const ws = readFileSync("src-tauri/src/workspace.rs", "utf8");
+  assert.ok(glue.includes("| WS_CAPTION_BIT | WS_SYSMENU_BIT | WS_THICKFRAME_BIT)")
+    && !glue.includes("WS_MINIMIZEBOX_BIT | WS_MAXIMIZEBOX_BIT\n            | WS_THICKFRAME_BIT"),
+    "frame native Excel utuh di child (thickframe/min-max box tidak dicabut)");
+  assert.ok(glue.includes("pub fn watchdog_escalation(")
+    && glue.includes("WatchdogEscalation::RelayoutFrame")
+    && glue.includes("pub fn ribbon_relayout(")
+    && glue.includes("SWP_FRAMECHANGED"),
+    "eskalasi watchdog relayout frame sekali per transisi");
+  assert.ok(ws.includes("RIBBON_RELAYOUT_DONE")
+    && ws.includes("relayoutFrame=1")
+    && ws.includes("budget COM segar satu putaran"),
+    "watchdog tidak menyerah permanen sesudah COM sehat host 0");
+  console.log("v0.3.19-4 ribbon frame/relayout tests OK");
 }
