@@ -1,6 +1,6 @@
 {
   "name": "lokana",
-  "version": "0.3.19-2",
+  "version": "0.3.19-3",
   "private": true,
   "description": "Lokana - ruang kerja admin: WA pelanggan + Excel asli + AI yang minta izin dulu.",
   "scripts": {

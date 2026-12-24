@@ -4693,7 +4693,7 @@ fn muse_login_bounds(r: &MuseLoginRect) -> (LogicalPosition<f64>, LogicalSize<f6
     // Panel drag minimum 260px: badan login ~232px, jadi floor
     // lama 320px meluber keluar panel. Floor 200x320 saja.
     (LogicalPosition::new(r.x.max(0.0), r.y.max(0.0)),
-     LogicalSize::new(r.w.max(200.0), r.h.max(320.0)))
+     LogicalSize::new(r.w.max(50.0), r.h.max(50.0)))
 }
 /// True bila URL adalah halaman auth/login (alur masuk Meta).
 fn muse_login_is_auth_url(url: &tauri::Url) -> bool {
@@ -5305,6 +5305,7 @@ fn split_set_picking(app: tauri::AppHandle, state: State<'_, AppState>, picking:
 /// Both webviews already exist, so this is a pure relayout.
 #[tauri::command]
 fn split_swap(app: tauri::AppHandle, state: State<'_, AppState>) {
+    *state.services_parked.lock().unwrap() = false;
     let active = state.active.lock().unwrap().clone();
     let companion = state.companion.lock().unwrap().clone();
     if let (Some(a), Some(c)) = (active, companion) {

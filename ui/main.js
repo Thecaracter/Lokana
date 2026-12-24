@@ -201,11 +201,8 @@ function scheduleConfigSave() {
 }
 
 let services = store.load();
-// v0.3.19-2: buang duplikat persis (host+nama sama) yang membuat
-// ikon Muse tampil dobel; akun Muse berbeda nama tetap dipertahankan.
-{ const seen=new Set(); const before=services.length;
-  services=services.filter(x=>{const k=(x.url||"").replace(/^https?:\/\//,"").split("/")[0].toLowerCase()+"|"+String(x.name||"").trim().toLowerCase(); if(seen.has(k))return false; seen.add(k); return true;});
-  if(services.length!==before) store.save(services); }
+// v0.3.19-3: akun bernama sama TIDAK dihapus senyap (veto Ima);
+// ikon Muse dibedakan tag nama di render().
 if (healDuplicateIds(services) > 0) store.save(services);
 // Unread counts per service id, reported by Rust from page titles
 // ("(3) WhatsApp"). Only alive webviews report; Rust sends 0 when a
@@ -8164,6 +8161,7 @@ async function museLoginShow() {
   try {
     const msg = await invoke("open_muse_login", { rect: museLoginRect() });
     if (gen !== museLoginGen || agentPanel.hidden) { invoke("close_muse_login").catch(() => {}); return; }
+    setTimeout(() => { if (gen === museLoginGen && museLoginOpen && !agentPanel.hidden) invoke("muse_login_resize", { rect: museLoginRect() }).catch(() => {}); }, 230);
     if (dst) dst.textContent = msg || "Login langsung ke Meta di panel ini; setelah berhasil panel ini jadi chat Muse.";
     if (st) st.textContent = museLoggedIn ? "Chat Muse terbuka di panel kanan." : "Login Muse terbuka di panel kanan.";
     xlEmbedSync(false);
@@ -10608,10 +10606,5 @@ try {
   // lama (260-640) membuat panel menimpa layanan yang hanya
   // menyusut 380px. Kunci 380, hapus simpanan lama, sembunyikan handle.
   try{ localStorage.removeItem("lokana.agentW"); }catch(_){}
-  panel.style.width=""; handle.hidden=true; return;
-  let drag=null;
-  handle.addEventListener("pointerdown",e=>{drag={x:e.clientX,w:panel.getBoundingClientRect().width};handle.setPointerCapture(e.pointerId);e.preventDefault();});
-  handle.addEventListener("pointermove",e=>{if(!drag)return;panel.style.width=xlPanelClamp(drag.w-(e.clientX-drag.x))+"px";if(typeof xlEmbedDragSync==="function")xlEmbedDragSync();});
-  handle.addEventListener("pointerup",()=>{if(!drag)return;drag=null;try{localStorage.setItem("lokana.agentW",String(Math.round(panel.getBoundingClientRect().width)));}catch(_){} if(typeof xlEmbedSync==="function")xlEmbedSync(false);});
-  window.addEventListener("resize",()=>{const w=panel.getBoundingClientRect().width;if(w>xlPanelMaxW())panel.style.width=xlPanelClamp(w)+"px";if(typeof xlEmbedSync==="function")xlEmbedSync(false);});
+  panel.style.width=""; handle.hidden=true;
 })();
