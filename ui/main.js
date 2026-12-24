@@ -201,6 +201,11 @@ function scheduleConfigSave() {
 }
 
 let services = store.load();
+// v0.3.19-2: buang duplikat persis (host+nama sama) yang membuat
+// ikon Muse tampil dobel; akun Muse berbeda nama tetap dipertahankan.
+{ const seen=new Set(); const before=services.length;
+  services=services.filter(x=>{const k=(x.url||"").replace(/^https?:\/\//,"").split("/")[0].toLowerCase()+"|"+String(x.name||"").trim().toLowerCase(); if(seen.has(k))return false; seen.add(k); return true;});
+  if(services.length!==before) store.save(services); }
 if (healDuplicateIds(services) > 0) store.save(services);
 // Unread counts per service id, reported by Rust from page titles
 // ("(3) WhatsApp"). Only alive webviews report; Rust sends 0 when a
@@ -1951,6 +1956,11 @@ function render() {
     if (pinned.has(s.id)) {
       const p = document.createElement("span"); p.className = "pin"; b.appendChild(p);
     }
+    if (!showNames && hostOf(s.url) === "muse.ai" && services.filter(x => hostOf(x.url) === "muse.ai").length > 1) {
+      const tag = document.createElement("span"); tag.className = "svcTag";
+      tag.textContent = String(s.name || "Muse").trim().split(/\s+/)[0].slice(0, 7);
+      b.appendChild(tag);
+    }
     if (showNames) {
       const nm = document.createElement("span");
       nm.className = "svcName";
@@ -2185,6 +2195,8 @@ function noteRecentUse(id) {
 // the user has already moved on to (the visible half of the
 // lifecycle race the Rust mutex now prevents at the source).
 let switchSeq = 0;
+function showServiceLoading(name){const n=el("serviceLoading");if(!n)return;n.querySelector("strong").textContent="Membuka "+name+"…";n.hidden=false;}
+function hideServiceLoading(){const n=el("serviceLoading");if(n)n.hidden=true;}
 
 // Keep the active tile visible in the rail (v0.17.3): switching
 // from the keyboard, the palette or a group to a service below
@@ -2209,8 +2221,8 @@ async function switchTo(s) {
   // as it always did; downloads over the pin collapse back to
   // the pinned notifications; the pinned panel itself stays
   // put across switches, Ctrl+Tab included.
-  if (drawerState === "inbox" || drawerState === "downloads") await closeDrawer();
-  else if (drawerState === "downloadsOverPin") await showDrawer("inboxPinned", { noAnim: true });
+  if (drawerState === "inbox" || drawerState === "downloads" || drawerState === "muse") await closeDrawer();
+  else if (drawerState === "downloadsOverPin" || drawerState === "museOverPin") await showDrawer("inboxPinned", { noAnim: true });
   // Split view: "switching" to the service that is currently
   // the companion swaps the two panes instead of switching —
   // the companion becomes the main service and the main becomes
@@ -2248,6 +2260,7 @@ async function switchTo(s) {
   noteRecentUse(s.id);
   el("activeName").textContent = s.name;
   el("welcome").style.display = "none";
+  showServiceLoading(s.name);
   let openedOk = false;
   try {
     // Push the zoom first: Rust stores it and applies it
@@ -2269,7 +2282,9 @@ async function switchTo(s) {
     el("ramNote").classList.remove("error");
     console.log("Sodium alive webviews:", alive);
     openedOk = true;
+    hideServiceLoading();
   } catch (err) {
+    hideServiceLoading();
     if (mySwitch === switchSeq) {
       el("welcome").style.display = "";
       el("ramNote").textContent = "Gagal membuka " + s.name + ": " + err;
@@ -8123,6 +8138,7 @@ function paintMuseLogin() {
 // dan mengirim event muse-login-done: panel login otomatis
 // tertutup + status refresh. Password tidak dibaca/disimpan.
 let museLoginOpen = false;
+let museLoginGen = 0;
 let museLoggedIn = localStorage.getItem("lokana.museLoggedIn") === "1";
 function paintMuseLoginBtn() {
   const b = el("museLoginBtn");
@@ -8133,6 +8149,7 @@ function museLoginRect() {
   return { x: r.left, y: r.top, w: r.width, h: r.height };
 }
 async function museLoginShow() {
+  const gen = ++museLoginGen;
   const st = el("museLoginStatus");
   const dst = el("museLoginDialogStatus");
   if (agentPanel.hidden) await openAgentDrawer();
@@ -8142,9 +8159,11 @@ async function museLoginShow() {
   el("museLoginPanelRow").hidden = false;
   museLoginOpen = true; window.__museLoginOpen = true;
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  if (gen !== museLoginGen || agentPanel.hidden) return; // panel ditutup saat menunggu: jangan lahirkan webview yatim
   if (dst) dst.textContent = "Membuka login Muse di panel ini…";
   try {
     const msg = await invoke("open_muse_login", { rect: museLoginRect() });
+    if (gen !== museLoginGen || agentPanel.hidden) { invoke("close_muse_login").catch(() => {}); return; }
     if (dst) dst.textContent = msg || "Login langsung ke Meta di panel ini; setelah berhasil panel ini jadi chat Muse.";
     if (st) st.textContent = museLoggedIn ? "Chat Muse terbuka di panel kanan." : "Login Muse terbuka di panel kanan.";
     xlEmbedSync(false);
@@ -8157,7 +8176,8 @@ async function museLoginShow() {
   }
 }
 async function museLoginHide(auto) {
-  if (!museLoginOpen) return;
+  museLoginGen++;
+  if (!museLoginOpen) { invoke("close_muse_login").catch(() => {}); return; }
   museLoginOpen = false; window.__museLoginOpen = false;
   try { await invoke("close_muse_login"); } catch (_) {}
   el("museLoginBody").hidden = true;
@@ -10584,7 +10604,11 @@ try {
   // silently shrank the panel on next launch.
   const xlPanelMaxW=()=>Math.min(640,Math.max(260,window.innerWidth-220));
   const xlPanelClamp=w=>Math.max(260,Math.min(xlPanelMaxW(),w));
-  try{ const w=Number(localStorage.getItem("lokana.agentW")); if(w>=260) panel.style.width=xlPanelClamp(w)+"px"; }catch(_){}
+  // v0.3.19-2: satu lebar panel 380px di CSS+JS+Rust. Drag bebas
+  // lama (260-640) membuat panel menimpa layanan yang hanya
+  // menyusut 380px. Kunci 380, hapus simpanan lama, sembunyikan handle.
+  try{ localStorage.removeItem("lokana.agentW"); }catch(_){}
+  panel.style.width=""; handle.hidden=true; return;
   let drag=null;
   handle.addEventListener("pointerdown",e=>{drag={x:e.clientX,w:panel.getBoundingClientRect().width};handle.setPointerCapture(e.pointerId);e.preventDefault();});
   handle.addEventListener("pointermove",e=>{if(!drag)return;panel.style.width=xlPanelClamp(drag.w-(e.clientX-drag.x))+"px";if(typeof xlEmbedDragSync==="function")xlEmbedDragSync();});

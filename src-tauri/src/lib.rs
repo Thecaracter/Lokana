@@ -4306,6 +4306,11 @@ async fn switch_service(
     // split companion in its pane, and parks the rest off-screen
     // (not hidden — see park_webview) so their pages keep running
     // unthrottled.
+    // v0.3.19-2: pindah ke layanan = pane harus tampil. Parkir
+    // modal/Excel (services_parked) yang tertinggal membuat WA
+    // aktif tapi blank off-screen; bersihkan di sini sebagai
+    // sumber kebenaran terakhir, apa pun jalur UI-nya.
+    *state.services_parked.lock().unwrap() = false;
     *state.active.lock().unwrap() = Some(label.clone());
     touch_last_used(&state, &label);
     if let Some(wv) = app.get_webview(&label) {
@@ -4494,6 +4499,7 @@ fn set_services_visible(app: tauri::AppHandle, state: State<'_, AppState>, visib
 fn set_services_parked(app: tauri::AppHandle, state: State<'_, AppState>, parked: bool) {
     *state.services_parked.lock().unwrap() = parked;
     if parked {
+        if let Some(wv) = app.get_webview(MUSE_LOGIN_LABEL) { let _ = wv.hide(); }
         if let Some(wv) = app.get_webview(POPUP_LABEL) {
             let _ = wv.hide();
         }
@@ -4680,6 +4686,7 @@ async fn open_link_popup(
 /// "main"); password tidak dibaca/disimpan, login resmi langsung
 /// ke Meta, tanpa bypass.
 const MUSE_LOGIN_LABEL: &str = "muse-login";
+static MUSE_LOGIN_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 #[derive(serde::Deserialize)]
 struct MuseLoginRect { x: f64, y: f64, w: f64, h: f64 }
 fn muse_login_bounds(r: &MuseLoginRect) -> (LogicalPosition<f64>, LogicalSize<f64>) {
@@ -4719,6 +4726,7 @@ async fn open_muse_login(
         .ok_or("Jendela utama Lokana tidak ditemukan.")?;
     let url = tauri::Url::parse("https://muse.ai/").map_err(|e| e.to_string())?;
     let (pos, size) = muse_login_bounds(&rect);
+    MUSE_LOGIN_OPEN.store(true, std::sync::atomic::Ordering::SeqCst);
     if let Some(wv) = app.get_webview(MUSE_LOGIN_LABEL) {
         let _ = wv.navigate(url);
         set_bounds_logical(&wv, pos, size);
@@ -4762,6 +4770,8 @@ async fn open_muse_login(
 }
 #[tauri::command]
 fn muse_login_resize(app: tauri::AppHandle, rect: MuseLoginRect) {
+    // Resize basi tidak boleh menghidupkan webview yang sudah ditutup.
+    if !MUSE_LOGIN_OPEN.load(std::sync::atomic::Ordering::SeqCst) { return; }
     if let Some(wv) = app.get_webview(MUSE_LOGIN_LABEL) {
         let (pos, size) = muse_login_bounds(&rect);
         set_bounds_logical(&wv, pos, size);
@@ -4770,6 +4780,7 @@ fn muse_login_resize(app: tauri::AppHandle, rect: MuseLoginRect) {
 }
 #[tauri::command]
 fn close_muse_login(app: tauri::AppHandle) {
+    MUSE_LOGIN_OPEN.store(false, std::sync::atomic::Ordering::SeqCst);
     if let Some(wv) = app.get_webview(MUSE_LOGIN_LABEL) {
         let _ = wv.close();
     }

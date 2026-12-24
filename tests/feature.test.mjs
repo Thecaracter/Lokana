@@ -117,9 +117,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.19-1");
-assert.equal(tauriConf.version, "0.3.19-1");
-assert.ok(cargoToml.includes('version = "0.3.19-1"'));
+assert.equal(pkg.version, "0.3.19-2");
+assert.equal(tauriConf.version, "0.3.19-2");
+assert.ok(cargoToml.includes('version = "0.3.19-2"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -2211,7 +2211,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // fail-fast dialog modal. Tanpa bump versi.
 {
   const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkg.version, "0.3.19-1", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkg.version, "0.3.19-2", "penomoran kecil, tengah tetap 3");
   // 1 Stage marker LOKANA_COM_STAGE + label operasi di
   // Detail teknis timeout, stderr tail tidak dibuang.
   assert.ok(wsRs.includes('"LOKANA_COM_STAGE"')
@@ -2320,7 +2320,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // Tanpa bump versi.
 {
   const pkgJ = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkgJ.version, "0.3.19-1", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkgJ.version, "0.3.19-2", "penomoran kecil, tengah tetap 3");
   // 1 Judul: subjek Excel eksplisit, bukan "Belum muncul" saja.
   assert.ok(html.includes("<strong>Excel belum muncul di dalam Lokana.</strong>"),
     "judul banner Excel belum muncul");
@@ -2410,4 +2410,26 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   for (let i = 0; i < 20; i++) for (const id of ["wa","gmail","yt","li"]) sw(id);
   assert.equal(creates, 4, "switch berulang dalam cache tidak recreate");
   console.log("switch cache tests OK");
+}
+
+// --- v0.3.19-2 screenshot: WA blank, panel Muse yatim, ikon dobel ---
+{
+  const lib = readFileSync("src-tauri/src/lib.rs", "utf8");
+  const css = readFileSync("ui/style.css", "utf8");
+  const html = readFileSync("ui/index.html", "utf8");
+  assert.ok(lib.includes("*state.services_parked.lock().unwrap() = false;"),
+    "switch_service membersihkan parkir modal/Excel (WA aktif tidak blank)");
+  assert.ok(js.includes('drawerState === "muse") await closeDrawer()'),
+    "pindah layanan menutup drawer Muse sementara");
+  assert.ok(js.includes("museLoginGen") && js.includes("jangan lahirkan webview yatim"),
+    "race buka/tutup panel Muse tidak meninggalkan webview yatim");
+  assert.ok(lib.includes("MUSE_LOGIN_OPEN") && lib.includes("Resize basi tidak boleh menghidupkan"),
+    "resize basi tidak menghidupkan webview Muse tertutup");
+  assert.ok(css.includes("#agentPanel{width:min(380px") && js.includes('localStorage.removeItem("lokana.agentW")'),
+    "satu lebar panel 380px CSS+JS+Rust, drag bebas dimatikan");
+  assert.ok(html.includes('id="serviceLoading"') && js.includes("showServiceLoading"),
+    "area layanan menampilkan status memuat, bukan blank polos");
+  assert.ok(js.includes("buang duplikat persis") && js.includes("svcTag"),
+    "duplikat persis dibuang, akun Muse berbeda diberi tag nama");
+  console.log("v0.3.19-2 blank/yatim/dobel tests OK");
 }

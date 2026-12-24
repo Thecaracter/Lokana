@@ -1737,3 +1737,14 @@ body.excelOpen.xlHideSidebar.xlPeekSidebar #sidebar{box-shadow:none}
   .svc:hover,.svc:active,#addBtn:hover,#parkedBtn:hover,
   #lockBtn:hover,#settingsBtn:hover{transform:none}
 }
+
+/* v0.3.19-2: area layanan tidak blank polos + tag nama akun Muse */
+#serviceLoading{position:fixed;left:76px;right:0;top:44px;bottom:0;display:flex;flex-direction:column;gap:8px;align-items:center;justify-content:center;color:#F8FAFC;background:radial-gradient(720px 420px at 82% 8%,rgba(56,189,248,.16),transparent 62%),#0B1020;z-index:5;text-align:center}
+#serviceLoading[hidden]{display:none}
+#serviceLoading strong{font-size:20px}
+#serviceLoading span{color:#94A3B8;font-size:13px}
+body.drawerOccupied #serviceLoading{right:min(380px,calc(100vw - 108px))}
+.svcTag{position:absolute;left:50%;transform:translateX(-50%);bottom:2px;max-width:58px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:8.5px;font-weight:800;line-height:1;padding:2px 5px;border-radius:999px;background:rgba(11,16,32,.82);color:#F8FAFC;pointer-events:none}
+#agentPanel{width:min(380px,calc(100vw - 108px))!important}
+.agentResize{display:none!important}
+.museLoginBody{margin:0;border:0;border-radius:0}
