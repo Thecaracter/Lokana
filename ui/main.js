@@ -1745,7 +1745,7 @@ function processIconFile(file) {
 // showed for brand services). Uploaded images always win: render()
 // handles them before calling this.
 function glyphSvg(key, px, col) {
-  return '<svg viewBox="0 0 24 24" width="' + px + '" height="' + px + '" fill="none" stroke="' + col + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + GLYPHS[key] + "</svg>";
+  return '<svg viewBox="0 0 24 24" width="' + px + '" height="' + px + '" fill="none" stroke="' + col + '" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + GLYPHS[key] + "</svg>";
 }
 
 // CSS filter for an uploaded icon image with a hue shift (0 = none).
@@ -6126,9 +6126,14 @@ el("permSave").addEventListener("click", async () => {
 // Update source: Lokana releases only. Flexible in-app update so
 // users do not reinstall manually: check -> download setup.exe ->
 // SHA-256 verify -> session gate -> re-hash at install click.
-const UPDATE_SOURCE_URL = "https://api.github.com/repos/Thecaracter/Lokana/releases/latest";
-function getUpdateSource() { return "lokana"; }
-function updateSourceUrl() { return UPDATE_SOURCE_URL; }
+// Kanal update terpisah: stabil hanya melihat rilis stabil
+// (releases/latest mengecualikan prerelease), build beta hanya
+// melihat prerelease beta. Beta tidak pernah mengganggu stabil.
+const UPDATE_STABLE_URL = "https://api.github.com/repos/Thecaracter/Lokana/releases/latest";
+const UPDATE_BETA_URL = "https://api.github.com/repos/Thecaracter/Lokana/releases?per_page=30";
+function isBetaBuild() { return /-beta\./.test(String(appVer || "")); }
+function getUpdateSource() { return isBetaBuild() ? "lokana-beta" : "lokana"; }
+function updateSourceUrl() { return isBetaBuild() ? UPDATE_BETA_URL : UPDATE_STABLE_URL; }
 let appVer = "";
 let updateAssetUrl = "";
 let updateReleaseUrl = ""; // S26: the release page, for "Buka di browser"
@@ -6226,13 +6231,30 @@ function refreshUpdateDot() {
   el("updateDot").hidden = !pendingLatest;
 }
 function versionNewer(latest, current) {
-  // Prerelease suffixes are stripped before the numeric compare,
-  // so a prerelease tag reads as its base version while a higher
-  // base still counts as newer.
-  const a = String(latest).split("-")[0].split(".").map(n => parseInt(n, 10) || 0);
-  const b = String(current).split("-")[0].split(".").map(n => parseInt(n, 10) || 0);
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+  // Semver prerelease: 0.3.19-beta.2 > 0.3.19-beta.1, dan
+  // 0.3.19 stabil > semua 0.3.19-beta.*, tapi beta basis lebih
+  // tinggi tetap lebih baru dari stabil lama.
+  const parse = v => {
+    const s = String(v).replace(/^v/, "");
+    const [base, pre = ""] = s.split("-", 2);
+    return { base: base.split(".").map(n => parseInt(n, 10) || 0),
+             pre: pre ? pre.split(".") : null };
+  };
+  const a = parse(latest), b = parse(current);
+  for (let i = 0; i < Math.max(a.base.length, b.base.length); i++) {
+    if ((a.base[i] || 0) !== (b.base[i] || 0)) return (a.base[i] || 0) > (b.base[i] || 0);
+  }
+  if (!a.pre && b.pre) return true;
+  if (a.pre && !b.pre) return false;
+  if (!a.pre && !b.pre) return false;
+  for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i++) {
+    const x = a.pre[i], y = b.pre[i];
+    if (x === undefined) return false;
+    if (y === undefined) return true;
+    const xn = /^\d+$/.test(x), yn = /^\d+$/.test(y);
+    if (xn && yn && Number(x) !== Number(y)) return Number(x) > Number(y);
+    if (xn !== yn) return !xn;
+    if (!xn && x !== y) return x > y;
   }
   return false;
 }
@@ -6248,7 +6270,16 @@ async function checkUpdate(manual) {
       headers: { "Accept": "application/vnd.github+json" },
     });
     if (!res.ok) throw new Error("http " + res.status);
-    const rel = await res.json();
+    const payload = await res.json();
+    let rel = payload;
+    if (isBetaBuild()) {
+      const betas = (Array.isArray(payload) ? payload : [])
+        .filter(r => r && r.prerelease && /-beta\./.test(String(r.tag_name || "")));
+      const want = rustInfo && rustInfo.version ? "v" + rustInfo.version : "";
+      rel = betas.find(r => r.tag_name === want)
+        || betas.sort((x, y) => versionNewer(x.tag_name, y.tag_name) ? -1 : 1)[0];
+      if (!rel) throw new Error("no beta release");
+    }
     // The fetch succeeded: only now is the check schedule consumed.
     // A failed check (offline at startup, say) must not burn the
     // day's slot the way the pre-v0.8.0 code did.
@@ -10150,11 +10181,13 @@ async function xlEmbedOpen(manual) {
     if (appLocked || !excelMainOpen || xlEmbedModalOpen() || linkPopupOpen) await xlEmbedHideNow();
     if (window.__xlEmbedded) el("xlEmbedError").hidden = true;
     excelPanel.classList.toggle("xlEmbedded", window.__xlEmbedded);
-    el("xlEmbedStatus").textContent = xlSplitError(st.detail).lay;
+    const stParts = xlSplitError(st.detail);
+    el("xlEmbedStatus").textContent = stParts.lay;
+    if (stParts.detail) xlState.lastErrorDetail = stParts.detail;
       xlEmbedSync(false);
     xlEmbedDiagRefresh();
     xlTabsRefresh();
-    if (manual) showToast(xlSplitError(st.detail).lay);
+    if (manual) showToast(stParts.lay);
   } catch (e) {
     // Blocker 1: tab lama sudah di-rollback backend —
     // pulihkan UI dari state nyata dulu, baru tampilkan
@@ -10168,13 +10201,14 @@ async function xlEmbedOpen(manual) {
       if (!recovered || !recovered.tabs.length) host.hidden = true;
     }
     const errParts = xlSplitError(e);
+    xlState.lastError = errParts.lay; xlState.lastErrorDetail = errParts.detail; xlDiag();
     el("xlEmbedErrorText").textContent = errParts.lay;
     el("xlEmbedErrorDetail").textContent = errParts.detail;
     el("xlEmbedErrorDetail").hidden = true;
     el("xlEmbedDetailBtn").hidden = !errParts.detail;
     el("xlEmbedDetailBtn").setAttribute("aria-expanded", "false");
     el("xlEmbedError").hidden = false;
-    showToast("Excel tidak bisa ditempel. Alasan dan tombol coba lagi tampil di atas tabel.");
+    showToast("Excel belum muncul di dalam Lokana. Alasan dan tombol Coba lagi ada di panel Excel.");
   } finally {
     xlEmbedBusy = false;
     xlPaintButtons();
@@ -10319,7 +10353,7 @@ async function xlTabCloseNow(tab, save) {
       excelPanel.classList.toggle("xlEmbedded", window.__xlEmbedded);
       xlEmbedSync(false);
     }
-    if (st.detail) showToast(xlSplitError(st.detail).lay);
+    if (st.detail) { const dParts = xlSplitError(st.detail); if (dParts.detail) { xlState.lastErrorDetail = dParts.detail; xlDiag(); } showToast(dParts.lay); }
     xlEmbedDiagRefresh();
   } catch (e) { xlErr(e); await xlTabsRecoverUi(); }
   xlPaintButtons();

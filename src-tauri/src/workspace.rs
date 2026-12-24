@@ -1177,6 +1177,7 @@ pub fn xl_open_external(app: AppHandle, id: String, rel: String) -> Result<Strin
 /// instance-nya memang harus tetap hidup tertempel.
 const COM_FINALLY_PS: &str = r#"
 function Close-LokanaExcel($excel, $wb, $alerts0, $keepWb = $false, $keepInstance = $false) {
+  Set-LokanaComStage 'cleanup-finally'
   # Multi-workbook: $keepWb = workbook sudah terbuka sebelum
   # skrip ini (tab Lokana) — jangan ditutup. Quit HANYA bila
   # tidak ada workbook tersisa DAN instance dibuat skrip ini
@@ -1217,7 +1218,7 @@ pub async fn xl_excel_com_edit(
         xl_excel_com_edit_sync(app, id, rel, sheet, cell, value)
     })
     .await
-    .unwrap_or_else(|e| Err(format!("Thread COM Excel gagal: {e}")))
+    .unwrap_or_else(|e| Err(layperson_detail("Permintaan ke Excel gagal dijalankan. Coba lagi; bila tetap gagal, buka Detail teknis.", &format!("Thread COM Excel gagal: {e}"))))
 }
 fn xl_excel_com_edit_sync(
     app: AppHandle,
@@ -1272,18 +1273,33 @@ if ($attach -eq 'new') { $excel.Visible = $true }
   $markerHwnd = if ($attach -eq 'new') { [string]$excel.Hwnd } else { $env:LOKANA_XL_HWND }
   try { Set-Content -LiteralPath $env:LOKANA_COM_MARKER -Value ($markerHwnd + '|' + $(if ($alerts0) { '1' } else { '0' })) } catch {}
   $excel.DisplayAlerts = $false
+  Set-LokanaComStage 'sebelum-open'
   foreach ($cand in $excel.Workbooks) { try { if ($cand.FullName -ieq $env:LOKANA_XL_PATH) { $wb = $cand; $wbSudahTerbuka = $true; break } } catch {} }
-  if ($null -eq $wb) { $wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH, 0, $false, 5, '', '', $true) }
+  if ($null -eq $wb) {
+    Set-LokanaComStage 'workbooks-open'
+    $wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH, 0, $false, 5, '', '', $true)
+    Set-LokanaComStage 'sesudah-open'
+    # Marker |wb|baru HANYA workbook yang baru dibuka skrip
+    # ini: timeout sesudah ini boleh menutup/menampilkan
+    # window workbook ini saja. Workbook existing
+    # (wbSudahTerbuka) tidak mendapat marker |wb dan tidak
+    # disentuh cleanup timeout.
+    $wbWinHwndBaru = try { [int64]$wb.Windows.Item(1).Hwnd } catch { 0 }
+    if ($wbWinHwndBaru -ne 0) { try { Set-Content -LiteralPath $env:LOKANA_COM_MARKER -Value ([string]$wbWinHwndBaru + '|' + $(if ($alerts0) { '1' } else { '0' }) + '|wb|baru') } catch {} }
+  } else { Set-LokanaComStage 'workbook-sudah-terbuka' }
   if ($wb.ReadOnly) { throw "File terkunci/read-only (masih dibuka instance Excel lain): $($wb.FullName) attach=$attach wbSudahTerbuka=$wbSudahTerbuka. Tutup instance itu lalu coba lagi; edit dibatalkan, file tidak diubah." }
+  Set-LokanaComStage 'edit-cell'
   $ws = $wb.Worksheets.Item($env:LOKANA_XL_SHEET)
   $range = $ws.Range($env:LOKANA_XL_CELL)
   if ($env:LOKANA_XL_VALUE.StartsWith('=')) { $range.Formula = $env:LOKANA_XL_VALUE }
   else { $range.Value2 = $env:LOKANA_XL_VALUE }
+  Set-LokanaComStage 'simpan-workbook'
   $wb.Save()
 } finally { Close-LokanaExcel $excel $wb $alerts0 $wbSudahTerbuka ($attach -ne 'new') }
 "#
         );
         let envs = com_attach_envs(attach_hwnd, vec![
+            ("LOKANA_COM_OPERATION", "edit-cell".to_string()),
             ("LOKANA_XL_PATH", target_s),
             ("LOKANA_XL_SHEET", sheet.clone()),
             ("LOKANA_XL_CELL", cell_ref.clone()),
@@ -1455,6 +1471,19 @@ pub fn parse_com_marker(text: &str) -> (isize, Option<bool>) {
 /// didaftarkan sebagai tab file ini.
 #[allow(dead_code)]
 pub fn parse_com_marker_workbook(text: &str) -> Option<isize> {
+    parse_com_marker_workbook_origin(text).map(|(hwnd, _baru)| hwnd)
+}
+
+/// Marker workbook + asal-usulnya: field keempat "baru"
+/// hanya ditulis edit/action sesudah Workbooks.Open atas
+/// workbook yang BELUM terbuka sebelum skrip jalan
+/// (wbSudahTerbuka=false). Workbook existing yang dipakai
+/// ulang tidak pernah mendapat marker |wb dari edit/action,
+/// jadi timeout tidak mendaftarkan/menutup workbook user
+/// yang sudah terbuka. Marker open tab "hwnd|alerts0|wb"
+/// (tanpa "baru") tetap jalur registrasi tab seperti lama.
+#[allow(dead_code)]
+pub fn parse_com_marker_workbook_origin(text: &str) -> Option<(isize, bool)> {
     let mut parts = text.trim().split('|');
     let hwnd: isize = parts.next()
         .and_then(|v| v.trim().parse().ok())?;
@@ -1462,7 +1491,106 @@ pub fn parse_com_marker_workbook(text: &str) -> Option<isize> {
     if hwnd == 0 || parts.next().map(|v| v.trim()) != Some("wb") {
         return None;
     }
-    Some(hwnd)
+    Some((hwnd, parts.next().map(|v| v.trim()) == Some("baru")))
+}
+
+/// Label operasi/stage COM untuk Detail teknis: hanya
+/// [A-Za-z0-9:_-], maks 64 char. Nilai dari env/file stage
+/// temp tidak boleh menyuntikkan baris/token diag palsu.
+pub fn sanitize_com_label(raw: &str, fallback: &str) -> String {
+    let clean: String = raw
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':'))
+        .take(64)
+        .collect();
+    if clean.is_empty() {
+        fallback.to_string()
+    } else {
+        clean
+    }
+}
+
+/// Nilai env COM terakhir (runner menimpa label operasi
+/// mentah pemanggil dengan versi tersanitasi).
+pub fn com_env_value<'a>(envs: &'a [(&str, String)], name: &str) -> Option<&'a str> {
+    envs.iter()
+        .rev()
+        .find(|(k, _)| *k == name)
+        .map(|(_, v)| v.as_str())
+}
+
+/// Ekor stderr PowerShell untuk Detail teknis timeout:
+/// baris stack dibuang sanitizer seperti error biasa, tapi
+/// pesan terakhir TIDAK dibuang (lama timeout membuang
+/// seluruh stdout/stderr hasil collect). Maks 600 char
+/// terakhir, satu baris.
+pub fn powershell_stderr_tail(raw: &str) -> String {
+    if raw.trim().is_empty() {
+        return "kosong".to_string();
+    }
+    let clean = sanitize_powershell_error(raw);
+    let chars: Vec<char> = clean.chars().collect();
+    if chars.len() <= 600 {
+        clean
+    } else {
+        let tail: String = chars[chars.len() - 600..].iter().collect();
+        format!("...{tail}")
+    }
+}
+
+/// Detail teknis timeout COM (murni): operasi + stage
+/// terakhir dari file LOKANA_COM_STAGE + ekor stderr wajib
+/// ikut, supaya hang bisa dilokalisir (attach/open/save/
+/// ribbon) tanpa menebak dari pesan generik.
+pub fn com_timeout_detail(
+    timeout_ms: u64,
+    operation: &str,
+    stage: &str,
+    stderr_raw: &str,
+    out_detached: bool,
+    err_detached: bool,
+) -> String {
+    format!(
+        "COM Excel timeout {timeout_ms}ms operasi={} stage={} stderrTail=[{}]: Excel tidak merespons (Not Responding/dialog menunggu?). Tree PowerShell COM dihentikan (readerDetach stdout={} stderr={}), Excel tidak dibunuh.",
+        sanitize_com_label(operation, "com-excel"),
+        sanitize_com_label(stage, "tidak-tercatat"),
+        powershell_stderr_tail(stderr_raw),
+        out_detached as u8,
+        err_detached as u8,
+    )
+}
+
+/// Restore DisplayAlerts sesudah kill benar-benar sukses?
+/// Token eksplisit dari skrip cleanup ("ok nilai=1|0"
+/// harus cocok nilai awal); output lama/ambigu
+/// "displayAlertsDipulihkan=0" (dulu juga berarti gagal)
+/// tidak pernah dianggap sukses.
+pub fn display_alerts_restore_ok(out: &str, alerts0: bool) -> bool {
+    let want = if alerts0 {
+        "displayAlertsDipulihkan=ok nilai=1"
+    } else {
+        "displayAlertsDipulihkan=ok nilai=0"
+    };
+    out.contains(want) && !out.contains("displayAlertsDipulihkan=gagal")
+}
+
+/// Fail-fast dialog modal sebelum spawn COM (murni):
+/// hanya bila window target persis hidup, kelas XLMAIN,
+/// helper excel_dialogs menemukan dialog #32770 visible
+/// milik PID yang sama, DAN window target nonaktif
+/// (dialog modal menonaktifkan pemiliknya; dialog
+/// modeless seperti Find/Replace tidak memblokir COM dan
+/// tidak boleh ikut fail-fast). Tanpa target eksplisit
+/// (probe multi-instance / instance baru) tidak fail-fast:
+/// dialog instance lain tidak boleh memblokir operasi ini.
+pub fn modal_dialog_fail_fast(
+    alive: bool,
+    class: &str,
+    dialog_count: usize,
+    owner_enabled: bool,
+) -> bool {
+    alive && class == "XLMAIN" && dialog_count > 0 && !owner_enabled
 }
 
 /// Token propagasi HWND workbook lewat pesan error COM
@@ -1519,12 +1647,14 @@ pub fn orphan_close_allowed(
 }
 
 /// Aksi orphan sesudah timeout COM (veto PR #27 blocker 4):
-/// WM_CLOSE hanya ke orphan VISIBLE (dialog simpan bisa
-/// tampil sesudah DisplayAlerts dipulihkan). Orphan hidden
-/// dengan perubahan belum tersimpan TIDAK boleh di-WM_CLOSE
-/// (DisplayAlerts yang tertinggal false akan menelan dialog
-/// simpan = bypass keputusan user); tampilkan normal supaya
-/// user sendiri yang memutuskan simpan/buang.
+/// WM_CLOSE hanya ke orphan VISIBLE dan HANYA bila restore
+/// DisplayAlerts terbukti sukses ke nilai awal true
+/// (dialog simpan benar-benar bisa tampil). Restore gagal/
+/// tidak tercatat, atau nilai awal false (dialog simpan
+/// tetap tertelan), = Leave: window visible dibiarkan
+/// untuk keputusan user, tidak ditutup paksa. Orphan
+/// hidden TIDAK pernah di-WM_CLOSE; tampilkan normal
+/// supaya user sendiri yang memutuskan simpan/buang.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum OrphanTimeoutAction {
     CloseVisible,
@@ -1539,14 +1669,57 @@ pub fn orphan_timeout_action(
     marker_pid: u32,
     glued_pid: u32,
     visible: bool,
+    alerts_restore_ok: bool,
+    alerts0: Option<bool>,
 ) -> OrphanTimeoutAction {
     if !orphan_close_allowed(marker_hwnd, glued_hwnd, class, marker_pid, glued_pid) {
         return OrphanTimeoutAction::Leave;
     }
-    if visible {
+    if !visible {
+        return OrphanTimeoutAction::ShowHidden;
+    }
+    if alerts_restore_ok && alerts0 == Some(true) {
         OrphanTimeoutAction::CloseVisible
     } else {
-        OrphanTimeoutAction::ShowHidden
+        OrphanTimeoutAction::Leave
+    }
+}
+
+/// Aksi timeout untuk workbook BARU dibuka skrip edit/
+/// action (marker |wb|baru): window workbook itu saja yang
+/// boleh ditutup/ditampilkan, termasuk bila instance-nya
+/// instance tertempel yang sama (PID sama dengan tab lain
+/// bukan alasan Leave — marker membuktikan skrip ini yang
+/// membukanya). Workbook existing tidak pernah sampai sini
+/// (tanpa marker |wb|baru). Gate DisplayAlerts sama dengan
+/// orphan: CloseVisible hanya sesudah restore sukses ke
+/// true; hidden ditampilkan, tidak di-WM_CLOSE.
+#[allow(dead_code)]
+pub fn new_workbook_timeout_action(
+    marker_hwnd: isize,
+    glued_hwnd: isize,
+    class: &str,
+    marker_pid: u32,
+    expected_pid: u32,
+    visible: bool,
+    alerts_restore_ok: bool,
+    alerts0: Option<bool>,
+) -> OrphanTimeoutAction {
+    if marker_hwnd == 0
+        || marker_hwnd == glued_hwnd
+        || class != "XLMAIN"
+        || marker_pid == 0
+        || (expected_pid != 0 && marker_pid != expected_pid)
+    {
+        return OrphanTimeoutAction::Leave;
+    }
+    if !visible {
+        return OrphanTimeoutAction::ShowHidden;
+    }
+    if alerts_restore_ok && alerts0 == Some(true) {
+        OrphanTimeoutAction::CloseVisible
+    } else {
+        OrphanTimeoutAction::Leave
     }
 }
 
@@ -1726,14 +1899,49 @@ fn excel_com_powershell_cleanup(
 ) -> Result<String, String> {
     #[cfg(target_os = "windows")]
     {
+        let operation = sanitize_com_label(
+            com_env_value(envs, "LOKANA_COM_OPERATION").unwrap_or(""),
+            "com-excel",
+        );
+        // Fail-fast dialog modal: COM ke instance yang
+        // sedang menampilkan dialog modal #32770 akan
+        // menggantung di belakang dialog sampai timeout.
+        // Hanya target eksplisit operasi ini (alerts_hwnd /
+        // LOKANA_XL_HWND) yang diperiksa helper
+        // excel_dialogs; probe multi-instance dan instance
+        // baru tanpa target tidak diblokir dialog instance
+        // lain. Tanpa spawn, tanpa antre gate.
+        let modal_target = if cleanup.alerts_hwnd != 0 {
+            cleanup.alerts_hwnd
+        } else {
+            com_env_value(envs, "LOKANA_XL_HWND")
+                .and_then(|v| v.trim().parse::<isize>().ok())
+                .unwrap_or(0)
+        };
+        if modal_target != 0 {
+            let dialogs = embed_win::excel_dialogs(modal_target);
+            if modal_dialog_fail_fast(
+                embed_win::alive(modal_target),
+                &embed_win::window_class(modal_target),
+                dialogs.len(),
+                embed_win::is_enabled(modal_target),
+            ) {
+                return Err(layperson_com_error(&format!(
+                    "dialog modal Excel operasi={operation} stage=praflight-dialog-modal hwnd={modal_target} dialog=[{}]: PowerShell COM tidak di-spawn supaya tidak menggantung di belakang dialog. Jawab/tutup dialog Excel itu dulu, lalu coba lagi.",
+                    dialogs.join(";")
+                )));
+            }
+        }
         let queue_deadline = com_queue_deadline_ms(timeout_ms);
         let Some(_gate) = com_gate_acquire(queue_deadline) else {
             return Err(layperson_com_error(&format!(
-                "COM Excel antrean penuh: menunggu giliran single-flight lewat deadline {queue_deadline}ms, PowerShell tidak di-spawn. Coba lagi sebentar."
+                "COM Excel antrean penuh operasi={operation} stage=antrean: menunggu giliran single-flight lewat deadline {queue_deadline}ms, PowerShell tidak di-spawn. Coba lagi sebentar."
             )));
         };
         // Marker hwnd instance yang dibuat skrip (ditulis
-        // skrip sesudah New-Object) untuk cleanup orphan.
+        // skrip sesudah New-Object) untuk cleanup orphan,
+        // dan file stage terakhir skrip (LOKANA_COM_STAGE)
+        // untuk Detail teknis timeout.
         static MARKER_SEQ: std::sync::atomic::AtomicU64 =
             std::sync::atomic::AtomicU64::new(0);
         let seq = MARKER_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -1741,45 +1949,75 @@ fn excel_com_powershell_cleanup(
             "lokana-com-marker-{}-{}-{}.txt",
             std::process::id(), now_ms(), seq
         ));
+        let stage_file = std::env::temp_dir().join(format!(
+            "lokana-com-stage-{}-{}-{}.txt",
+            std::process::id(), now_ms(), seq
+        ));
         let mut all_envs: Vec<(&str, String)> = envs.to_vec();
         all_envs.push((
             "LOKANA_COM_MARKER",
             marker.to_string_lossy().to_string(),
         ));
-        let result = run_powershell_raw(script, &all_envs, timeout_ms);
+        all_envs.push((
+            "LOKANA_COM_STAGE",
+            stage_file.to_string_lossy().to_string(),
+        ));
+        all_envs.push(("LOKANA_COM_OPERATION", operation));
+        // Helper stage disuntik runner: semua skrip COM
+        // lewat sini bisa Set-LokanaComStage '<tahap>'
+        // sebelum langkah yang bisa menggantung.
+        let staged_script = format!(
+            "function Set-LokanaComStage($s) {{ try {{ if ($env:LOKANA_COM_STAGE) {{ Set-Content -LiteralPath $env:LOKANA_COM_STAGE -Value $s }} }} catch {{}} }}\nSet-LokanaComStage 'mulai'\n{script}"
+        );
+        let result = run_powershell_raw(&staged_script, &all_envs, timeout_ms);
         let out = match result {
             Ok(v) => Ok(v),
             Err(e) => {
                 // Veto2 V1: marker workbook dibaca SEBELUM
-                // cleanup + file marker dihapus. Window
-                // workbook yang sudah terlanjur terbuka
-                // tidak boleh di-WM_CLOSE/ditampilkan
-                // sebagai orphan: HWND-nya dipropagasikan
-                // lewat token error dan pemanggil (jalur
-                // error open) mendaftarkannya sebagai tab
-                // sebelum rollback. DisplayAlerts tetap
+                // cleanup + file marker dihapus. Marker open
+                // tab (|wb) dipropagasikan lewat token error
+                // dan pemanggil mendaftarkannya sebagai tab
+                // sebelum rollback, tidak di-orphan-close.
+                // Marker edit/action |wb|baru sebaliknya:
+                // workbook baru dibuka skrip itu sendiri,
+                // cleanup timeout menutup/menampilkannya
+                // saja (workbook existing tanpa marker |wb
+                // tidak disentuh). DisplayAlerts tetap
                 // dipulihkan cleanup seperti biasa.
-                let wb_hwnd = std::fs::read_to_string(&marker)
+                let wb_origin = std::fs::read_to_string(&marker)
                     .ok()
-                    .and_then(|t| parse_com_marker_workbook(&t));
+                    .and_then(|t| parse_com_marker_workbook_origin(&t));
+                let (wb_register, wb_baru) = match wb_origin {
+                    Some((hwnd, false)) => (Some(hwnd), None),
+                    Some((hwnd, true)) => (None, Some(hwnd)),
+                    None => (None, None),
+                };
                 let mut cleanup = cleanup;
-                if wb_hwnd.is_some() {
+                if wb_register.is_some() || wb_baru.is_some() {
+                    // Generic orphan-close instance tidak
+                    // jalan untuk window workbook: registrasi
+                    // tab (open) atau targeted close (baru).
                     cleanup.close_orphan = false;
                 }
                 let note = if e.killed
-                    && (cleanup.close_orphan || cleanup.restore_alerts)
+                    && (cleanup.close_orphan
+                        || cleanup.restore_alerts
+                        || wb_baru.is_some())
                 {
                     com_cleanup_after_kill(&marker, cleanup)
                 } else {
                     String::new()
                 };
-                let token = wb_hwnd
-                    .map(|h| format!(" lokanaWbHwnd={h}"))
-                    .unwrap_or_default();
+                let token = match (wb_register, wb_baru) {
+                    (Some(h), _) => format!(" lokanaWbHwnd={h}"),
+                    (_, Some(h)) => format!(" lokanaWbBaruHwnd={h}"),
+                    _ => String::new(),
+                };
                 Err(format!("{}{}{}", e.msg, note, token))
             }
         };
         let _ = std::fs::remove_file(&marker);
+        let _ = std::fs::remove_file(&stage_file);
         out
     }
     #[cfg(not(target_os = "windows"))]
@@ -1797,18 +2035,25 @@ fn excel_com_powershell_cleanup(
 ///    pemilik window target (nativeOM, bukan ROT yang bisa
 ///    instance lain), hanya bila marker mencatat nilai awal
 ///    (skrip yang tidak mengubah alerts tidak disentuh);
-/// 2) orphan visible boleh WM_CLOSE (dialog simpan kini
-///    bisa tampil); orphan HIDDEN tidak pernah di-WM_CLOSE
-///    (unsaved + alerts false = bypass dialog simpan) —
-///    ditampilkan normal supaya user memutuskan sendiri.
+/// 2) orphan visible boleh WM_CLOSE HANYA bila langkah 1
+///    terbukti sukses ke nilai awal true (dialog simpan
+///    benar-benar bisa tampil); restore gagal/tidak
+///    tercatat/nilai awal false = dibiarkan untuk user.
+///    Orphan HIDDEN tidak pernah di-WM_CLOSE — ditampilkan
+///    normal supaya user memutuskan sendiri. Workbook
+///    |wb|baru edit/action: targeted close/show window
+///    workbook itu saja dengan gate yang sama; workbook
+///    existing tanpa marker itu tidak disentuh.
 /// Varian attach/close tab: close_orphan=false, langkah 2
-/// tidak jalan sama sekali.
+/// generic tidak jalan (targeted |wb|baru tetap jalan).
 #[cfg(target_os = "windows")]
 fn com_cleanup_after_kill(marker: &std::path::Path, cleanup: ComCleanup) -> String {
     let mut notes: Vec<String> = Vec::new();
-    let (marker_hwnd, marker_alerts0) = std::fs::read_to_string(marker)
-        .map(|t| parse_com_marker(&t))
-        .unwrap_or((0, None));
+    let marker_text = std::fs::read_to_string(marker).unwrap_or_default();
+    let (marker_hwnd, marker_alerts0) = parse_com_marker(&marker_text);
+    let wb_baru = parse_com_marker_workbook_origin(&marker_text)
+        .and_then(|(hwnd, baru)| if baru { Some(hwnd) } else { None });
+    let mut alerts_restore_ok = false;
     if cleanup.restore_alerts {
         match marker_alerts0 {
             Some(alerts0) => {
@@ -1830,14 +2075,15 @@ try {
   $excel = Get-LokanaExcelFromExcel7 ([IntPtr][int64]$env:LOKANA_XL_EXCEL7)
   if ($null -eq $excel) { throw 'nativeOM gagal' }
   $excel.DisplayAlerts = ($env:LOKANA_ALERTS0 -eq '1')
-  Write-Output ("displayAlertsDipulihkan=" + $env:LOKANA_ALERTS0 + " hwnd=" + $env:LOKANA_XL_HWND + " attach=nativeOM")
-} catch { Write-Output ("displayAlertsDipulihkan=0 err=" + $_.Exception.Message) }
+  Write-Output ("displayAlertsDipulihkan=ok nilai=" + $env:LOKANA_ALERTS0 + " hwnd=" + $env:LOKANA_XL_HWND + " attach=nativeOM")
+} catch { Write-Output ("displayAlertsDipulihkan=gagal err=" + $_.Exception.Message) }
 "#
                     );
                     let alerts = if alerts0 { "1" } else { "0" };
                     match run_powershell_raw(
                         &script,
                         &[
+                            ("LOKANA_COM_OPERATION", "cleanup-displayalerts".to_string()),
                             ("LOKANA_ALERTS0", alerts.to_string()),
                             ("LOKANA_XL_HWND", target.to_string()),
                             (
@@ -1849,7 +2095,11 @@ try {
                         ],
                         3_000,
                     ) {
-                        Ok(out) => notes.push(out.trim().to_string()),
+                        Ok(out) => {
+                            alerts_restore_ok =
+                                display_alerts_restore_ok(&out, alerts0);
+                            notes.push(out.trim().to_string());
+                        }
                         Err(e) => notes.push(format!(
                             "cleanup DisplayAlerts gagal: {}",
                             e.msg
@@ -1867,7 +2117,52 @@ try {
             ),
         }
     }
-    if cleanup.close_orphan {
+    if let Some(wb_hwnd) = wb_baru {
+        // Workbook baru dibuka skrip edit/action ini saja:
+        // targeted close/show window-nya, tab/workbook
+        // existing lain di instance yang sama tidak
+        // disentuh. PID wajib cocok instance attach bila
+        // diketahui (hwnd bisa dipakai ulang jendela lain).
+        let glued = crate::embed_glue::lock_recover(embed_state())
+            .as_ref()
+            .map(|st| st.excel_hwnd)
+            .unwrap_or(0);
+        let class = if embed_win::alive(wb_hwnd) {
+            embed_win::window_class(wb_hwnd)
+        } else {
+            String::new()
+        };
+        let wb_pid = embed_win::excel_pid(wb_hwnd);
+        let expected_pid = if cleanup.alerts_hwnd != 0 {
+            embed_win::excel_pid(cleanup.alerts_hwnd)
+        } else {
+            0
+        };
+        let visible = embed_win::is_visible(wb_hwnd);
+        match new_workbook_timeout_action(
+            wb_hwnd, glued, &class, wb_pid, expected_pid, visible,
+            alerts_restore_ok, marker_alerts0,
+        ) {
+            OrphanTimeoutAction::CloseVisible => {
+                embed_win::close(wb_hwnd);
+                notes.push(format!(
+                    "workbook baru dibuka skrip ini hwnd={wb_hwnd} pid={wb_pid} dikirim WM_CLOSE sesudah restore DisplayAlerts sukses (dialog simpan tampil bila unsaved); workbook existing tidak disentuh"
+                ));
+            }
+            OrphanTimeoutAction::ShowHidden => {
+                embed_win::show(wb_hwnd, true);
+                embed_win::focus(wb_hwnd);
+                notes.push(format!(
+                    "workbook baru dibuka skrip ini HIDDEN hwnd={wb_hwnd} pid={wb_pid} ditampilkan normal, TIDAK di-WM_CLOSE (unsaved tidak boleh bypass dialog simpan); workbook existing tidak disentuh"
+                ));
+            }
+            OrphanTimeoutAction::Leave => {
+                notes.push(format!(
+                    "workbook baru dibuka skrip ini tidak ditutup paksa (hwnd={wb_hwnd} kelas={class} pid={wb_pid} pidAttach={expected_pid} hwndTertempel={glued} visible={visible} alertsRestoreOk={alerts_restore_ok} alerts0={marker_alerts0:?}); tutup/simpan dari jendela Excel itu, workbook existing tidak disentuh"
+                ));
+            }
+        }
+    } else if cleanup.close_orphan {
         let glued = crate::embed_glue::lock_recover(embed_state())
             .as_ref()
             .map(|st| st.excel_hwnd)
@@ -1888,11 +2183,12 @@ try {
         let visible = embed_win::is_visible(marker_hwnd);
         match orphan_timeout_action(
             marker_hwnd, glued, &class, marker_pid, glued_pid, visible,
+            alerts_restore_ok, marker_alerts0,
         ) {
             OrphanTimeoutAction::CloseVisible => {
                 embed_win::close(marker_hwnd);
                 notes.push(format!(
-                    "orphan Excel visible hwnd={marker_hwnd} pid={marker_pid} kelas={class} dikirim WM_CLOSE sesudah DisplayAlerts dipulihkan (dialog simpan tampil bila unsaved)"
+                    "orphan Excel visible hwnd={marker_hwnd} pid={marker_pid} kelas={class} dikirim WM_CLOSE sesudah restore DisplayAlerts sukses (dialog simpan tampil bila unsaved)"
                 ));
             }
             OrphanTimeoutAction::ShowHidden => {
@@ -1906,7 +2202,7 @@ try {
             }
             OrphanTimeoutAction::Leave => {
                 notes.push(format!(
-                    "orphan tidak ditutup paksa (markerHwnd={marker_hwnd} kelas={class} pid={marker_pid} hwndTertempel={glued} pidTertempel={glued_pid} visible={visible}); bila file terkunci read-only, tutup instance Excel yatim dari Task Manager"
+                    "orphan tidak ditutup paksa (markerHwnd={marker_hwnd} kelas={class} pid={marker_pid} hwndTertempel={glued} pidTertempel={glued_pid} visible={visible} alertsRestoreOk={alerts_restore_ok} alerts0={marker_alerts0:?}); bila file terkunci read-only, tutup instance Excel yatim dari Task Manager"
                 ));
             }
         }
@@ -1993,6 +2289,13 @@ pub fn sanitize_powershell_error(raw: &str) -> String {
 /// UI menampilkan bagian pertama; detail hanya di balik
 /// tombol Detail teknis. Token internal rollback tetap di
 /// bagian detail supaya parsing pemanggil tidak berubah.
+/// Pisah teks awam (banner/toast/status) dari detail
+/// teknis: `awam |||LOKANA_DETAIL||| detail`. UI hanya
+/// menampilkan bagian awam; detail masuk Detail teknis.
+pub fn layperson_detail(lay: &str, detail: &str) -> String {
+    format!("{lay} |||LOKANA_DETAIL||| {detail}")
+}
+
 pub fn layperson_com_error(detail: &str) -> String {
     let clean = sanitize_powershell_error(detail);
     let lay = if clean.contains("Attach instance Excel")
@@ -2004,12 +2307,14 @@ pub fn layperson_com_error(detail: &str) -> String {
         "File ini sedang terbuka di Excel lain, jadi Lokana tidak membukanya dua kali. Tutup Excel itu, lalu coba lagi."
     } else if clean.contains("antrean penuh") {
         "Excel sedang sibuk menangani permintaan lain. Tunggu sebentar, lalu coba lagi."
+    } else if clean.contains("dialog modal Excel") {
+        "Excel sedang menampilkan dialog yang menunggu jawaban. Jawab atau tutup dialog Excel itu dulu, lalu coba lagi."
     } else if clean.contains("timeout") {
-        "Excel tidak merespons. Tunggu sebentar, periksa dialog Excel bila ada, lalu coba lagi."
+        "Excel tidak merespons, jadi permintaan ini dihentikan — file Anda tidak ditutup paksa. Tunggu sebentar, jawab dialog Excel bila ada, lalu coba lagi."
     } else {
         "Excel asli gagal dibuka di dalam Lokana. Coba lagi; bila tetap gagal, buka Detail teknis untuk laporannya."
     };
-    format!("{lay} |||LOKANA_DETAIL||| {clean}")
+    layperson_detail(lay, &clean)
 }
 
 #[cfg(target_os = "windows")]
@@ -2019,13 +2324,30 @@ fn run_powershell_raw(
     timeout_ms: u64,
 ) -> Result<String, ComRunError> {
     use std::io::Read;
+    // Label operasi + file stage terakhir untuk Detail
+    // teknis timeout (runner mengisi keduanya; cleanup
+    // internal hanya operasi).
+    let operation = sanitize_com_label(
+        com_env_value(envs, "LOKANA_COM_OPERATION").unwrap_or(""),
+        "com-excel",
+    );
+    let stage_path = com_env_value(envs, "LOKANA_COM_STAGE")
+        .map(|s| s.to_string());
+    let read_stage = |stage_path: &Option<String>| -> String {
+        stage_path
+            .as_deref()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .map(|t| sanitize_com_label(&t, "tidak-tercatat"))
+            .unwrap_or_else(|| "tidak-tercatat".to_string())
+    };
     let mut cmd = crate::hidden_cmd::hidden_command("powershell");
     cmd.args(["-NoProfile", "-NonInteractive", "-Command", script])
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     for (k, v) in envs { cmd.env(k, v); }
+    let spawn_operation = operation.clone();
     let mut child = cmd.spawn().map_err(|e| ComRunError {
-        msg: layperson_com_error(&format!("Gagal menjalankan COM Automation Excel: {e}")),
+        msg: layperson_com_error(&format!("Gagal menjalankan COM Automation Excel operasi={spawn_operation} stage=mulai: {e}")),
         killed: false,
     })?;
     let root_pid = child.id();
@@ -2120,12 +2442,19 @@ fn run_powershell_raw(
                                 std::time::Duration::from_millis(50)),
                         }
                     }
-                    let (_o, out_detached, _e, err_detached) =
+                    // Ekor stderr hasil collect TIDAK dibuang:
+                    // ikut Detail teknis bersama operasi +
+                    // stage terakhir skrip.
+                    let (_o, out_detached, stderr_bytes, err_detached) =
                         collect_pair(&out_rx, &err_rx);
                     return Err(ComRunError {
-                        msg: layperson_com_error(&format!(
-                            "COM Excel timeout {timeout_ms}ms: Excel tidak merespons (Not Responding/dialog menunggu?). Tree PowerShell COM dihentikan (readerDetach stdout={} stderr={}), Excel tidak dibunuh.",
-                            out_detached as u8, err_detached as u8
+                        msg: layperson_com_error(&com_timeout_detail(
+                            timeout_ms,
+                            &operation,
+                            &read_stage(&stage_path),
+                            &String::from_utf8_lossy(&stderr_bytes),
+                            out_detached,
+                            err_detached,
                         )),
                         killed: true,
                     });
@@ -2143,10 +2472,16 @@ fn run_powershell_raw(
                             std::time::Duration::from_millis(50)),
                     }
                 }
-                let _ = collect_pair(&out_rx, &err_rx);
+                let (_o, _od, stderr_bytes, _ed) =
+                    collect_pair(&out_rx, &err_rx);
                 return Err(ComRunError {
                     msg: layperson_com_error(&format!(
-                        "Gagal menunggu COM Automation Excel: {e}. Tree PowerShell dihentikan supaya tidak leak."
+                        "Gagal menunggu COM Automation Excel operasi={} stage={} stderrTail=[{}]: {e}. Tree PowerShell dihentikan supaya tidak leak.",
+                        operation,
+                        read_stage(&stage_path),
+                        powershell_stderr_tail(
+                            &String::from_utf8_lossy(&stderr_bytes)
+                        ),
                     )),
                     killed: true,
                 });
@@ -2166,7 +2501,9 @@ fn run_powershell_raw(
     if !status.success() {
         return Err(ComRunError {
             msg: layperson_com_error(&format!(
-                "Excel asli/COM gagal: {}{}",
+                "Excel asli/COM gagal operasi={} stage={}: {}{}",
+                operation,
+                read_stage(&stage_path),
                 sanitize_powershell_error(
                     &String::from_utf8_lossy(&stderr)
                 ),
@@ -2273,6 +2610,9 @@ mod com_logic_tests {
         let t = layperson_com_error("COM Excel timeout 8000ms: Excel tidak merespons");
         let (lay, detail) = t.split_once("|||LOKANA_DETAIL|||").unwrap();
         assert!(lay.contains("tidak merespons") && !lay.contains("8000ms"));
+        // Teks Jessica: file aman + langkah jawab dialog.
+        assert!(lay.contains("file Anda tidak ditutup paksa"));
+        assert!(lay.contains("jawab dialog Excel bila ada"));
         assert!(detail.contains("COM Excel timeout 8000ms"));
         // Antrean: com_queue_full/refund tetap bekerja dari
         // string terbungkus (substring di detail).
@@ -2307,6 +2647,137 @@ mod com_logic_tests {
         assert!(!orphan_close_allowed(111, 222, "XLMAIN", 0, 20));
         assert!(orphan_close_allowed(111, 0, "XLMAIN", 10, 0));
     }
+    #[test]
+    fn timeout_detail_operation_stage_stderr_tail() {
+        // Stage marker + label operasi + ekor stderr wajib
+        // ada di Detail teknis, bukan dibuang timeout.
+        let stderr = "pesan awal\nAt line:9 char:1\n+ throw x\n    + CategoryInfo : OperationStopped\nbaris terakhir stderr";
+        let detail = com_timeout_detail(
+            20_000, "edit-cell", "simpan-workbook", stderr, false, true,
+        );
+        assert!(detail.contains("COM Excel timeout 20000ms"));
+        assert!(detail.contains("operasi=edit-cell"));
+        assert!(detail.contains("stage=simpan-workbook"));
+        assert!(detail.contains("stderrTail=["));
+        assert!(detail.contains("baris terakhir stderr"),
+            "ekor stderr tidak dibuang: {detail}");
+        assert!(!detail.contains("CategoryInfo"));
+        assert!(detail.contains("readerDetach stdout=0 stderr=1"));
+        // Layperson tetap bersih, detail memuat semuanya.
+        let msg = layperson_com_error(&detail);
+        let (lay, det) = msg.split_once("|||LOKANA_DETAIL|||").unwrap();
+        assert!(lay.contains("tidak merespons"));
+        assert!(!lay.contains("edit-cell") && !lay.contains("stderrTail"));
+        assert!(det.contains("stage=simpan-workbook"));
+        // Label kotor disanitasi, stderr kosong jujur.
+        assert_eq!(sanitize_com_label("edit cell|jahat\n", "x"), "editcelljahat");
+        assert_eq!(sanitize_com_label("  ", "com-excel"), "com-excel");
+        assert_eq!(powershell_stderr_tail(""), "kosong");
+        let long = "a".repeat(900) + "EKOR";
+        let tail = powershell_stderr_tail(&long);
+        assert!(tail.ends_with("EKOR") && tail.chars().count() <= 603);
+    }
+    #[test]
+    fn marker_wb_baru_hanya_workbook_baru() {
+        // Edit/action: |wb|baru = baru dibuka skrip ini.
+        assert_eq!(parse_com_marker_workbook_origin("4242|1|wb|baru"),
+            Some((4242, true)));
+        // Open tab: |wb tanpa baru = registrasi tab.
+        assert_eq!(parse_com_marker_workbook_origin("4242|1|wb"),
+            Some((4242, false)));
+        // Workbook existing edit/action: marker instance
+        // tanpa |wb, tidak pernah targeted close/register.
+        assert_eq!(parse_com_marker_workbook_origin("4242|1"), None);
+        assert_eq!(parse_com_marker_workbook_origin("4242|1|existing"), None);
+        assert_eq!(parse_com_marker_workbook("4242|1|wb|baru"), Some(4242));
+    }
+    #[test]
+    fn close_visible_hanya_restore_alerts_sukses() {
+        // Orphan visible + restore sukses ke true: boleh.
+        assert_eq!(orphan_timeout_action(
+            111, 222, "XLMAIN", 10, 20, true, true, Some(true)),
+            OrphanTimeoutAction::CloseVisible);
+        // Restore gagal: jangan WM_CLOSE (dialog simpan
+        // bisa tertelan DisplayAlerts false).
+        assert_eq!(orphan_timeout_action(
+            111, 222, "XLMAIN", 10, 20, true, false, Some(true)),
+            OrphanTimeoutAction::Leave);
+        // Restore sukses tapi nilai awal false: dialog
+        // simpan tetap tertelan, jangan tutup paksa.
+        assert_eq!(orphan_timeout_action(
+            111, 222, "XLMAIN", 10, 20, true, true, Some(false)),
+            OrphanTimeoutAction::Leave);
+        // Alerts0 tidak tercatat: tidak terbukti aman.
+        assert_eq!(orphan_timeout_action(
+            111, 222, "XLMAIN", 10, 20, true, true, None),
+            OrphanTimeoutAction::Leave);
+        // Hidden tetap ditampilkan, tidak di-WM_CLOSE,
+        // walau restore gagal.
+        assert_eq!(orphan_timeout_action(
+            111, 222, "XLMAIN", 10, 20, false, false, Some(true)),
+            OrphanTimeoutAction::ShowHidden);
+        // Token restore eksplisit; output ambigu lama bukan
+        // sukses.
+        assert!(display_alerts_restore_ok(
+            "displayAlertsDipulihkan=ok nilai=1 hwnd=1", true));
+        assert!(display_alerts_restore_ok(
+            "displayAlertsDipulihkan=ok nilai=0 hwnd=1", false));
+        assert!(!display_alerts_restore_ok(
+            "displayAlertsDipulihkan=ok nilai=0 hwnd=1", true));
+        assert!(!display_alerts_restore_ok(
+            "displayAlertsDipulihkan=gagal err=x", true));
+        assert!(!display_alerts_restore_ok(
+            "displayAlertsDipulihkan=0 err=x", false));
+    }
+    #[test]
+    fn workbook_baru_timeout_targeted_existing_aman() {
+        // Baru di instance tertempel yang sama (PID sama
+        // dengan tab lain): targeted close boleh sesudah
+        // restore sukses.
+        assert_eq!(new_workbook_timeout_action(
+            333, 222, "XLMAIN", 20, 20, true, true, Some(true)),
+            OrphanTimeoutAction::CloseVisible);
+        // Restore gagal: Leave, bukan WM_CLOSE.
+        assert_eq!(new_workbook_timeout_action(
+            333, 222, "XLMAIN", 20, 20, true, false, Some(true)),
+            OrphanTimeoutAction::Leave);
+        // Hidden baru: tampilkan, jangan WM_CLOSE.
+        assert_eq!(new_workbook_timeout_action(
+            333, 222, "XLMAIN", 20, 20, false, false, Some(true)),
+            OrphanTimeoutAction::ShowHidden);
+        // HWND tertempel / PID beda dari instance attach /
+        // kelas bukan XLMAIN: tidak disentuh.
+        assert_eq!(new_workbook_timeout_action(
+            222, 222, "XLMAIN", 20, 20, true, true, Some(true)),
+            OrphanTimeoutAction::Leave);
+        assert_eq!(new_workbook_timeout_action(
+            333, 222, "XLMAIN", 99, 20, true, true, Some(true)),
+            OrphanTimeoutAction::Leave);
+        assert_eq!(new_workbook_timeout_action(
+            333, 222, "Chrome_WidgetWin_1", 20, 20, true, true, Some(true)),
+            OrphanTimeoutAction::Leave);
+    }
+    #[test]
+    fn dialog_modal_fail_fast_hanya_target_valid() {
+        assert!(modal_dialog_fail_fast(true, "XLMAIN", 1, false),
+            "dialog + owner nonaktif = modal sungguhan");
+        assert!(!modal_dialog_fail_fast(true, "XLMAIN", 1, true),
+            "dialog modeless (owner aktif): COM jalan normal");
+        assert!(!modal_dialog_fail_fast(true, "XLMAIN", 0, false),
+            "tanpa dialog: COM jalan normal");
+        assert!(!modal_dialog_fail_fast(false, "XLMAIN", 1, false),
+            "target mati: bukan fail-fast dialog");
+        assert!(!modal_dialog_fail_fast(true, "Chrome_WidgetWin_1", 1, false),
+            "bukan XLMAIN: jangan blokir");
+        // Pesan layperson dialog, detail memuat operasi.
+        let msg = layperson_com_error(
+            "dialog modal Excel operasi=edit-cell stage=praflight-dialog-modal hwnd=1 dialog=[#32770[Simpan]]: PowerShell COM tidak di-spawn",
+        );
+        let (lay, det) = msg.split_once("|||LOKANA_DETAIL|||").unwrap();
+        assert!(lay.contains("dialog yang menunggu jawaban"));
+        assert!(!lay.contains("edit-cell"));
+        assert!(det.contains("praflight-dialog-modal"));
+    }
 }
 
 #[tauri::command]
@@ -2318,7 +2789,7 @@ pub async fn xl_excel_status() -> ExcelComStatus {
         .unwrap_or_else(|e| ExcelComStatus {
             installed: false,
             version: String::new(),
-            detail: format!("Thread COM Excel gagal: {e}"),
+            detail: layperson_detail("Pemeriksaan Excel gagal. Coba lagi; bila tetap gagal, buka Detail teknis.", &format!("Thread COM Excel gagal: {e}")),
         })
 }
 fn xl_excel_status_sync() -> ExcelComStatus {
@@ -2347,22 +2818,33 @@ try {
   if ($attach -eq 'new') {
     try { Set-Content -LiteralPath $env:LOKANA_COM_MARKER -Value ([string]$excel.Hwnd) } catch {}
   }
+  Set-LokanaComStage 'baca-versi'
   Write-Output $excel.Version
 } finally { Close-LokanaExcel $excel $null $true $false ($attach -ne 'new') }
 "#
     );
     #[cfg(target_os = "windows")]
     let result = {
-        let envs = com_attach_envs(attach_hwnd, Vec::new());
+        let envs = com_attach_envs(attach_hwnd, vec![
+            ("LOKANA_COM_OPERATION", "status-excel".to_string()),
+        ]);
         excel_com_acquire_run(&script, &envs, attach_hwnd)
     };
     #[cfg(not(target_os = "windows"))]
-    let result = excel_com_powershell(&script, &[]);
+    let result = excel_com_powershell(&script, &[
+        ("LOKANA_COM_OPERATION", "status-excel".to_string()),
+    ]);
     match result {
         Ok(v) => ExcelComStatus { installed: true, version: v.clone(),
-            detail: format!("Microsoft Excel asli terdeteksi (versi {v}). Fitur penuh Excel ada di Excel asli; Lokana mengontrolnya lewat COM.") },
+            detail: layperson_detail(
+                &format!("Microsoft Excel terdeteksi (versi {v}) dan siap dipakai di Lokana."),
+                "Fitur penuh Excel ada di Excel asli; Lokana mengontrolnya lewat COM.",
+            ) },
         Err(e) => ExcelComStatus { installed: false, version: String::new(),
-            detail: format!("Microsoft Excel asli tidak terdeteksi: {e} Grid Lokana tetap pendamping terkontrol.") },
+            detail: layperson_detail(
+                "Microsoft Excel belum terdeteksi di komputer ini, jadi file belum bisa dibuka sebagai Excel asli di Lokana.",
+                &format!("Microsoft Excel asli tidak terdeteksi: {e} Grid Lokana tetap pendamping terkontrol."),
+            ) },
     }
 }
 
@@ -2382,7 +2864,7 @@ pub async fn xl_excel_com_action(
         xl_excel_com_action_sync(app, id, rel, sheet, range, action, value)
     })
     .await
-    .unwrap_or_else(|e| Err(format!("Thread COM Excel gagal: {e}")))
+    .unwrap_or_else(|e| Err(layperson_detail("Permintaan ke Excel gagal dijalankan. Coba lagi; bila tetap gagal, buka Detail teknis.", &format!("Thread COM Excel gagal: {e}"))))
 }
 fn xl_excel_com_action_sync(
     app: AppHandle,
@@ -2448,6 +2930,7 @@ try {
   $markerHwnd = if ($attach -eq 'new') { [string]$excel.Hwnd } else { $env:LOKANA_XL_HWND }
   try { Set-Content -LiteralPath $env:LOKANA_COM_MARKER -Value ($markerHwnd + '|' + $(if ($alerts0) { '1' } else { '0' })) } catch {}
   $excel.DisplayAlerts = $false
+  Set-LokanaComStage 'sebelum-open'
   foreach ($cand in $excel.Workbooks) { try { if ($cand.FullName -ieq $env:LOKANA_XL_PATH) { $wb = $cand; $wbSudahTerbuka = $true; break } } catch {} }
   $action = $env:LOKANA_XL_ACTION
   $isWrite = @('write','format_bold','format_fill','number_format','add_sheet','chart','pivot_refresh','calculate_save') -contains $action
@@ -2461,10 +2944,18 @@ try {
   # (keepWb, nilai live, tidak read-only); Open hanya bila
   # belum ada di instance ini.
   if ($null -eq $wb) {
+    Set-LokanaComStage 'workbooks-open'
     if ($isWrite) { $wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH, 0, $false, 5, '', '', $true) }
     else { $wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH, 0, $true, 5, '', '', $true) }
-  }
+    Set-LokanaComStage 'sesudah-open'
+    # Marker |wb|baru HANYA workbook yang baru dibuka skrip
+    # ini (lihat edit-cell): timeout boleh targeted
+    # close/show window ini saja, existing tidak disentuh.
+    $wbWinHwndBaru = try { [int64]$wb.Windows.Item(1).Hwnd } catch { 0 }
+    if ($wbWinHwndBaru -ne 0) { try { Set-Content -LiteralPath $env:LOKANA_COM_MARKER -Value ([string]$wbWinHwndBaru + '|' + $(if ($alerts0) { '1' } else { '0' }) + '|wb|baru') } catch {} }
+  } else { Set-LokanaComStage 'workbook-sudah-terbuka' }
   if ($isWrite -and $wb.ReadOnly) { throw "File terkunci/read-only (masih dibuka instance Excel lain): $($wb.FullName) attach=$attach wbSudahTerbuka=$wbSudahTerbuka. Tutup instance itu lalu coba lagi; aksi dibatalkan, file tidak diubah." }
+  Set-LokanaComStage ('aksi-' + $action)
   if ($action -eq 'sheets') {
     $names = @(); foreach ($s in $wb.Worksheets) { $names += $s.Name }
     Write-Output ($names -join ', ')
@@ -2505,6 +2996,7 @@ try {
     #[cfg(target_os = "windows")]
     let out = {
         let envs = com_attach_envs(attach_hwnd, vec![
+            ("LOKANA_COM_OPERATION", format!("aksi-{action}")),
             ("LOKANA_XL_PATH", target.to_string_lossy().to_string()),
             ("LOKANA_XL_SHEET", sheet.clone()),
             ("LOKANA_XL_RANGE", if range.is_empty() { "A1".into() } else { range.clone() }),
@@ -2515,6 +3007,7 @@ try {
     };
     #[cfg(not(target_os = "windows"))]
     let out = excel_com_powershell(&script, &[
+        ("LOKANA_COM_OPERATION", format!("aksi-{action}")),
         ("LOKANA_XL_PATH", target.to_string_lossy().to_string()),
         ("LOKANA_XL_SHEET", sheet.clone()),
         ("LOKANA_XL_RANGE", if range.is_empty() { "A1".into() } else { range.clone() }),
@@ -2830,27 +3323,45 @@ fn embed_status_of(st: &Option<EmbedState>) -> ExcelEmbedStatus {
                 #[cfg(not(target_os = "windows"))]
                 let circuit_ms = 0u64;
                 if circuit_ms > 0 && s.visible {
-                    format!(
-                        "Excel melawan penempelan: circuit breaker aktif {} detik lagi — Lokana berhenti menyentuh koreksi Excel sementara lalu mencoba lagi (pindah layanan/modal lalu kembali tetap menampilkan Excel). Lihat Detail teknis.",
-                        circuit_ms.div_ceil(1000)
+                    layperson_detail(
+                        "Excel belum mau menempel rapi di Lokana. Lokana berhenti mengoreksinya sebentar lalu mencoba lagi — pindah layanan lalu kembali juga bisa.",
+                        &format!(
+                            "Excel melawan penempelan: circuit breaker aktif {} detik lagi — Lokana berhenti menyentuh koreksi Excel sementara lalu mencoba lagi (pindah layanan/modal lalu kembali tetap menampilkan Excel).",
+                            circuit_ms.div_ceil(1000)
+                        ),
                     )
                 // v0.3.11 veto: ribbon 0/belum penuh =
                 // verdict GAGAL terlihat, bukan hijau.
                 } else if s.diag.contains("NOT RESPONDING") {
-                "Excel NOT RESPONDING di dalam Lokana. Lokana berhenti menyentuhnya (tanpa glue/COM berulang) sampai Excel responsif lagi; lihat Detail teknis.".into()
+                layperson_detail(
+                    "Excel tidak merespons di dalam Lokana. Lokana menunggu sampai Excel responsif lagi; file Anda tidak ditutup paksa.",
+                    "Excel NOT RESPONDING di dalam Lokana. Lokana berhenti menyentuhnya (tanpa glue/COM berulang) sampai Excel responsif lagi.",
+                )
             } else if s.com_diag.contains("wbReadOnly=True") {
-                "Excel tertempel tapi file READ-ONLY (terkunci instance Excel lain / write-reserved). Tutup instance lain itu, lalu buka lagi; lihat Detail teknis (wbFullName/ownerFile/zoneId).".into()
+                layperson_detail(
+                    "File ini hanya bisa dibaca karena sedang terbuka di Excel lain. Tutup Excel itu, lalu buka lagi file ini.",
+                    "Excel tertempel tapi file READ-ONLY (terkunci instance Excel lain / write-reserved). Detail: wbFullName/ownerFile/zoneId.",
+                )
             } else if s.diag.contains("RIBBON: HILANG") {
-                "Excel tertempel tapi RIBBON HILANG (tab File/Home/Insert tidak ada). Watchdog mencoba memulihkan; buka Detail teknis dan kirim screenshot-nya.".into()
+                layperson_detail(
+                    "Excel terbuka, tapi menu atasnya (File, Home, Insert) belum muncul. Lokana mencoba memulihkannya; bila tetap begitu, buka Detail teknis dan kirim screenshot-nya.",
+                    "Excel tertempel tapi RIBBON HILANG (tab File/Home/Insert tidak ada). Watchdog mencoba memulihkan.",
+                )
             } else if s.diag.contains("RIBBON: BELUM PENUH") {
-                "Excel tertempel tapi ribbon BELUM PENUH (tabs-only/minimized). Watchdog mencoba memulihkan; lihat Detail teknis.".into()
+                layperson_detail(
+                    "Excel terbuka, tapi menu atasnya belum tampil penuh. Lokana mencoba memulihkannya; bila tetap begitu, buka Detail teknis.",
+                    "Excel tertempel tapi ribbon BELUM PENUH (tabs-only/minimized). Watchdog mencoba memulihkan.",
+                )
                 } else {
                     "Terbuka di dalam Lokana.".into()
                 }
             },
         },
         None => ExcelEmbedStatus { embedded: false, visible: false, path: String::new(),
-            detail: "Belum ditempel di Lokana. Klik coba lagi.".into() },
+            detail: layperson_detail(
+                "Excel belum tampil di dalam Lokana — coba lagi.",
+                "embedded=false; belum ada window Excel tertempel.",
+            ) },
     }
 }
 
@@ -3565,8 +4076,14 @@ try { Set-Content -LiteralPath $env:LOKANA_COM_MARKER -Value ($markerHwnd + '|' 
 $excel.DisplayAlerts = $false
 $wb = $null; $wbSudahTerbuka = $false
 try {
+  Set-LokanaComStage 'sebelum-open'
   foreach ($cand in $excel.Workbooks) { try { if ($cand.FullName -ieq $env:LOKANA_XL_PATH) { $wb = $cand; $wbSudahTerbuka = $true; break } } catch {} }
-  if ($null -eq $wb) { $wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH, 0, $false, 5, '', '', $true) }
+  if ($null -eq $wb) {
+    Set-LokanaComStage 'workbooks-open'
+    $wb = $excel.Workbooks.Open($env:LOKANA_XL_PATH, 0, $false, 5, '', '', $true)
+    Set-LokanaComStage 'sesudah-open'
+  } else { Set-LokanaComStage 'workbook-sudah-terbuka' }
+  Set-LokanaComStage 'cek-readonly'
   if ($wb.ReadOnly) {
     $roName = $wb.FullName
     if (-not $wbSudahTerbuka) {
@@ -3598,6 +4115,7 @@ if ($wbWinHwndEarly -ne 0) {
 # Aktivasi window workbook target dulu: WindowState +
 # CommandBars ribbon SDI mengikuti window aktif, restore
 # sesudah ini mengenai ribbon workbook tab ini.
+Set-LokanaComStage 'aktivasi-workbook'
 try { $wb.Windows.Item(1).Activate() } catch {}
 try { $wb.Activate() } catch {}
 # Free-native WindowState MINIMAL saat open saja, dicatat:
@@ -3614,7 +4132,9 @@ try { if ($wbState0 -eq -4140) { $wb.Windows.Item(1).WindowState = -4143; $windo
 # Ribbon restore UNGATED (veto v0.3.11), childH=-1 belum
 # terukur sebelum glue: HideRibbon tidak di-toggle di sini,
 # reassert pasca-glue yang mengukur child h=0 yang boleh.
+Set-LokanaComStage 'ribbon-restore'
 $ribbonDiag = Restore-LokanaRibbon $excel -1 -1
+Set-LokanaComStage 'diag-workbook'
 $wbDiag = Get-LokanaWorkbookDiag $excel $wb
 $regDiag = Get-LokanaRibbonRegistry $excel
 $appState = try { $excel.WindowState } catch { '?' }
@@ -3626,13 +4146,17 @@ $wbState = try { $wb.Windows.Item(1).WindowState } catch { '?' }
 $wbWinHwnd = try { [int64]$wb.Windows.Item(1).Hwnd } catch { 0 }
 if ($wbWinHwnd -eq 0) { $wbWinHwnd = [int64]$excel.Hwnd }
 try { Set-Content -LiteralPath $env:LOKANA_COM_MARKER -Value ([string]$wbWinHwnd + '|' + $(if ($alerts0) { '1' } else { '0' }) + '|wb') } catch {}
+Set-LokanaComStage 'selesai'
 Write-Output ("{0}|{1}|appHwnd={2} wbWindowHwnd={0} attach={8} wbSudahTerbuka={9} appWindowState={3} wbWindowState={4} visibleSebelumOpen=$visSebelumOpen appWindowStateSebelum=$appState0 wbWindowStateSebelum=$wbState0 windowStateDipaksa=[$windowStateDipaksa] {5} {6} {7}" -f $wbWinHwnd, $excel.Version, $excel.Hwnd, $appState, $wbState, $ribbonDiag, $wbDiag, $regDiag, $attach, $wbSudahTerbuka)
 "#
     );
-    let envs = com_attach_envs(attach_hwnd, vec![(
-        "LOKANA_XL_PATH",
-        target.to_string_lossy().to_string(),
-    )]);
+    let envs = com_attach_envs(attach_hwnd, vec![
+        ("LOKANA_COM_OPERATION", "buka-workbook".to_string()),
+        (
+            "LOKANA_XL_PATH",
+            target.to_string_lossy().to_string(),
+        ),
+    ]);
     let out = excel_com_acquire_run(&script, &envs, attach_hwnd)
         .map_err(|e| format!("{e} lokanaFreshOpenError=1"))?;
     let hwnd_raw: isize = out.split('|').next().and_then(|v| v.trim().parse().ok())
@@ -3681,6 +4205,7 @@ fn oleacc_dll_file_name() -> String {
 #[cfg(target_os = "windows")]
 const OLEACC_LOAD_PS: &str = r#"
 function Ensure-LokanaOleacc {
+  if (Get-Command Set-LokanaComStage -ErrorAction SilentlyContinue) { Set-LokanaComStage 'muat-oleacc' }
   if ('LokanaOleacc' -as [type]) { return }
   $oleDll = Join-Path $env:TEMP $env:LOKANA_OLEACC_DLL
   $oleSrc = $env:LOKANA_OLEACC_SRC
@@ -3750,6 +4275,7 @@ function Get-LokanaExcelFromExcel7($excel7) {
 #[cfg(target_os = "windows")]
 const ATTACH_BODY_PS: &str = r#"
 $ErrorActionPreference = 'Stop'
+Set-LokanaComStage 'attach-instance'
 $attach = 'gagal'; $excel = $null; $win = $null; $attachErr = ''
 $winHwndNativeOM = 0
 $excel7 = [IntPtr][int64]$env:LOKANA_XL_EXCEL7
@@ -3791,6 +4317,7 @@ if ($null -eq $excel) {
   Write-Output ("attach=gagal hwndTertempel={0} excel7={1} restore TIDAK diterapkan attachErr=[{2}]" -f $env:LOKANA_XL_HWND, $env:LOKANA_XL_EXCEL7, $attachErr)
   exit 0
 }
+Set-LokanaComStage 'verifikasi-instance'
 $hwndCOM = try { [int64]$excel.Hwnd } catch { 0 }
 $set = Get-LokanaWindowSet $excel
 $winHwnds = @($set.Wins); $wbWinHwnds = @($set.WbWins)
@@ -3840,6 +4367,7 @@ if (-not $instanceBenar) {
   Write-Output ("attach={0}-beda hwndCOM={1} hwndTertempel={2} windowsInstance=[{3}] workbookWindowsInstance=[{4}] winHwndNativeOM={5} restore TIDAK diterapkan (instance lain, bukan sukses) attachErr=[{6}]" -f $attach, $hwndCOM, $env:LOKANA_XL_HWND, ($winHwnds -join ','), ($wbWinHwnds -join ','), $winHwndNativeOM, $attachErr)
   exit 0
 }
+Set-LokanaComStage 'attach-selesai'
 "#;
 #[cfg(target_os = "windows")]
 fn attach_ps() -> String {
@@ -3856,7 +4384,7 @@ fn attach_ps() -> String {
 fn com_excel_acquire_ps(attach_hwnd: Option<isize>) -> String {
     match attach_hwnd {
         Some(_) => attach_ps(),
-        None => "$ErrorActionPreference = 'Stop'\n$attach = 'new'; $win = $null; $attachErr = ''\n$excel = New-Object -ComObject Excel.Application\n"
+        None => "$ErrorActionPreference = 'Stop'\nSet-LokanaComStage 'instance-baru'\n$attach = 'new'; $win = $null; $attachErr = ''\n$excel = New-Object -ComObject Excel.Application\nSet-LokanaComStage 'instance-baru-selesai'\n"
             .to_string(),
     }
 }
@@ -3937,6 +4465,7 @@ fn excel_com_probe_workbook(
         .join(";");
     let body = r#"
 $ErrorActionPreference = 'Stop'
+Set-LokanaComStage 'probe-workbook'
 $attachErr = ''
 $found = $null; $foundRo = $false; $foundVis = $false; $checked = 0
 foreach ($cand in ($env:LOKANA_XL_CANDIDATES -split ';')) {
@@ -3973,6 +4502,7 @@ if ($null -ne $found) {
     let out = excel_com_powershell_attached(
         &script,
         &[
+            ("LOKANA_COM_OPERATION", "probe-workbook".to_string()),
             ("LOKANA_XL_PATH", target_path.to_string()),
             ("LOKANA_XL_CANDIDATES", cand_env),
             ("LOKANA_OLEACC_DLL", oleacc_dll_file_name()),
@@ -3993,12 +4523,14 @@ fn excel_com_ribbon_reassert(expect_hwnd: isize, target_path: &str, activate: bo
     let (health, top) = embed_win::ribbon_health_of(expect_hwnd);
     let (child_h, child_vis) = hide_ribbon_gate(top, health);
     let body = r#"
+Set-LokanaComStage 'cari-workbook'
 $wb = $null
 foreach ($cand in $excel.Workbooks) {
   try { if ($cand.FullName -ieq $env:LOKANA_XL_PATH) { $wb = $cand; break } } catch {}
 }
 $actErr = ''
 if ($env:LOKANA_XL_ACTIVATE -eq '1') {
+  Set-LokanaComStage 'aktivasi-workbook'
   # Aktivasi window workbook TARGET dulu: di SDI,
   # Application.WindowState + CommandBars ribbon mengikuti
   # window aktif, jadi restore sesudah ini mengenai ribbon
@@ -4017,7 +4549,9 @@ $appState1 = $appState0
 $wbState1 = $wbState0
 $stateErrText = (($stateErrs -join '; ') -replace '[|\r\n]', ' ')
 $actErr = ($actErr -replace '[|\r\n]', ' ')
+Set-LokanaComStage 'ribbon-restore'
 $ribbonDiag = Restore-LokanaRibbon $excel ([int]$env:LOKANA_XL_CHILD_H) ([int]$env:LOKANA_XL_CHILD_VIS)
+Set-LokanaComStage 'diag-workbook'
 $wbDiag = Get-LokanaWorkbookDiag $excel $wb
 $wbWinHwnd = if ($null -ne $wb) { try { [int64]$wb.Windows.Item(1).Hwnd } catch { 0 } } else { 0 }
 Write-Output ("attach={0} hwndCOM={1} hwndTertempel={2} wbWindowHwnd={3} excel7={4} activate={5} activateErr=[{6}] appWindowState={7}->{8} wbWindowState={9}->{10} windowStateDipaksa=tidak windowStateErr=[{11}] {12} {13} attachErr=[{14}]" -f $attach, $hwndCOM, $env:LOKANA_XL_HWND, $wbWinHwnd, $env:LOKANA_XL_EXCEL7, $env:LOKANA_XL_ACTIVATE, $actErr, $appState0, $appState1, $wbState0, $wbState1, $stateErrText, $ribbonDiag, $wbDiag, $attachErr)
@@ -4027,6 +4561,7 @@ Write-Output ("attach={0} hwndCOM={1} hwndTertempel={2} wbWindowHwnd={3} excel7=
     // supaya Excel hung tidak menggantung inflight lama;
     // open pertama tetap 20s lewat excel_com_open.
     let mut reassert_envs: Vec<(&str, String)> = vec![
+            ("LOKANA_COM_OPERATION", "ribbon-reassert".to_string()),
             ("LOKANA_XL_HWND", expect_hwnd.to_string()),
             ("LOKANA_XL_EXCEL7", excel7.to_string()),
             ("LOKANA_XL_PATH", target_path.to_string()),
@@ -4067,6 +4602,7 @@ fn excel_com_close_workbook(
 ) -> Result<String, String> {
     let excel7 = embed_win::excel7_child(expect_hwnd);
     let body = r#"
+Set-LokanaComStage 'cari-workbook'
 $wb = $null
 foreach ($cand in $excel.Workbooks) {
   try { if ($cand.FullName -ieq $env:LOKANA_XL_PATH) { $wb = $cand; break } } catch {}
@@ -4076,6 +4612,7 @@ if ($null -eq $wb) {
   Write-Output ("wbFound=0 saved=True closed=1 workbooksAfter={0} quit=0 attach={1} hwndCOM={2}" -f $sisa0, $attach, $hwndCOM)
   exit 0
 }
+Set-LokanaComStage 'probe-saved'
 $saved = try { [bool]$wb.Saved } catch { $false }
 $ro = try { [bool]$wb.ReadOnly } catch { '?' }
 if ($env:LOKANA_XL_CLOSE_MODE -eq 'probe') {
@@ -4087,6 +4624,7 @@ try { Set-Content -LiteralPath $env:LOKANA_COM_MARKER -Value ([string]$env:LOKAN
 # DisplayAlerts mati selama Close: user sudah memilih
 # simpan/buang di dialog Lokana, Excel tidak bertanya lagi.
 $excel.DisplayAlerts = $false
+Set-LokanaComStage 'tutup-workbook'
 try {
   $wb.Close($env:LOKANA_XL_CLOSE_MODE -eq 'save')
 } finally {
@@ -4105,6 +4643,7 @@ Write-Output ("wbFound=1 saved={0} readOnly={1} closed={2} workbooksAfter={3} qu
 "#;
     let script = format!("{}\n{}", attach_ps(), body);
     let mut close_envs: Vec<(&str, String)> = vec![
+            ("LOKANA_COM_OPERATION", format!("tutup-workbook-{mode}")),
             ("LOKANA_XL_HWND", expect_hwnd.to_string()),
             ("LOKANA_XL_EXCEL7", excel7.to_string()),
             ("LOKANA_XL_PATH", target_path.to_string()),
@@ -4375,7 +4914,7 @@ pub async fn xl_excel_embed_open(
         xl_excel_embed_open_sync(app, id, rel, rect)
     })
     .await
-    .unwrap_or_else(|e| Err(format!("Thread COM Excel gagal: {e}")))
+    .unwrap_or_else(|e| Err(layperson_detail("Permintaan ke Excel gagal dijalankan. Coba lagi; bila tetap gagal, buka Detail teknis.", &format!("Thread COM Excel gagal: {e}"))))
 }
 fn xl_excel_embed_open_sync(
     app: AppHandle, id: String, rel: String, rect: EmbedRect,
@@ -4980,7 +5519,7 @@ pub async fn xl_excel_embed_resize(rect: EmbedRect, visible: bool) -> ExcelEmbed
             embedded: false,
             visible: false,
             path: String::new(),
-            detail: format!("Thread Excel gagal: {e}"),
+            detail: layperson_detail("Excel belum bisa diperiksa di Lokana. Coba lagi; bila tetap gagal, buka Detail teknis.", &format!("Thread Excel gagal: {e}")),
         })
 }
 fn xl_excel_embed_resize_sync(rect: EmbedRect, visible: bool) -> ExcelEmbedStatus {
@@ -4998,7 +5537,7 @@ pub async fn xl_excel_embed_hide() -> ExcelEmbedStatus {
             embedded: false,
             visible: false,
             path: String::new(),
-            detail: format!("Thread Excel gagal: {e}"),
+            detail: layperson_detail("Excel belum bisa diperiksa di Lokana. Coba lagi; bila tetap gagal, buka Detail teknis.", &format!("Thread Excel gagal: {e}")),
         })
 }
 fn xl_excel_embed_hide_sync() -> ExcelEmbedStatus {
@@ -5019,7 +5558,7 @@ pub async fn xl_excel_embed_detach(app: AppHandle) -> ExcelEmbedStatus {
             embedded: false,
             visible: false,
             path: String::new(),
-            detail: format!("Thread Excel gagal: {e}"),
+            detail: layperson_detail("Excel belum bisa diperiksa di Lokana. Coba lagi; bila tetap gagal, buka Detail teknis.", &format!("Thread Excel gagal: {e}")),
         })
 }
 fn xl_excel_embed_detach_sync(app: AppHandle) -> ExcelEmbedStatus {
@@ -5115,7 +5654,7 @@ pub async fn xl_excel_embed_close(app: AppHandle) -> ExcelEmbedStatus {
             embedded: false,
             visible: false,
             path: String::new(),
-            detail: format!("Thread Excel gagal: {e}"),
+            detail: layperson_detail("Excel belum bisa diperiksa di Lokana. Coba lagi; bila tetap gagal, buka Detail teknis.", &format!("Thread Excel gagal: {e}")),
         })
 }
 fn xl_excel_embed_close_sync(app: AppHandle) -> ExcelEmbedStatus {
@@ -5175,7 +5714,7 @@ pub async fn xl_excel_embed_status() -> ExcelEmbedStatus {
             embedded: false,
             visible: false,
             path: String::new(),
-            detail: format!("Thread Excel gagal: {e}"),
+            detail: layperson_detail("Excel belum bisa diperiksa di Lokana. Coba lagi; bila tetap gagal, buka Detail teknis.", &format!("Thread Excel gagal: {e}")),
         })
 }
 fn xl_excel_embed_status_sync() -> ExcelEmbedStatus {
@@ -5260,7 +5799,7 @@ pub async fn xl_workbook_tabs(app: AppHandle) -> WorkbookTabsState {
         tabs_state("")
     })
     .await
-    .unwrap_or_else(|e| tabs_state(&format!("Thread tab Excel gagal: {e}")))
+    .unwrap_or_else(|e| tabs_state(&layperson_detail("Tab Excel belum bisa diperiksa. Coba lagi; bila tetap gagal, buka Detail teknis.", &format!("Thread tab Excel gagal: {e}"))))
 }
 
 /// Aktifkan tab: window workbook-nya ditempel ke pane,
@@ -5275,7 +5814,7 @@ pub async fn xl_workbook_activate(
         xl_workbook_activate_sync(app, path, rect)
     })
     .await
-    .unwrap_or_else(|e| Err(format!("Thread tab Excel gagal: {e}")))
+    .unwrap_or_else(|e| Err(layperson_detail("Tab Excel belum bisa dibuka atau ditutup. Coba lagi; bila tetap gagal, buka Detail teknis.", &format!("Thread tab Excel gagal: {e}"))))
 }
 fn xl_workbook_activate_sync(
     app: AppHandle, path: String, rect: EmbedRect,
@@ -5309,7 +5848,7 @@ pub async fn xl_workbook_close(
         xl_workbook_close_sync(app, path, save, rect)
     })
     .await
-    .unwrap_or_else(|e| Err(format!("Thread tab Excel gagal: {e}")))
+    .unwrap_or_else(|e| Err(layperson_detail("Tab Excel belum bisa dibuka atau ditutup. Coba lagi; bila tetap gagal, buka Detail teknis.", &format!("Thread tab Excel gagal: {e}"))))
 }
 fn xl_workbook_close_sync(
     app: AppHandle, path: String, save: Option<bool>, rect: EmbedRect,
@@ -5447,9 +5986,12 @@ fn xl_workbook_close_sync(
         }
         if !opened {
             if let Some(first) = candidates.first() {
-                detail = format!(
-                    "{detail} Tab tetangga belum bisa dibuka ({last_err}). Klik tab {} untuk mencoba lagi.",
-                    first.name
+                detail = layperson_detail(
+                    &format!(
+                        "{detail} Tab tetangga belum bisa dibuka. Klik tab {} untuk mencoba lagi.",
+                        first.name
+                    ),
+                    &last_err,
                 );
             }
         }
@@ -5533,20 +6075,20 @@ mod embed_tests {
         // tidak pernah WM_CLOSE, visible boleh sesudah
         // alerts pulih, hwnd tertempel/PID sama tidak disentuh.
         assert_eq!(
-            orphan_timeout_action(111, 222, "XLMAIN", 10, 20, true),
+            orphan_timeout_action(111, 222, "XLMAIN", 10, 20, true, true, Some(true)),
             OrphanTimeoutAction::CloseVisible
         );
         assert_eq!(
-            orphan_timeout_action(111, 222, "XLMAIN", 10, 20, false),
+            orphan_timeout_action(111, 222, "XLMAIN", 10, 20, false, false, Some(true)),
             OrphanTimeoutAction::ShowHidden,
             "hidden unsaved: tampilkan, jangan WM_CLOSE bypass dialog"
         );
         assert_eq!(
-            orphan_timeout_action(222, 222, "XLMAIN", 10, 20, false),
+            orphan_timeout_action(222, 222, "XLMAIN", 10, 20, false, true, Some(true)),
             OrphanTimeoutAction::Leave
         );
         assert_eq!(
-            orphan_timeout_action(111, 222, "XLMAIN", 20, 20, false),
+            orphan_timeout_action(111, 222, "XLMAIN", 20, 20, false, true, Some(true)),
             OrphanTimeoutAction::Leave,
             "instance tab yang sama tidak ditutup"
         );
@@ -5597,6 +6139,11 @@ mod embed_tests {
     fn embed_status_fallback_is_honest() {
         let s = embed_status_of(&None);
         assert!(!s.embedded && s.detail.contains("coba lagi"));
+        // Teks Jessica: status awam + detail sesudah separator.
+        let (lay, detail) = s.detail.split_once("|||LOKANA_DETAIL|||").unwrap();
+        assert!(lay.contains("Excel belum tampil di dalam Lokana"));
+        assert!(!lay.contains("embedded="));
+        assert!(detail.contains("embedded=false"));
     }
 }
 

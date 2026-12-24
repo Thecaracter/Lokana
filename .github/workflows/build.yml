@@ -79,7 +79,12 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         shell: powershell
         run: |
-          npx tauri build --target ${{ matrix.target }} --bundles nsis,msi
+          # Beta: NSIS saja. WiX/MSI menolak versi prerelease
+          # non-numeric (0.3.19-beta.1) dan bisa menggagalkan
+          # seluruh build; stabil tetap nsis,msi.
+          if ("${{ github.ref_name }}" -match "-beta\.") { $bundles = "nsis" } else { $bundles = "nsis,msi" }
+          Write-Host "Bundles: $bundles"
+          npx tauri build --target ${{ matrix.target }} --bundles $bundles
           Write-Host "BUILD_EXIT=$LASTEXITCODE"
           exit $LASTEXITCODE
       - name: Verify installer artifact, PE arch, silent install test
@@ -92,11 +97,11 @@ jobs:
           if ($setup.Length -lt 1MB) { throw "installer suspiciously small" }
           if ($setup.Name -notmatch "_${{ matrix.arch }}-setup\.exe$") { throw "setup name $($setup.Name) does not carry arch ${{ matrix.arch }}" }
           $msi = Get-ChildItem -Recurse $bundle -Filter "*.msi" | Select-Object -First 1
-          if (-not $msi) { throw "msi installer artifact not found" }
+          if ("${{ github.ref_name }}" -notmatch "-beta\." -and -not $msi) { throw "msi installer artifact not found" }
           $sig = Get-ChildItem -Recurse $bundle -Filter "*setup.exe.sig" | Select-Object -First 1
           if (-not $sig) { throw "updater signature .sig not found (createUpdaterArtifacts/signing broken)" }
           Write-Host "Updater signature: $($sig.FullName) ($($sig.Length) bytes)"
-          Write-Host "MSI: $($msi.FullName) ($($msi.Length) bytes)"
+          if ($msi) { Write-Host "MSI: $($msi.FullName) ($($msi.Length) bytes)" }
           # PE machine type of the app exe must match the target arch
           # (the NSIS stub itself is always 32-bit, so check Lokana.exe).
           $exe = "src-tauri/target/${{ matrix.target }}/release/lokana.exe"
@@ -203,16 +208,50 @@ jobs:
               "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
               "platforms": platforms,
           }
-          json.dump(manifest, open("dist/latest.json", "w"), indent=2)
+          beta = "-beta." in version
+          manifest_name = "latest-beta.json" if beta else "latest.json"
+          json.dump(manifest, open(f"dist/{manifest_name}", "w"), indent=2)
           print(json.dumps(manifest, indent=2)[:800])
           PYEOF
-          assets=$(find dist -type f \( -name '*setup.exe' -o -name '*.msi' -o -name '*.sig' -o -name 'latest.json' \) | sort)
+          assets=$(find dist -type f \( -name '*setup.exe' -o -name '*.msi' -o -name '*.sig' -o -name 'latest.json' -o -name 'latest-beta.json' \) | sort)
           echo "$assets"
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" $assets --clobber
-            gh release edit "$GITHUB_REF_NAME" --title "Lokana $GITHUB_REF_NAME" --notes-file "$notes" --latest
+          # Kanal beta: tag vX.Y.Z-beta.N = prerelease, TIDAK
+          # pernah --latest, jadi releases/latest (stabil) dan
+          # latest.json stabil tidak tersentuh. Manifest beta
+          # juga disalin ke rilis bergulir tag "beta" supaya
+          # endpoint updater beta tetap satu URL selamanya.
+          case "$GITHUB_REF_NAME" in
+            *-beta.*) channel=beta ;;
+            *) channel=stable ;;
+          esac
+          if [ "$channel" = beta ]; then
+            if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+              gh release upload "$GITHUB_REF_NAME" $assets --clobber
+              gh release edit "$GITHUB_REF_NAME" --title "Lokana $GITHUB_REF_NAME (beta)" --notes-file "$notes" --prerelease
+            else
+              gh release create "$GITHUB_REF_NAME" $assets --title "Lokana $GITHUB_REF_NAME (beta)" --notes-file "$notes" --prerelease
+            fi
+            if gh release view beta >/dev/null 2>&1; then
+              gh release upload beta dist/latest-beta.json --clobber
+              gh release edit beta --title "Lokana beta (kanal uji)" --notes "Manifest updater kanal beta. Installer ada di rilis beta terbaru." --prerelease
+            else
+              gh release create beta dist/latest-beta.json --title "Lokana beta (kanal uji)" --notes "Manifest updater kanal beta. Installer ada di rilis beta terbaru." --prerelease --target "$GITHUB_SHA"
+            fi
           else
-            gh release create "$GITHUB_REF_NAME" $assets --title "Lokana $GITHUB_REF_NAME" --notes-file "$notes" --latest
+            if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+              gh release upload "$GITHUB_REF_NAME" $assets --clobber
+              gh release edit "$GITHUB_REF_NAME" --title "Lokana $GITHUB_REF_NAME" --notes-file "$notes" --latest
+            else
+              gh release create "$GITHUB_REF_NAME" $assets --title "Lokana $GITHUB_REF_NAME" --notes-file "$notes" --latest
+            fi
+            # Konvergensi beta->stabil: manifest stabil disalin
+            # ke kanal beta supaya pengguna beta naik ke stabil
+            # ini (semver stabil > beta basis sama).
+            if gh release view beta >/dev/null 2>&1; then
+              cp dist/latest.json dist/latest-beta.json
+              gh release upload beta dist/latest-beta.json --clobber
+              gh release edit beta --prerelease
+            fi
           fi
   # Porting Fase 0 (Linux/Mac): build-only proof that Lokana
   # compiles and bundles off Windows. Runs on pull requests and

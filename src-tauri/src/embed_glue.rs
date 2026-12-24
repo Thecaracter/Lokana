@@ -1358,6 +1358,13 @@ pub mod embed_win {
     pub fn is_hung(raw: isize) -> bool {
         raw != 0 && unsafe { IsHungAppWindow(hwnd(raw)).as_bool() }
     }
+    /// Jendela menerima input? Dialog modal Excel
+    /// menonaktifkan jendela pemiliknya; dialog modeless
+    /// (Find/Replace) tidak. Dipakai fail-fast COM supaya
+    /// dialog modeless tidak ikut memblokir operasi.
+    pub fn is_enabled(raw: isize) -> bool {
+        raw != 0 && unsafe { IsWindowEnabled(hwnd(raw)).as_bool() }
+    }
     pub fn owner_usable(raw: isize) -> bool {
         alive(raw)
             && unsafe { IsWindowVisible(hwnd(raw)).as_bool() && !IsIconic(hwnd(raw)).as_bool() }
