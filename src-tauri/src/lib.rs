@@ -1538,8 +1538,9 @@ fn layout_order(
 /// the active service by exactly this much while a drawer
 /// is open, so the HTML drawer and the native service never
 /// overlap.
+static DRAWER_W_PX: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(380);
 fn drawer_width(window: &tauri::Window) -> f64 {
-    (380.0f64)
+    (DRAWER_W_PX.load(std::sync::atomic::Ordering::SeqCst) as f64)
         .min(logical_inner_size(window).width - 108.0)
         .max(0.0)
 }
@@ -4136,7 +4137,7 @@ fn begin_graceful_shutdown(app: &tauri::AppHandle) {
     // mati; veto PR #27 blocker 7).
     workspace::restore_workbook_windows_on_exit(app);
     for wv in app.webviews().values() {
-        if wv.label().starts_with("service-") || wv.label() == POPUP_LABEL {
+        if wv.label().starts_with("service-") || wv.label() == POPUP_LABEL || wv.label() == MUSE_LOGIN_LABEL {
             let _ = wv.close();
         }
     }
@@ -4530,7 +4531,12 @@ fn set_services_parked(app: tauri::AppHandle, state: State<'_, AppState>, parked
 /// taken or freed, and once with `false` at startup, so the
 /// flag can never outlive a drawer.
 #[tauri::command]
-fn set_drawer_open(app: tauri::AppHandle, state: State<'_, AppState>, open: bool) {
+fn set_drawer_open(app: tauri::AppHandle, state: State<'_, AppState>, open: bool, width: Option<f64>) {
+    if let Some(w) = width {
+        if w.is_finite() && w > 0.0 {
+            DRAWER_W_PX.store(w.clamp(300.0, 560.0) as u32, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
     *state.drawer_open.lock().unwrap() = open;
     if let Some(window) = state.main_window.lock().unwrap().clone() {
         layout_services(&app, &state, &window);
@@ -4728,7 +4734,8 @@ async fn open_muse_login(
     let (pos, size) = muse_login_bounds(&rect);
     MUSE_LOGIN_OPEN.store(true, std::sync::atomic::Ordering::SeqCst);
     if let Some(wv) = app.get_webview(MUSE_LOGIN_LABEL) {
-        let _ = wv.navigate(url);
+        // Sudah ada: tampilkan apa adanya TANPA navigate ulang,
+        // supaya chat/scroll/sesi tidak reload (login persisten).
         set_bounds_logical(&wv, pos, size);
         let _ = wv.show();
         wv.set_focus().map_err(|e| format!("Login Muse gagal difokuskan: {e}"))?;
@@ -4761,6 +4768,23 @@ async fn open_muse_login(
                 let _ = app_for_nav.emit_to(UI_LABEL, "muse-login-done", ());
             }
             true
+        })
+        .on_page_load({
+            let app_for_load = app.clone();
+            move |_wv, payload| {
+                if payload.event() == PageLoadEvent::Finished {
+                    let u = payload.url();
+                    if muse_login_is_auth_url(u) {
+                        let _ = app_for_load.emit_to(UI_LABEL, "muse-login-needed", ());
+                    } else if u.host_str() == Some("muse.ai") {
+                        // Halaman muse.ai selesai dimuat tanpa
+                        // redirect auth = sesi tersimpan masih hidup,
+                        // walau flag UI hilang. Ini yang dulu hilang:
+                        // done hanya sesudah kunjungan auth.
+                        let _ = app_for_load.emit_to(UI_LABEL, "muse-login-done", ());
+                    }
+                }
+            }
         });
     let wv = window.add_child(builder, pos, size)
         .map_err(|e| format!("Login Muse gagal dibuat: {e}"))?;
@@ -4780,9 +4804,13 @@ fn muse_login_resize(app: tauri::AppHandle, rect: MuseLoginRect) {
 }
 #[tauri::command]
 fn close_muse_login(app: tauri::AppHandle) {
+    // Sembunyikan, JANGAN hancurkan: webview + sesi + chat tetap
+    // hidup, buka lagi langsung tampil tanpa login/reload ulang.
+    // Profil persisten profiles/muse-login tetap sumber sesi
+    // antar-restart; password tidak pernah dibaca/disimpan.
     MUSE_LOGIN_OPEN.store(false, std::sync::atomic::Ordering::SeqCst);
     if let Some(wv) = app.get_webview(MUSE_LOGIN_LABEL) {
-        let _ = wv.close();
+        let _ = wv.hide();
     }
 }
 

@@ -117,9 +117,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.19-4");
-assert.equal(tauriConf.version, "0.3.19-4");
-assert.ok(cargoToml.includes('version = "0.3.19-4"'));
+assert.equal(pkg.version, "0.3.19-5");
+assert.equal(tauriConf.version, "0.3.19-5");
+assert.ok(cargoToml.includes('version = "0.3.19-5"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -485,7 +485,7 @@ console.log("v0.3.5 Excel full pane tests OK");
 
 assert.ok(js.includes("Excel rect = WA service pane rect exactly"), "Excel fits like WA pane");
 assert.ok(js.includes("panel Muse open/closed -> Excel refits remaining pane"), "drawer open/close refits Excel");
-assert.ok(js.includes("satu lebar panel 380px") && js.includes("xlEmbedSync(false)"), "lebar panel tunggal 380, Excel refit saat panel buka/tutup");
+assert.ok(js.includes("agentPanelW") && js.includes("xlEmbedSync(false)"), "slider lebar panel AI, Excel refit saat panel buka/tutup");
 console.log("v0.3.5 panel open/closed/drag refit tests OK");
 
 // v0.3.6 Excel fit persis pane WA + diagnostics rect
@@ -498,7 +498,7 @@ assert.ok(js.includes('"agentPanel", "inboxPanel", "dlPanel"'), "any visible dra
 assert.ok(js.includes("drawer_w") && js.includes("hide_sidebar"), "drawer strip + hide flags sent to backend");
 assert.ok(js.includes('el("xlFilePopup")?.hidden'), "file popup hides Excel, Detail teknis reachable");
 assert.ok(js.includes("xlEmbedDiagRefresh") && js.includes("xlEmbedDiagText"), "diag shown in Detail teknis");
-assert.ok(css.includes("#agentPanel{width:min(380px,calc(100vw - 108px))}"), "panel width = Rust drawer_width");
+assert.ok(css.includes("#agentPanel{width:min(var(--agent-w)"), "panel width = slider, sinkron Rust drawer_width");
 assert.ok(existsSync("docs/REVIEW-v0.3.6.md") && existsSync("docs/RELEASE-NOTES-v0.3.6.md"));
 console.log("v0.3.6 Excel WA-pane fit + diagnostics tests OK");
 
@@ -540,7 +540,7 @@ assert.ok(js.includes("forceHide = !!forceHide; // last value wins"), "B2 last q
 assert.ok(wsRs.includes("opening: true, open_id") && glueRs.includes("hide selama Excel dibuka"), "B1 placeholder state before COM, hide during open wins");
 assert.ok(wsRs.includes("excel_com_open") && wsRs.includes("reassert"), "B7 reopen reasserts WindowState via COM");
 assert.ok(wsRs.includes("embed_win::show(hide_hwnd, false)") && wsRs.includes("registry_upsert(tab.clone()"), "multi-workbook: ganti file menyembunyikan tab lama, tidak menutupnya");
-assert.ok(js.includes("xlPanelMaxW") && js.includes("Math.min(640"), "drag panel clamp 640 consistent restore/resize");
+assert.ok(js.includes("agentPanelW") && js.includes("Math.min(560"), "drag panel clamp 560 consistent restore/resize");
 assert.ok(!css.includes(".drawer{width:min(360px,calc(100vw - 92px))}"), "cascade .drawer 360px <=900px removed");
 assert.ok(js.includes("closing panel still occupies the strip"), "panel closing 110ms strip handled");
 const harness2 = readFileSync("src-tauri/tests/embed_glue_harness.rs", "utf8");
@@ -557,9 +557,9 @@ assert.ok(!glueRs.includes("dwm_r.left.max(client_r.left)"), "no DWM+client inte
 assert.ok(wsRs.includes("GetPressedMso('MinimizeRibbon')") && wsRs.includes("ExecuteMso('MinimizeRibbon')") && wsRs.includes("ribbonMinimized="), "COM unminimize ribbon probe + diag");
 assert.ok(wsRs.includes("DisplayFullScreen = $false"), "COM leaves Excel full-screen view");
 assert.ok(harness2.includes("client_top_inset=96") && harness2.includes("ribbon not pushed above pane"), "harness proves ribbon strip inside pane");
-assert.ok(html.includes('id="museSideBtn"') && html.indexOf('id="excelSideBtn"') < html.indexOf('id="museSideBtn"') && html.indexOf('id="museSideBtn"') < html.indexOf('id="addBtn"'), "Muse icon left sidebar aligned with Excel/services");
-assert.ok(js.includes('el("museSideBtn")?.addEventListener("click", toggleMuseSidePanel)'), "sidebar Muse toggles right side-panel");
-assert.ok(js.includes('el("museSideBtn")?.setAttribute("aria-pressed"'), "sidebar Muse pressed state syncs");
+assert.ok(!html.includes('id="museSideBtn"') && html.includes('id="aiBurgerBtn"'), "AI tidak di sidebar, burger di topbar");
+assert.ok(js.includes('el("aiBurgerBtn")?.addEventListener("click", toggleMuseSidePanel)'), "burger toggles right AI panel");
+assert.ok(js.includes('el("aiBurgerBtn")?.setAttribute("aria-expanded"'), "burger expanded state syncs");
 assert.ok(html.includes('id="aiModeClaude"') && html.includes('id="aiModeApiKey"') && js.includes("applyAiMode"), "Muse | API Key toggle kept");
 for (const skill of ["excel-master-kongsi","active-context-reader","data-audit","it-scripting-helper","whatsapp-quick-draft","report-formatter"]) {
   const p = `.agents/skills/${skill}/SKILL.md`;
@@ -690,7 +690,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "login done keeps webview as persistent Muse chat");
   assert.ok(!js.includes('listen("muse-login-done", () => { museLoginHide(true); })'),
     "login done no longer closes the webview");
-  assert.ok(js.includes("museLoggedIn && !museLoginOpen") && js.includes("museLoginShow()"),
+  assert.ok(js.includes("if (!museLoginOpen) museLoginShow();") && js.includes("museLoginShow()"),
     "panel open in Muse mode reopens chat webview when logged in");
   assert.ok(js.includes("Klik Coba lagi. (Screenshot baris ini"),
     "login failure error screenshot-able with retry");
@@ -2144,7 +2144,6 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && css.includes("stroke-width:1.75"),
     "icon set satu bahasa visual stroke 1.75 currentColor");
   assert.ok(html.includes('<use href="#lk-sheet"/>')
-    && html.includes('<use href="#lk-spark"/>')
     && html.includes('<use href="#lk-clip"/>')
     && js.includes('<use href="#lk-x"/>'),
     "icon terpasang sidebar Excel/Muse, lampiran, tutup tab");
@@ -2164,7 +2163,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   // Struktur dock: orb logo #8 -> kapsul Excel+Muse ->
   // layanan -> tambah -> nonaktif/kunci/pengaturan.
   const order = ['class="dockOrb"', 'class="dockCore"',
-    'id="excelSideBtn"', 'id="museSideBtn"', 'id="servicesWrap"',
+    'id="excelSideBtn"', 'id="servicesWrap"',
     'id="addBtn"', 'id="parkedBtn"', 'id="lockBtn"', 'id="settingsBtn"'];
   let at = -1;
   for (const needle of order) {
@@ -2211,7 +2210,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // fail-fast dialog modal. Tanpa bump versi.
 {
   const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkg.version, "0.3.19-4", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkg.version, "0.3.19-5", "penomoran kecil, tengah tetap 3");
   // 1 Stage marker LOKANA_COM_STAGE + label operasi di
   // Detail teknis timeout, stderr tail tidak dibuang.
   assert.ok(wsRs.includes('"LOKANA_COM_STAGE"')
@@ -2320,7 +2319,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // Tanpa bump versi.
 {
   const pkgJ = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkgJ.version, "0.3.19-4", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkgJ.version, "0.3.19-5", "penomoran kecil, tengah tetap 3");
   // 1 Judul: subjek Excel eksplisit, bukan "Belum muncul" saja.
   assert.ok(html.includes("<strong>Excel belum muncul di dalam Lokana.</strong>"),
     "judul banner Excel belum muncul");
@@ -2425,8 +2424,8 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "race buka/tutup panel Muse tidak meninggalkan webview yatim");
   assert.ok(lib.includes("MUSE_LOGIN_OPEN") && lib.includes("Resize basi tidak boleh menghidupkan"),
     "resize basi tidak menghidupkan webview Muse tertutup");
-  assert.ok(css.includes("#agentPanel{width:min(380px") && js.includes('localStorage.removeItem("lokana.agentW")'),
-    "satu lebar panel 380px CSS+JS+Rust, drag bebas dimatikan");
+  assert.ok(css.includes("Glass NON-biru") && js.includes("lokana.agentW") && js.includes("collapsedGroups"),
+    "glass non-biru, slider panel tersimpan, group list collapse");
   assert.ok(html.includes('id="serviceLoading"') && js.includes("showServiceLoading"),
     "area layanan menampilkan status memuat, bukan blank polos");
   assert.ok(!js.includes("buang duplikat persis") && js.includes("svcTag"),
@@ -2451,4 +2450,21 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && ws.includes("budget COM segar satu putaran"),
     "watchdog tidak menyerah permanen sesudah COM sehat host 0");
   console.log("v0.3.19-4 ribbon frame/relayout tests OK");
+}
+
+// Glass non-biru + burger + slider + login persisten (25 Des)
+{
+  const html2=readFileSync("ui/index.html","utf8"), js2=readFileSync("ui/main.js","utf8"),
+        css2=readFileSync("ui/style.css","utf8"), rs2=readFileSync("src-tauri/src/lib.rs","utf8");
+  assert.ok(!html2.includes('id="museSideBtn"') && html2.includes('id="aiBurgerBtn"'), "AI keluar sidebar, burger tunggal");
+  assert.ok(html2.includes('type="range" id="iconSizeSel"'), "slider ukuran ikon user");
+  assert.ok(js2.includes("lokana.agentW") && js2.includes("width: drawerWidthPx()"), "slider panel sinkron Rust");
+  assert.ok(rs2.includes("DRAWER_W_PX") && rs2.includes("width.clamp(300.0, 560.0)") || rs2.includes("w.clamp(300.0, 560.0)"), "Rust clamp lebar drawer");
+  assert.ok(rs2.includes("muse-login-needed") && rs2.includes("PageLoadEvent::Finished"), "sesi tersimpan terdeteksi tanpa auth visit");
+  assert.ok(rs2.includes("Sembunyikan, JANGAN hancurkan"), "tutup panel = hide, bukan destroy/reload");
+  assert.ok(!rs2.includes("let _ = wv.navigate(url);\n        set_bounds_logical(&wv, pos, size);"), "buka lagi tanpa navigate reload");
+  assert.ok(css2.includes("Glass NON-biru") && css2.includes("saturate(110%)"), "glass non-biru tenang");
+  assert.ok(js2.includes("grpHead") || css2.includes("grpHead"), "group list berlabel collapse");
+  assert.ok(css2.includes("Arang Hangat menyeluruh") && js2.includes('lokana.showNames") !== "0"'), "rail 76 berlabel default, token hangat");
+  console.log("glass non-biru burger slider login tests OK");
 }

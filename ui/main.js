@@ -174,7 +174,7 @@ function healDuplicateIds(list) {
 // allowed services/poll. API key + Telegram token live encrypted in
 // config.json under sodium.agentSecrets (Rust/DPAPI) and never ride
 // CFG_KEYS, config export, or import.
-const CFG_KEYS = ["lokana.services", "lokana.pinned", "lokana.disabled", "lokana.groups", "lokana.showNames", "lokana.lastActive", "lokana.onboarded", "lokana.zoom", "lokana.zoomByService", "lokana.maxAlive", "lokana.downloads", "lokana.dlSeenAt", "lokana.lastUpdateCheck", "lokana.updateSource", "lokana.iconSize", "lokana.ytAdblock", "lokana.ytAdblockInfo", "lokana.splitRatio", "lokana.splitCompanion", "lokana.splitOn", "lokana.notifSeenAt", "lokana.inboxPinned", "lokana.mute", "lokana.lockAuto", "lokana.lockTrigger", "lokana.theme", "lokana.batik", "lokana.agent.enabled", "lokana.agent.tgChatId", "lokana.agent.apiBase", "lokana.agent.model", "lokana.agent.allowedServices", "lokana.agent.pollEnabled", "lokana.layoutMode", "lokana.gridRatioY", "lokana.pane2", "lokana.pane3", "lokana.tokenBudget", "lokana.tokenUsage"];
+const CFG_KEYS = ["lokana.services", "lokana.pinned", "lokana.disabled", "lokana.groups", "lokana.showNames", "lokana.lastActive", "lokana.onboarded", "lokana.zoom", "lokana.zoomByService", "lokana.maxAlive", "lokana.downloads", "lokana.dlSeenAt", "lokana.lastUpdateCheck", "lokana.updateSource", "lokana.iconSize", "lokana.ytAdblock", "lokana.ytAdblockInfo", "lokana.splitRatio", "lokana.splitCompanion", "lokana.splitOn", "lokana.notifSeenAt", "lokana.inboxPinned", "lokana.mute", "lokana.lockAuto", "lokana.lockTrigger", "lokana.theme", "lokana.batik", "lokana.agent.enabled", "lokana.agent.tgChatId", "lokana.agent.apiBase", "lokana.agent.model", "lokana.agent.allowedServices", "lokana.agent.pollEnabled", "lokana.layoutMode", "lokana.gridRatioY", "lokana.pane2", "lokana.pane3", "lokana.tokenBudget", "lokana.tokenUsage", "lokana.agentW", "lokana.collapsedGroups", "lokana.museLoggedIn"];
 let cfgRev = parseInt(localStorage.getItem("lokana.cfgRev") || "0", 10) || 0;
 let cfgTimer = null;
 let applyingConfig = false;
@@ -253,10 +253,10 @@ function loadStageCeiling(phase) {
   const st = LOAD_STAGE[phase];
   return st ? st[1] : 0;
 }
-let showNames = localStorage.getItem("lokana.showNames") === "1";
+let showNames = localStorage.getItem("lokana.showNames") !== "0";
 // Sidebar icon size (40/48/56 px button): a CSS variable the
 // stylesheet reads, so low-resolution screens can shrink the icons.
-let iconSize = parseInt(localStorage.getItem("lokana.iconSize") || "48", 10) || 48;
+let iconSize = Math.max(32, Math.min(56, parseInt(localStorage.getItem("lokana.iconSize") || "40", 10) || 40));
 function applyIconSize() {
   document.documentElement.style.setProperty("--svc", iconSize + "px");
   document.documentElement.style.setProperty("--svc-sm", Math.round(iconSize * 28 / 48) + "px");
@@ -599,6 +599,7 @@ function endManualMute() {
 // there. Names compare case-insensitively everywhere here: the
 // list never holds two names that differ only by case.
 let groups = [];
+let collapsedGroups = new Set((() => { try { return JSON.parse(localStorage.getItem("lokana.collapsedGroups") || "[]"); } catch { return []; } })());
 function sameGroupName(a, b) {
   return String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
 }
@@ -812,10 +813,11 @@ function drawerStripOccupied() {
     !drawerLocked &&
     !(inboxPinnedPref && window.innerWidth < INBOX_PIN_MIN_W);
 }
+let agentPanelW = (() => { const w = parseInt(localStorage.getItem("lokana.agentW") || "380", 10); return Number.isFinite(w) ? Math.max(300, Math.min(560, w)) : 380; })();
 function drawerWidthPx() {
-  return drawerStripOccupied()
-    ? Math.min(380, Math.max(0, window.innerWidth - 108))
-    : 0;
+  if (!drawerStripOccupied()) return 0;
+  const want = (drawerState === "muse" || drawerState === "museOverPin") ? agentPanelW : 380;
+  return Math.min(want, Math.max(0, window.innerWidth - 108));
 }
 function reloadSplitPrefs() {
   const r = parseFloat(localStorage.getItem("lokana.splitRatio") || "0.5");
@@ -1476,7 +1478,7 @@ function paintDrawer() {
   agentPanel.hidden = !showCopilot;
   el("agentBtn").setAttribute("aria-expanded", showCopilot ? "true" : "false");
   // v0.3.8 ikon Muse sidebar kiri = toggle side-panel kanan.
-  el("museSideBtn")?.setAttribute("aria-pressed", showCopilot ? "true" : "false");
+  el("aiBurgerBtn")?.setAttribute("aria-expanded", showCopilot ? "true" : "false");
   // Panel ditutup saat login terbuka: webview login ikut tutup,
   // tidak yatim melayang di atas pane.
   if (!showCopilot && window.__museLoginOpen) window.__museLoginHide?.();
@@ -1498,9 +1500,9 @@ async function syncDrawerStrip() {
   // Frozen while a modal owns the screen (v0.19.2): the Rust
   // flag keeps the pre-modal geometry until closePanels
   // syncs the final state with the panes still parked.
-  if (!modalOpen && occupied !== drawerStripSent) {
+  if (!modalOpen && (occupied !== drawerStripSent || occupied)) {
     drawerStripSent = occupied;
-    await invoke("set_drawer_open", { open: occupied }).catch(() => {});
+    await invoke("set_drawer_open", { open: occupied, width: drawerWidthPx() }).catch(() => {});
   }
   layoutSplitChrome();
   paintCrashPanel();
@@ -1697,7 +1699,7 @@ document.addEventListener("click", (e) => {
   // outside press.
   if (drawerState === "closed") return;
   if (path.includes(inboxPanel) || path.includes(dlPanel) || path.includes(agentPanel)) return;
-  if (path.includes(el("inboxBtn")) || path.includes(el("dlBtn")) || path.includes(el("agentBtn")) || path.includes(el("museSideBtn"))) return;
+  if (path.includes(el("inboxBtn")) || path.includes(el("dlBtn")) || path.includes(el("agentBtn")) || path.includes(el("aiBurgerBtn"))) return;
   if (path.some(n => n && n.id === "sidebar")) {
     if (drawerState === "downloadsOverPin") showDrawer("inboxPinned", { noAnim: true });
     return;
@@ -1872,6 +1874,7 @@ function render() {
     [...pinned].sort().join(","), [...disabled].sort().join(","),
     [...unread.entries()].map(([k, v]) => k + ":" + v).join(","),
     [...crashedServices.keys()].sort().join(","),
+    [...collapsedGroups].sort().join(","),
     services.map(x => [x.id, x.name, x.img || "", x.color || "", groupOf(x) || ""].join("|")).join(";"),
   ]);
   if (!panelChanged("rail", railSig) && nav.children.length) {
@@ -1904,13 +1907,19 @@ function render() {
     // divider that introduces a named group carries the group:
     // right-clicking it offers "Mulai kelompok".
     const g = groupOf(s);
-    if (prevGroup !== null && g !== prevGroup && (g || prevGroup)) {
+    if (g !== prevGroup && (g || prevGroup)) {
       const sep = document.createElement("div");
-      sep.className = "svcSep";
+      sep.className = "svcSep grpHead";
       if (g) {
         sep.dataset.group = g;
-        sep.title = "Kelompok " + g;
+        sep.textContent = (collapsedGroups.has(g) ? "▸ " : "▾ ") + g;
+        sep.title = "Kelompok " + g + " — klik buka/tutup, klik kanan menu";
         sep.setAttribute("aria-label", sep.title);
+        sep.addEventListener("click", () => {
+          if (collapsedGroups.has(g)) collapsedGroups.delete(g); else collapsedGroups.add(g);
+          try { localStorage.setItem("lokana.collapsedGroups", JSON.stringify([...collapsedGroups])); } catch (_) {}
+          render();
+        });
         sep.addEventListener("contextmenu", (e) => {
           e.preventDefault();
           openGroupPanel(g);
@@ -1930,6 +1939,7 @@ function render() {
       nav.appendChild(sep);
     }
     prevGroup = g;
+    if (g && collapsedGroups.has(g) && s.id !== activeId) continue;
     const b = document.createElement("button");
     b.className = "svc" + (s.id === activeId ? " active" : "");
     b.dataset.svc = s.id;
@@ -3491,8 +3501,9 @@ el("showNamesToggle").addEventListener("change", () => {
   localStorage.setItem("lokana.showNames", showNames ? "1" : "0"); scheduleConfigSave();
   render();
 });
-el("iconSizeSel").addEventListener("change", () => {
-  iconSize = Number(el("iconSizeSel").value) || 48;
+el("iconSizeSel").addEventListener("input", () => {
+  iconSize = Math.max(32, Math.min(56, Number(el("iconSizeSel").value) || 40));
+  const lab = el("iconSizeLab"); if (lab) lab.textContent = iconSize + "px";
   localStorage.setItem("lokana.iconSize", String(iconSize)); scheduleConfigSave();
   applyIconSize();
   render();
@@ -6416,7 +6427,7 @@ el("updateInstall").addEventListener("click", async () => {
 // Rust via set_adblock_script. The copy bundled with
 // the app is the fallback until a download succeeds. The on/off
 // switch is global for every youtube.com service.
-const ADBLOCK_BUNDLED_VERSION = "1.0.0";
+const ADBLOCK_BUNDLED_VERSION = "1.1.0";
 const ADBLOCK_MANIFEST_URL = "https://raw.githubusercontent.com/aindranto/Sodium/main/adblock/manifest.json";
 const ADBLOCK_SCRIPT_URL = "https://raw.githubusercontent.com/aindranto/Sodium/main/adblock/youtube.js";
 // S6 (v0.17.2): the expected SHA-256 of the adblock script in
@@ -7371,7 +7382,7 @@ function validateImport(snap) {
   }
   if (snap.data["lokana.iconSize"] !== undefined) {
     const iz = parseInt(snap.data["lokana.iconSize"], 10);
-    if (![40, 48, 56].includes(iz)) delete snap.data["lokana.iconSize"];
+    if (!(iz >= 32 && iz <= 56)) delete snap.data["lokana.iconSize"];
   }
   for (const k of Object.keys(snap.data)) {
       if (k.startsWith("sodium.") && snap.data["lokana." + k.slice(7)] === undefined) {
@@ -7581,8 +7592,8 @@ async function reloadImportedState(oldUrls, oldPinned) {
   disabled = store.disabled();
   loadGroups();
   reloadSplitPrefs();
-  showNames = localStorage.getItem("lokana.showNames") === "1";
-  iconSize = parseInt(localStorage.getItem("lokana.iconSize") || "48", 10) || 48;
+  showNames = localStorage.getItem("lokana.showNames") !== "0";
+  iconSize = Math.max(32, Math.min(56, parseInt(localStorage.getItem("lokana.iconSize") || "40", 10) || 40));
   applyIconSize();
   theme = localStorage.getItem("lokana.theme") || "obsidian";
   if (!["glass", "light"].includes(theme)) theme = "obsidian";
@@ -8099,7 +8110,7 @@ async function openAgentDrawer() {
     // Sudah login: panel langsung jadi chat Muse (webview
     // persisten). Belum login: kartu Login Muse saja, tanpa
     // chat agent lokal.
-    if (museLoggedIn && !museLoginOpen) museLoginShow();
+    if (!museLoginOpen) museLoginShow();
   } else {
     agentInput.focus();
   }
@@ -8118,7 +8129,7 @@ el("agentBtn").addEventListener("click", toggleMuseSidePanel);
 // v0.3.8: ikon Muse di sidebar kiri (sejajar WA/YouTube/Excel)
 // men-toggle side-panel kanan gaya ekstensi; Excel refit lewat
 // syncDrawerStrip di showDrawer/closeDrawer.
-el("museSideBtn")?.addEventListener("click", toggleMuseSidePanel);
+el("aiBurgerBtn")?.addEventListener("click", toggleMuseSidePanel);
 el("agentClose").addEventListener("click", () => { if (drawerState === "museOverPin") showDrawer("inboxPinned", { noAnim: true }); else closeDrawer(); });
 // v0.3.0 sidebar Muse BARU khusus Excel. Sidebar layanan lama tidak
 // diubah dan Muse tidak ditambah sebagai layanan. Login resmi dibuka
@@ -8206,6 +8217,11 @@ window.__TAURI__.event.listen("muse-login-done", () => {
   showToast("Login Muse berhasil — chat Muse di panel ini.");
   if (museLoginOpen) invoke("muse_login_resize", { rect: museLoginRect() }).catch(() => {});
   xlEmbedSync(false);
+});
+window.__TAURI__.event.listen("muse-login-needed", () => {
+  museLoggedIn = false;
+  localStorage.removeItem("lokana.museLoggedIn");
+  paintMuseLoginBtn();
 });
 window.addEventListener("resize", () => {
   if (museLoginOpen) invoke("muse_login_resize", { rect: museLoginRect() }).catch(() => {});
@@ -8915,8 +8931,8 @@ async function applyConfigFromRust() {
     loadGroups();
     reloadSplitPrefs();
     await clearStaleGridPanes();
-    showNames = localStorage.getItem("lokana.showNames") === "1";
-    iconSize = parseInt(localStorage.getItem("lokana.iconSize") || "48", 10) || 48;
+    showNames = localStorage.getItem("lokana.showNames") !== "0";
+    iconSize = Math.max(32, Math.min(56, parseInt(localStorage.getItem("lokana.iconSize") || "40", 10) || 40));
     applyIconSize();
     theme = localStorage.getItem("lokana.theme") || "obsidian";
     if (!["glass", "light"].includes(theme)) theme = "obsidian";
@@ -10595,16 +10611,23 @@ try {
 // Excel rect follows via xlEmbedSync. Collapse via Muse toggle/agentClose.
 (function(){
   const panel=el("agentPanel"), handle=el("agentResize"); if(!panel||!handle) return;
-  // Iterasi 2: ONE clamp everywhere — drag, restore, and window
-  // resize all cap at 640px (and innerWidth-220 on narrow
-  // windows). Drag used to allow innerWidth-220 unbounded, so a
-  // wide window could drag past 640 and the restore clamp then
-  // silently shrank the panel on next launch.
-  const xlPanelMaxW=()=>Math.min(640,Math.max(260,window.innerWidth-220));
-  const xlPanelClamp=w=>Math.max(260,Math.min(xlPanelMaxW(),w));
-  // v0.3.19-2: satu lebar panel 380px di CSS+JS+Rust. Drag bebas
-  // lama (260-640) membuat panel menimpa layanan yang hanya
-  // menyusut 380px. Kunci 380, hapus simpanan lama, sembunyikan handle.
-  try{ localStorage.removeItem("lokana.agentW"); }catch(_){}
-  panel.style.width=""; handle.hidden=true;
+  handle.hidden=false;
+  const clampW=w=>Math.max(300,Math.min(560,Math.min(w,Math.max(300,window.innerWidth-76-420))));
+  const applyW=(w,save)=>{ agentPanelW=clampW(w); panel.style.width=agentPanelW+"px";
+    document.documentElement.style.setProperty("--agent-w",agentPanelW+"px");
+    handle.setAttribute("aria-valuenow",String(agentPanelW));
+    if(save){ try{localStorage.setItem("lokana.agentW",String(agentPanelW));}catch(_){} }
+    syncDrawerStrip();
+    if(window.__museLoginOpen) invoke("muse_login_resize",{rect:museLoginRect()}).catch(()=>{});
+  };
+  applyW(agentPanelW,false);
+  let drag=null;
+  handle.addEventListener("pointerdown",e=>{drag={x:e.clientX,w:agentPanelW};handle.setPointerCapture(e.pointerId);e.preventDefault();});
+  handle.addEventListener("pointermove",e=>{if(drag)applyW(drag.w+(drag.x-e.clientX),false);});
+  handle.addEventListener("pointerup",()=>{if(drag){applyW(agentPanelW,true);drag=null;}});
+  handle.addEventListener("dblclick",()=>applyW(380,true));
+  handle.tabIndex=0; handle.setAttribute("role","slider");
+  handle.setAttribute("aria-valuemin","300"); handle.setAttribute("aria-valuemax","560");
+  handle.addEventListener("keydown",e=>{ if(e.key==="ArrowLeft"){applyW(agentPanelW+16,true);e.preventDefault();}
+    if(e.key==="ArrowRight"){applyW(agentPanelW-16,true);e.preventDefault();} });
 })();

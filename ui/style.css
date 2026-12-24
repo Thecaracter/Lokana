@@ -1748,3 +1748,88 @@ body.drawerOccupied #serviceLoading{right:min(380px,calc(100vw - 108px))}
 #agentPanel{width:min(380px,calc(100vw - 108px))!important}
 .agentResize{display:none!important}
 .museLoginBody{margin:0;border:0;border-radius:0}
+
+/* === Glass NON-biru tenang (keluhan Papah 25 Des): glass tetap,
+   biru/neon/aurora/garis bertumpuk dibuang. Default Arang Hangat;
+   opsi Sage/Kopi Susu di preview untuk dipilih Papah.
+   Geometri embed tetap: kolom 76px, topbar 44px. === */
+:root{--agent-w:380px;--warm-bg:#171512;--warm-glass:rgba(38,34,29,.74);
+  --warm-wash:rgba(237,230,218,.06);--warm-ink:#EDE6DA;--warm-mut:#A99F8F;
+  --warm-acc:#C8A165;--warm-line:rgba(237,230,218,.10)}
+body{background:#171512!important}
+#sidebar::before{background:var(--warm-glass)!important;
+  -webkit-backdrop-filter:blur(18px) saturate(110%)!important;
+  backdrop-filter:blur(18px) saturate(110%)!important;
+  border:1px solid var(--warm-line)!important;box-shadow:0 18px 40px rgba(0,0,0,.38)!important}
+#sidebar::after{display:none!important}
+.dockOrb{width:38px;height:38px;border-radius:13px;background:var(--warm-ink)!important;
+  color:#211D18!important;box-shadow:none!important}
+.dockLogo{width:22px;height:22px}
+.dockCore{background:transparent!important;border:0!important;box-shadow:none!important;padding:0}
+.dockCore .svc,#addBtn,#parkedBtn,#lockBtn,#settingsBtn{
+  width:var(--svc)!important;height:var(--svc)!important}
+.lkIconLg{width:18px;height:18px}
+.dockSep{display:none!important}
+.svc{background:var(--warm-wash)!important;border:1px solid transparent!important;
+  box-shadow:none!important;color:var(--warm-mut)!important}
+.svc:hover{background:rgba(237,230,218,.12)!important;color:var(--warm-ink)!important;transform:none!important}
+.svc.active,.svc[aria-pressed="true"]{background:var(--warm-ink)!important;
+  color:#211D18!important;box-shadow:none!important}
+#activePill{background:var(--warm-acc)!important;box-shadow:none!important}
+.svc .badge{background:#D64545!important;box-shadow:none!important;border-color:#171512!important}
+.svc .pin{background:var(--warm-acc)!important;box-shadow:none!important}
+.svcName{color:var(--warm-mut)!important}
+.svcSep.grpHead{width:100%;height:auto;background:none!important;color:var(--warm-mut);
+  font-size:8.5px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;
+  text-align:center;padding:7px 0 2px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.svcSep.grpHead:hover{color:var(--warm-ink)}
+#addBtn{border:1px solid var(--warm-line)!important;color:var(--warm-mut)!important;background:transparent!important}
+#parkedBtn,#lockBtn,#settingsBtn{color:var(--warm-mut)!important}
+#topbar{background:var(--warm-glass)!important;
+  -webkit-backdrop-filter:blur(18px) saturate(110%)!important;
+  backdrop-filter:blur(18px) saturate(110%)!important;
+  border-bottom:1px solid var(--warm-line)!important;box-shadow:none!important}
+#updateBtn{background:var(--warm-wash)!important;color:var(--warm-ink)!important;
+  box-shadow:none!important;border:1px solid var(--warm-line)}
+#updateBtn .updateDot{background:#D64545!important;box-shadow:none!important}
+.aiBurgerBtn{display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 13px;
+  border-radius:999px;border:1px solid var(--warm-line);background:var(--warm-wash);
+  color:var(--warm-ink);font-weight:700;cursor:pointer;flex:none}
+.aiBurgerBtn[aria-expanded="true"]{background:var(--warm-ink);color:#211D18}
+.burgerBars{display:flex;flex-direction:column;gap:3px}
+.burgerBars i{width:16px;height:2px;background:currentColor;border-radius:2px;display:block}
+#agentPanel{width:min(var(--agent-w),calc(100vw - 108px))!important;
+  background:var(--warm-glass)!important;backdrop-filter:blur(20px) saturate(110%)}
+.agentResize{display:block!important;width:10px;left:-5px;cursor:ew-resize}
+.agentResize:hover,.agentResize:focus{background:rgba(200,161,101,.45)!important;outline:none}
+body.drawerOccupied #serviceLoading{right:min(var(--agent-w),calc(100vw - 108px))}
+#serviceLoading{background:#171512!important;color:var(--warm-ink)!important}
+body.drawerOccupied .excelMain{right:min(var(--agent-w),calc(100vw - 108px))!important}
+body.drawerOccupied #linkBar{right:min(var(--agent-w),calc(100vw - 108px))!important}
+body.drawerOccupied #welcome{margin-right:min(var(--agent-w),calc(100vw - 108px))!important}
+/* RAM: backdrop-filter tidak bisa mem-blur webview native
+   WA/Excel/Muse, latar UI solid -> biaya GPU tanpa hasil visual.
+   Glass dipertahankan lewat warna tembus + border lembut. */
+#sidebar::before,#topbar,#agentPanel{
+  -webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+/* v0.3.19-5 Arang Hangat menyeluruh: token dasar ikut hangat
+   (bukan hanya chrome) supaya tombol/panel/drawer tidak biru.
+   Tema light/glass punya spesifisitas lebih tinggi, tetap utuh.
+   Rail 76px berlabel: tile nama tidak terpotong tinggi ikon. */
+:root{--bg:#171512;--chrome:rgba(38,34,29,.74);--panel:#211D18;
+  --raised:rgba(237,230,218,.07);--hover:rgba(237,230,218,.12);
+  --pressed:rgba(237,230,218,.05);--border:rgba(237,230,218,.10);
+  --border-strong:rgba(237,230,218,.18);--border-dash:#C8A165;
+  --text:#EDE6DA;--text-2:#D8CFBE;--muted:#A99F8F;--faint:#857768;
+  --accent:#C8A165;--accent-hover:#D8B47E;--accent-press:#A9744F;
+  --accent-dim:rgba(200,161,101,.16);--on-accent:#211D18}
+body.showNames .dockCore .svc{height:calc(var(--svc) + 14px)!important}
+#agentPanel .museLoginCard,#agentPanel .agentInputBar,
+#agentPanel .agentEmpty{background:rgba(237,230,218,.06)!important;
+  border-color:var(--warm-line)!important;color:var(--warm-ink)}
+#agentPanel .drawerHead{background:transparent!important;border-color:var(--warm-line)!important}
+#agentPanel #museLoginBtn,#agentPanel #agentSendBtn{background:var(--warm-ink)!important;color:#211D18!important}
+#agentPanel #museLoginBtn:hover,#agentPanel #agentSendBtn:hover{background:#D8CFBE!important}
+#agentPanel .agentBubble.user{background:rgba(200,161,101,.18)!important;
+  border-color:var(--warm-line)!important;color:var(--warm-ink)!important}
+#agentPanel #agentInput{background:transparent!important;border-color:transparent!important;color:var(--warm-ink)!important}
