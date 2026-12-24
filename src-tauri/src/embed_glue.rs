@@ -1363,7 +1363,7 @@ pub mod embed_win {
     /// (Find/Replace) tidak. Dipakai fail-fast COM supaya
     /// dialog modeless tidak ikut memblokir operasi.
     pub fn is_enabled(raw: isize) -> bool {
-        raw != 0 && unsafe { IsWindowEnabled(hwnd(raw)).as_bool() }
+        raw != 0 && (get_long(raw, GWL_STYLE) as u32 & WS_DISABLED.0) == 0
     }
     pub fn owner_usable(raw: isize) -> bool {
         alive(raw)

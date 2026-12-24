@@ -2308,7 +2308,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && wsRs.includes("dialog_modal_fail_fast_hanya_target_valid")
     && wsRs.includes("dialog yang menunggu jawaban")
     && glueRs.includes("pub fn is_enabled(")
-    && glueRs.includes("IsWindowEnabled")
+    && glueRs.includes("WS_DISABLED")
     && runnerSlice.includes("embed_win::is_enabled(modal_target)"),
     "keputusan modal murni + owner nonaktif + layperson dialog");
   console.log("excel COM timeout stage/marker/gate/modal tests OK");
