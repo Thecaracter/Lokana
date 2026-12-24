@@ -82,7 +82,7 @@ jobs:
           # Beta: NSIS saja. WiX/MSI menolak versi prerelease
           # non-numeric (0.3.19-beta.1) dan bisa menggagalkan
           # seluruh build; stabil tetap nsis,msi.
-          if ("${{ github.ref_name }}" -match "-beta\.") { $bundles = "nsis" } else { $bundles = "nsis,msi" }
+          $ver = (Get-Content package.json -Raw | ConvertFrom-Json).version; if ($ver -match "-beta\.") { $bundles = "nsis" } else { $bundles = "nsis,msi" }
           Write-Host "Bundles: $bundles"
           npx tauri build --target ${{ matrix.target }} --bundles $bundles
           Write-Host "BUILD_EXIT=$LASTEXITCODE"
@@ -97,7 +97,7 @@ jobs:
           if ($setup.Length -lt 1MB) { throw "installer suspiciously small" }
           if ($setup.Name -notmatch "_${{ matrix.arch }}-setup\.exe$") { throw "setup name $($setup.Name) does not carry arch ${{ matrix.arch }}" }
           $msi = Get-ChildItem -Recurse $bundle -Filter "*.msi" | Select-Object -First 1
-          if ("${{ github.ref_name }}" -notmatch "-beta\." -and -not $msi) { throw "msi installer artifact not found" }
+          $ver = (Get-Content package.json -Raw | ConvertFrom-Json).version; if ($ver -notmatch "-beta\." -and -not $msi) { throw "msi installer artifact not found" }
           $sig = Get-ChildItem -Recurse $bundle -Filter "*setup.exe.sig" | Select-Object -First 1
           if (-not $sig) { throw "updater signature .sig not found (createUpdaterArtifacts/signing broken)" }
           Write-Host "Updater signature: $($sig.FullName) ($($sig.Length) bytes)"
