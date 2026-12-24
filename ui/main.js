@@ -6126,14 +6126,13 @@ el("permSave").addEventListener("click", async () => {
 // Update source: Lokana releases only. Flexible in-app update so
 // users do not reinstall manually: check -> download setup.exe ->
 // SHA-256 verify -> session gate -> re-hash at install click.
-// Kanal update terpisah: stabil hanya melihat rilis stabil
-// (releases/latest mengecualikan prerelease), build beta hanya
-// melihat prerelease beta. Beta tidak pernah mengganggu stabil.
+// Penomoran kecil saja, bukan kanal terpisah: build uji
+// 0.3.19-1, 0.3.19-2, ... lalu final 0.3.19. Angka tengah
+// (3) tidak naik; updater semver menerima urutan ini dan
+// satu endpoint latest.json melayani semuanya.
 const UPDATE_STABLE_URL = "https://api.github.com/repos/Thecaracter/Lokana/releases/latest";
-const UPDATE_BETA_URL = "https://api.github.com/repos/Thecaracter/Lokana/releases?per_page=30";
-function isBetaBuild() { return /-beta\./.test(String(appVer || "")); }
-function getUpdateSource() { return isBetaBuild() ? "lokana-beta" : "lokana"; }
-function updateSourceUrl() { return isBetaBuild() ? UPDATE_BETA_URL : UPDATE_STABLE_URL; }
+function getUpdateSource() { return "lokana"; }
+function updateSourceUrl() { return UPDATE_STABLE_URL; }
 let appVer = "";
 let updateAssetUrl = "";
 let updateReleaseUrl = ""; // S26: the release page, for "Buka di browser"
@@ -6231,9 +6230,8 @@ function refreshUpdateDot() {
   el("updateDot").hidden = !pendingLatest;
 }
 function versionNewer(latest, current) {
-  // Semver prerelease: 0.3.19-beta.2 > 0.3.19-beta.1, dan
-  // 0.3.19 stabil > semua 0.3.19-beta.*, tapi beta basis lebih
-  // tinggi tetap lebih baru dari stabil lama.
+  // Semver: 0.3.19-2 > 0.3.19-1 > 0.3.18, dan final
+  // 0.3.19 > semua 0.3.19-N. Angka tengah tidak naik.
   const parse = v => {
     const s = String(v).replace(/^v/, "");
     const [base, pre = ""] = s.split("-", 2);
@@ -6272,14 +6270,6 @@ async function checkUpdate(manual) {
     if (!res.ok) throw new Error("http " + res.status);
     const payload = await res.json();
     let rel = payload;
-    if (isBetaBuild()) {
-      const betas = (Array.isArray(payload) ? payload : [])
-        .filter(r => r && r.prerelease && /-beta\./.test(String(r.tag_name || "")));
-      const want = rustInfo && rustInfo.version ? "v" + rustInfo.version : "";
-      rel = betas.find(r => r.tag_name === want)
-        || betas.sort((x, y) => versionNewer(x.tag_name, y.tag_name) ? -1 : 1)[0];
-      if (!rel) throw new Error("no beta release");
-    }
     // The fetch succeeded: only now is the check schedule consumed.
     // A failed check (offline at startup, say) must not burn the
     // day's slot the way the pre-v0.8.0 code did.

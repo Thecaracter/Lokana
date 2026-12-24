@@ -36,7 +36,7 @@ function versionNewer(latest, current) {
 assert.equal(versionNewer("0.2.0", "0.1.0"), true);
 assert.equal(versionNewer("0.1.0", "0.1.0"), false);
 assert.equal(versionNewer("0.1.0", "0.2.0"), false);
-assert.equal(versionNewer("1.0.0-beta", "0.9.9"), true);
+assert.equal(versionNewer("1.0.0-1", "0.9.9"), true);
 // update checker points at Lokana releases only, hash + session gate present
 assert.ok(js.includes("https://api.github.com/repos/Thecaracter/Lokana/releases/latest"));
 assert.ok(!js.includes("aindranto/Sodium/releases"));
@@ -117,9 +117,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.19-beta.1");
-assert.equal(tauriConf.version, "0.3.19-beta.1");
-assert.ok(cargoToml.includes('version = "0.3.19-beta.1"'));
+assert.equal(pkg.version, "0.3.19-1");
+assert.equal(tauriConf.version, "0.3.19-1");
+assert.ok(cargoToml.includes('version = "0.3.19-1"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -238,7 +238,7 @@ console.log("v0.1.5 hotfix feature tests OK");
   assert.ok(cargoToml.includes("tauri-plugin-updater"));
   assert.equal(tauriConf.bundle.createUpdaterArtifacts, true);
   assert.ok(tauriConf.plugins.updater.pubkey.length > 40);
-  assert.ok(tauriConf.plugins.updater.endpoints[0].includes("releases/download/beta/latest-beta.json"));
+  assert.ok(tauriConf.plugins.updater.endpoints[0].includes("releases/latest/download/latest.json"));
   assert.equal(tauriConf.plugins.updater.windows.installMode, "passive");
   for (const cmd of ["update_check","update_download","update_cancel","update_install","update_status"]) {
     assert.ok(updRs.includes(cmd) && libRs.includes("updater::" + cmd), "updater cmd " + cmd);
@@ -2211,7 +2211,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // fail-fast dialog modal. Tanpa bump versi.
 {
   const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkg.version, "0.3.19-beta.1", "beta, stabil tetap 0.3.18");
+  assert.equal(pkg.version, "0.3.19-1", "penomoran kecil, tengah tetap 3");
   // 1 Stage marker LOKANA_COM_STAGE + label operasi di
   // Detail teknis timeout, stderr tail tidak dibuang.
   assert.ok(wsRs.includes('"LOKANA_COM_STAGE"')
@@ -2320,7 +2320,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // Tanpa bump versi.
 {
   const pkgJ = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkgJ.version, "0.3.19-beta.1", "beta, stabil tetap 0.3.18");
+  assert.equal(pkgJ.version, "0.3.19-1", "penomoran kecil, tengah tetap 3");
   // 1 Judul: subjek Excel eksplisit, bukan "Belum muncul" saja.
   assert.ok(html.includes("<strong>Excel belum muncul di dalam Lokana.</strong>"),
     "judul banner Excel belum muncul");
@@ -2382,23 +2382,21 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   console.log("teks Jessica judul/timeout/toast/status-embed tests OK");
 }
 
-// Kanal beta terpisah: stabil tidak diganggu prerelease.
+// Penomoran kecil saja, bukan kanal beta terpisah.
 {
-  assert.equal(versionNewer("0.3.19-beta.2", "0.3.19-beta.1"), true);
-  assert.equal(versionNewer("0.3.19-beta.1", "0.3.19-beta.2"), false);
-  assert.equal(versionNewer("0.3.19", "0.3.19-beta.9"), true);
-  assert.equal(versionNewer("0.3.19-beta.1", "0.3.18"), true);
-  assert.equal(versionNewer("0.3.18", "0.3.19-beta.1"), false);
-  assert.ok(js.includes("UPDATE_BETA_URL") && js.includes("isBetaBuild()")
-    && js.includes("r.prerelease"), "JS beta hanya prerelease beta");
-  assert.ok(build.includes("latest-beta.json") && build.includes("--prerelease")
-    && build.includes("gh release view beta"), "workflow beta prerelease + rolling beta");
-  assert.ok(existsSync("docs/BETA-CHANNEL.md")
-    && existsSync("docs/RELEASE-NOTES-v0.3.19-beta.1.md"), "dokumen kanal beta ada");
-  console.log("beta channel tests OK");
+  assert.equal(versionNewer("0.3.19-2", "0.3.19-1"), true);
+  assert.equal(versionNewer("0.3.19-1", "0.3.19-2"), false);
+  assert.equal(versionNewer("0.3.19", "0.3.19-9"), true);
+  assert.equal(versionNewer("0.3.19-1", "0.3.18"), true);
+  assert.equal(versionNewer("0.3.18", "0.3.19-1"), false);
+  assert.ok(!js.includes("latest-beta") && !build.includes("latest-beta")
+    && !build.includes("--prerelease"), "tidak ada kanal beta terpisah");
+  assert.ok(existsSync("docs/PENOMORAN.md")
+    && existsSync("docs/RELEASE-NOTES-v0.3.19-1.md"), "dokumen penomoran ada");
+  console.log("penomoran tests OK");
 }
 
-// --- switch layanan tidak reload (beta fix) ---
+// --- switch layanan tidak reload ---
 {
   const lib = readFileSync("src-tauri/src/lib.rs", "utf8");
   const eff = readFileSync("src-tauri/src/efficiency.rs", "utf8");
