@@ -2171,3 +2171,9 @@ body.showNames .svcImg,.svcImg{width:min(var(--svc-sm),26px);
    brand diskala turun sedikit, ikon Excel disamakan. */
 .svc .svgIcon svg{transform:scale(.94)}
 .dockCore .svc .msIcon{width:24px;height:24px}
+/* Kontras tile aktif (veto Ima 3,65:1): oranye lebih gelap
+   supaya label 9px #FFF8EE terbaca, tetap oranye tenang. */
+.svc.active,.svc[aria-pressed="true"],
+:root[data-theme="light"] .svc.active,
+:root[data-theme="light"] .svc[aria-pressed="true"]{
+  background:linear-gradient(150deg,rgba(168,90,48,.95),rgba(154,78,36,.95))!important}
