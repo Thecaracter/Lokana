@@ -64,7 +64,7 @@ assert.ok(css.includes('[data-batik="mati"] .kawungAccent'));
 assert.ok(css.includes('.healthDot.ok'));
 assert.ok(css.includes('.healthDot.bad'));
 assert.ok(js.includes('health.className = "healthDot "'));
-assert.ok(js.includes('iconVisual(s, svcGlyphPx())'));
+assert.ok(js.includes('iconVisual(s, svcGlyphPx(), true)'));
 assert.ok(html.includes('Muse'));
 // Friendly UX: shortcut hints, agent safety copy, generous targets
 assert.ok(html.includes('shortcutChips'));
@@ -117,9 +117,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.19-5");
-assert.equal(tauriConf.version, "0.3.19-5");
-assert.ok(cargoToml.includes('version = "0.3.19-5"'));
+assert.equal(pkg.version, "0.3.19-6");
+assert.equal(tauriConf.version, "0.3.19-6");
+assert.ok(cargoToml.includes('version = "0.3.19-6"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -454,7 +454,7 @@ assert.ok(!js.includes("!linkPopupOpen && !museLoginOpen"), "v0.3.8 login panel 
 assert.ok(js.includes("xlEmbedModalOpen()"), "hide on modal");
 console.log("v0.3.3 Excel hide on switch/modal/popup tests OK");
 assert.ok(css.includes("panel kanan seperti Muse extension") && css.includes(".musePlusBtn") || html.includes("musePlusBtn"));
-assert.ok(html.includes('id="agentAttachBtn"') && html.includes("＋"));
+assert.ok(html.includes('id="agentAttachBtn"') && html.includes("#ms-attach_file"));
 console.log("v0.3.3 Muse extension-like panel tests OK");
 assert.ok(html.includes('class="aiModeSwitch"') && html.includes('id="aiModeClaude"') && html.includes('id="aiModeApiKey"'));
 assert.ok(js.includes('localStorage.getItem("lokana.aiMode")') && js.includes("function applyAiMode"));
@@ -468,7 +468,7 @@ assert.ok(js.includes("return { x: panel.left, y: panel.top + tab_h, w, h"), "Ex
 assert.ok(js.includes("[200, 600]"), "re-glue after login dialog closes and layout settles");
 assert.ok(!html.includes("Excel asli") && !js.includes("Excel asli"), "no Excel asli text label in chrome");
 assert.ok(!html.includes('<span class="svcName">Excel</span>'), "sidebar Excel is icon only");
-assert.ok(js.includes('excelGlyph') && js.includes('title="Excel"'), "header identity is Excel icon, tooltip allowed");
+assert.ok(js.includes('msIcon("table_chart", "msIcon")'), "header identity is Excel Material icon");
 assert.ok(css.includes(".excelMain.xlSimple .xlExcelHost{background:var(--bg)}"), "host is not a green slab");
 assert.ok(existsSync("docs/REVIEW-v0.3.4.md") && existsSync("docs/RELEASE-NOTES-v0.3.4.md"));
 console.log("v0.3.4 ribbon top-align + icon-only tests OK");
@@ -2137,15 +2137,14 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 
 // v0.3.18 icon set sendiri + logo #8 dipertahankan.
 {
-  for (const id of ["lk-plus","lk-x","lk-spark","lk-sheet","lk-clip","lk-folder","lk-file","lk-send"]) {
+  for (const id of ["ms-add","ms-close","ms-auto_awesome","ms-table_chart","ms-attach_file","ms-folder","ms-description","ms-send"]) {
     assert.ok(html.includes('id="' + id + '"'), "icon sprite sendiri: " + id);
   }
-  assert.ok(css.includes(".lkIcon{width:18px;height:18px;fill:none;stroke:currentColor")
-    && css.includes("stroke-width:1.75"),
-    "icon set satu bahasa visual stroke 1.75 currentColor");
-  assert.ok(html.includes('<use href="#lk-sheet"/>')
-    && html.includes('<use href="#lk-clip"/>')
-    && js.includes('<use href="#lk-x"/>'),
+  assert.ok(css.includes(".msIcon{width:18px;height:18px;fill:currentColor"),
+    "Material Symbols fill currentColor");
+  assert.ok(html.includes('<use href="#ms-table_chart"/>')
+    && html.includes('<use href="#ms-attach_file"/>')
+    && js.includes('msIcon("close"'),
     "icon terpasang sidebar Excel/Muse, lampiran, tutup tab");
   assert.ok(html.includes('src="lokana-mark.png"'),
     "logo #8 Premium Minimal Tech dipertahankan");
@@ -2174,14 +2173,13 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(html.includes('viewBox="0 0 512 512"')
     && html.includes('M188 392V120h76v196h132v76z'),
     "orb memakai mark logo #8 yang sama");
-  for (const id of ["lk-box", "lk-lock", "lk-gear", "lk-update"]) {
+  for (const id of ["ms-inventory_2", "ms-lock", "ms-settings", "ms-system_update"]) {
     assert.ok(html.includes('id="' + id + '"')
       && html.includes('<use href="#' + id + '"/>'),
       "ikon modern sprite terpasang: " + id);
   }
-  assert.ok(js.includes('stroke-width="1.75"')
-    && js.includes("GLYPHS[key]"),
-    "glyph layanan satu bahasa stroke 1.75");
+  assert.ok(js.includes('viewBox="0 -960 960 960"') && js.includes("GLYPHS[key]"),
+    "glyph layanan Material Symbols");
   // Glass berlapis + gradasi aktif tiga titik + glow.
   assert.ok(css.includes("#sidebar::before{")
     && css.includes("inset:10px 8px")
@@ -2197,7 +2195,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && css.includes("@media (max-width:560px){\n  #sidebar{width:76px"),
     "geometri embed tetap 76px/44px di semua lebar");
   // Cek update tetap terlihat + titik merah di pill.
-  assert.ok(html.includes('<use href="#lk-update"/>')
+  assert.ok(html.includes('<use href="#ms-system_update"/>')
     && html.includes('id="updateDot" class="updateDot"')
     && css.includes("#updateBtn .updateDot{top:-3px;right:-3px")
     && css.includes("background:#EF4444"),
@@ -2210,7 +2208,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // fail-fast dialog modal. Tanpa bump versi.
 {
   const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkg.version, "0.3.19-5", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkg.version, "0.3.19-6", "penomoran kecil, tengah tetap 3");
   // 1 Stage marker LOKANA_COM_STAGE + label operasi di
   // Detail teknis timeout, stderr tail tidak dibuang.
   assert.ok(wsRs.includes('"LOKANA_COM_STAGE"')
@@ -2319,7 +2317,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // Tanpa bump versi.
 {
   const pkgJ = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkgJ.version, "0.3.19-5", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkgJ.version, "0.3.19-6", "penomoran kecil, tengah tetap 3");
   // 1 Judul: subjek Excel eksplisit, bukan "Belum muncul" saja.
   assert.ok(html.includes("<strong>Excel belum muncul di dalam Lokana.</strong>"),
     "judul banner Excel belum muncul");
@@ -2467,4 +2465,54 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(js2.includes("grpHead") || css2.includes("grpHead"), "group list berlabel collapse");
   assert.ok(css2.includes("Arang Hangat menyeluruh") && js2.includes('lokana.showNames") !== "0"'), "rail 76 berlabel default, token hangat");
   console.log("glass non-biru burger slider login tests OK");
+}
+
+// v0.3.19-6 Glass Oranye aplikasi asli + Material Symbols
+{
+  const html3=readFileSync("ui/index.html","utf8"), js3=readFileSync("ui/main.js","utf8"),
+        css3=readFileSync("ui/style.css","utf8"), icons3=readFileSync("ui/icons.js","utf8");
+  assert.ok(css3.includes("v0.3.19-6 Glass Oranye di aplikasi asli")
+    && css3.includes("#C46A35") && css3.includes("blur(26px) saturate(118%)")
+    && css3.includes("--glass-edge"), "kaca oranye tembus blur pantulan tepi");
+  assert.ok(html3.includes("Google Material Symbols Rounded (Apache-2.0)")
+    && html3.includes('id="ms-menu"') && html3.includes('id="ms-settings"')
+    && !html3.includes('id="lk-') && !html3.includes("burgerBars"),
+    "semua ikon UI Material Symbols, burger SVG");
+  assert.ok(js3.includes("function msIcon(") && js3.includes('msIcon("more_horiz")')
+    && icons3.includes("Google Material Symbols Rounded"),
+    "ikon dinamis + glyph Material Symbols");
+  assert.ok(!/[📄🟢🔴⚠]/u.test(js3), "tidak ada emoji ikon di main.js");
+  // Veto final: sisa navy/slate ditimpa, ikon skala benar, layout Material
+  assert.ok(css3.includes("Veto final 0.3.19-6") && css3.includes(".parkedCount{background:linear-gradient")
+    && css3.includes(".museLoginBody{background:rgba(255,255,255,.40)")
+    && css3.includes("#agentPanel .agentBubble.agent{color:var(--text)")
+    && css3.includes('#svcFadeTop,:root[data-theme="light"] #svcFadeTop'),
+    "fade/badge/login/bubble tidak navy-slate lagi");
+  assert.ok(!css3.includes("📁") && !css3.includes('content:"＋"') && !css3.includes('content:"▣"'),
+    "tidak ada ikon teks/emoji mati di CSS");
+  assert.ok(html3.includes('id="ms-push_pin" viewBox="0 -960 960 960"><g transform="translate(0 -960) scale(40)"')
+    && html3.includes('id="ms-auto_awesome" viewBox="0 -960 960 960"><g transform="translate(0 -960) scale(40)"'),
+    "push_pin/auto_awesome skala 960 benar");
+  assert.ok(html3.includes('data-layout-mode="1"') && html3.includes("#ms-crop_16_9")
+    && html3.includes("#ms-splitscreen") && html3.includes("#ms-grid_view")
+    && js3.includes('msIcon("close", "msIcon msIconSm")'),
+    "layout pane + cabut izin ikon Material");
+  assert.ok(css3.includes("Sapu bersih veto") && css3.includes("#agentPanel .agentMeta{color:var(--faint)")
+    && css3.includes("backdrop-filter:blur(26px) saturate(118%) brightness(1.05)!important"),
+    "blur panel hidup + meta AI tidak slate");
+  assert.ok(js3.includes("function iconVisual(s, px, onLightGlass)")
+    && js3.includes("iconVisual(s, svcGlyphPx(), true)"),
+    "ikon rail cokelat di kaca krem, picker brand tetap putih");
+  assert.ok(css3.includes(".msIconSm,.msIconLg{fill:currentColor}")
+    && css3.includes(':root[data-theme="light"] .svc.active')
+    && js3.includes('msIcon("table_chart", "msIcon")')
+    && !js3.includes('class="excelGlyph" aria-hidden="true" title="Excel">X'),
+    "ikon kecil currentColor, aktif light oranye, tanpa glyph X");
+  assert.ok(css3.includes("Sidebar rapi (keluhan Papah 25 Des")
+    && css3.includes(".svc{width:100%!important;height:auto;min-height:48px")
+    && css3.includes(".svcName{width:100%;max-width:100%")
+    && css3.includes("width:min(var(--svc-sm),26px)")
+    && css3.includes("#addBtn,#parkedBtn,#lockBtn,#settingsBtn{width:100%!important"),
+    "sidebar pill selebar dock, label ellipsis di dalam, ikon satu ukuran, tombol bawah seragam");
+  console.log("v0.3.19-6 glass oranye material symbols tests OK");
 }

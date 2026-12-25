@@ -1063,7 +1063,7 @@ body.drawerOccupied .excelMain{right:min(380px,calc(100vw - 108px))}
 .xlDesktop.hide-files .excelBody{grid-template-columns:56px minmax(0,1fr)}
 .xlDesktop.hide-files .xlFiles{padding:12px 6px;overflow:hidden}
 .xlDesktop.hide-files .xlFilesHead,.xlDesktop.hide-files .xlRecent,.xlDesktop.hide-files .wsList,.xlDesktop.hide-files .xlMore{display:none}
-.xlDesktop.hide-files .xlFiles::before{content:"📁";display:block;text-align:center;font-size:22px}
+.xlDesktop.hide-files .xlFiles::before{content:"";display:block;text-align:center;font-size:22px}
 .xlDesktop.hide-status .xlStatusBar{display:none}
 .xlDesktop.xlFocus .excelBody{grid-template-columns:1fr}
 .xlDesktop.xlFocus .xlPreview{padding:44px 0 0}
@@ -1141,8 +1141,8 @@ body.excelOpen.xlHideSidebar .xlEdgeLeft{display:block;left:0;top:0;bottom:0;wid
 .xlSimple[data-sidebar-style="rail"] .xlSimpleFiles{padding:52px 8px 12px;align-items:stretch}
 .xlSimple[data-sidebar-style="rail"] .xlSimpleHead strong,.xlSimple[data-sidebar-style="rail"] .xlSimpleCount,.xlSimple[data-sidebar-style="rail"] .xlRecent,.xlSimple[data-sidebar-style="rail"] .xlMore{display:none!important}
 .xlSimple[data-sidebar-style="rail"] .xlSimpleFiles .btnLarge{font-size:0;padding:14px 6px;border-radius:16px}
-.xlSimple[data-sidebar-style="rail"] #wsPickFileBtn::after{content:"＋";font-size:20px}
-.xlSimple[data-sidebar-style="rail"] #wsPickBtn::after{content:"▣";font-size:18px}
+.xlSimple[data-sidebar-style="rail"] #wsPickFileBtn::after{content:"";font-size:20px}
+.xlSimple[data-sidebar-style="rail"] #wsPickBtn::after{content:"";font-size:18px}
 
 /* v0.3.0 NEW Excel sidebars only; old service sidebar untouched.
    Palette Lokana: Navy #16324F, Ink #0B1020, Sky #38BDF8,
@@ -1190,7 +1190,7 @@ body.excelOpen.xlHideSidebar .xlEdgeLeft{display:block;left:0;top:0;bottom:0;wid
   .xlWelcome h3{font-size:20px}
 }
 @media (max-width:560px){
-  .xlOpenFileBtn{font-size:0;padding:9px 12px}.xlOpenFileBtn::after{content:"＋ File";font-size:13px}
+  .xlOpenFileBtn{font-size:0;padding:9px 12px}.xlOpenFileBtn::after{content:"File";font-size:13px}
   .xlCopilotToggle{right:52px;padding:7px 10px}
   .museLoginCard{flex-direction:column;align-items:stretch}
 }
@@ -1311,7 +1311,7 @@ body.drawerOccupied .excelMain{right:0}
 .xlTabBarSpacer{flex:1}
 .xlTabBar .xlOpenFileBtn,.xlTabBar .xlCopilotToggle,.xlTabBar .xlFocusToggle{position:static;align-self:center;flex:none}
 .xlSimple.xlFocus .xlCopilotToggle{display:none}
-@media (max-width:560px){.xlTab{max-width:140px}.xlTabBar .xlOpenFileBtn{font-size:0}.xlTabBar .xlOpenFileBtn::after{content:"＋ File";font-size:13px}}
+@media (max-width:560px){.xlTab{max-width:140px}.xlTabBar .xlOpenFileBtn{font-size:0}.xlTabBar .xlOpenFileBtn::after{content:"File";font-size:13px}}
 
 /* v0.3.17 calm premium: palette Lokana navy/sky/teal,
    desaturated, aksen kecil saja. Icon-only topbar/sidebar,
@@ -1833,3 +1833,341 @@ body.showNames .dockCore .svc{height:calc(var(--svc) + 14px)!important}
 #agentPanel .agentBubble.user{background:rgba(200,161,101,.18)!important;
   border-color:var(--warm-line)!important;color:var(--warm-ink)!important}
 #agentPanel #agentInput{background:transparent!important;border-color:transparent!important;color:var(--warm-ink)!important}
+
+/* === v0.3.19-6 Glass Oranye di aplikasi asli (bukan preview):
+   kaca benar-benar tembus + blur + pantulan tepi, orange
+   tenang #C46A35, ikon Google Material Symbols Rounded.
+   Geometri TIDAK berubah: sidebar 76px, topbar 44px,
+   panel AI var(--agent-w); rect Excel/WA aman. Backdrop
+   blur hanya permukaan UI di atas latar UI (welcome/drawer/
+   picker); di atas webview native blur tidak bekerja, jadi
+   di sana kaca = translusensi + highlight + sheen. === */
+:root{--bg:#F3E7D8;--chrome:rgba(255,248,238,.52);
+  --panel:rgba(255,250,242,.72);--raised:rgba(255,255,255,.46);
+  --hover:rgba(255,255,255,.66);--pressed:rgba(196,106,53,.14);
+  --border:rgba(122,78,48,.16);--border-strong:rgba(122,78,48,.28);
+  --border-dash:#C46A35;--text:#3D2F28;--text-2:#5C4638;
+  --muted:#7D6758;--faint:#A08A78;--accent:#C46A35;
+  --accent-hover:#B25A2A;--accent-press:#9A4E24;
+  --accent-dim:rgba(196,106,53,.16);--on-accent:#FFF8EE;
+  --warm-bg:#F3E7D8;--warm-glass:rgba(255,248,238,.52);
+  --warm-wash:rgba(255,255,255,.42);--warm-ink:#3D2F28;
+  --warm-mut:#7D6758;--warm-acc:#C46A35;
+  --warm-line:rgba(255,255,255,.65);
+  --glass-edge:inset 0 1px 0 rgba(255,255,255,.95),
+    inset 1px 0 0 rgba(255,255,255,.55),
+    inset 0 -12px 22px rgba(196,106,53,.10)}
+body{background:
+  radial-gradient(620px 460px at -60px -8%,rgba(232,145,72,.58),transparent 62%),
+  radial-gradient(560px 480px at 108% 104%,rgba(158,175,140,.42),transparent 64%),
+  radial-gradient(520px 380px at 72% -10%,rgba(240,176,116,.52),transparent 60%),
+  linear-gradient(160deg,#F7EBDB 0%,#F3E7D8 52%,#EFE0CC 100%)!important;
+  color:var(--text)}
+/* Material Symbols: fill shape, bukan stroke. */
+.msIcon{width:18px;height:18px;fill:currentColor;flex:none;display:block}
+.msIconLg{width:21px;height:21px}.msIconSm{width:15px;height:15px}
+.msIconHuge{width:44px;height:44px;color:var(--accent)}
+.grpChev{display:inline-block;vertical-align:-3px;margin-right:2px}
+.wsFileIcon{display:grid;place-items:center;color:var(--accent)}
+/* Dock kaca melayang di kolom 76px yang sama. */
+#sidebar::before{background:linear-gradient(168deg,
+    rgba(255,252,246,.62) 0%,rgba(255,244,228,.44) 46%,
+    rgba(250,230,208,.52) 100%)!important;
+  -webkit-backdrop-filter:blur(26px) saturate(118%) brightness(1.05)!important;
+  backdrop-filter:blur(26px) saturate(118%) brightness(1.05)!important;
+  border:1px solid rgba(255,255,255,.65)!important;
+  box-shadow:var(--glass-edge),0 24px 54px rgba(122,78,48,.24)!important}
+#sidebar::after{display:block!important;
+  background:linear-gradient(115deg,rgba(255,255,255,.34) 0%,transparent 36%)!important}
+.dockOrb{background:linear-gradient(150deg,rgba(222,138,80,.88),rgba(196,106,53,.82))!important;
+  color:#FFF8EE!important;border:1px solid rgba(255,255,255,.55);
+  box-shadow:var(--glass-edge),0 14px 30px rgba(196,106,53,.34)!important}
+.svc{background:rgba(255,255,255,.38)!important;
+  border:1px solid rgba(255,255,255,.55)!important;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.8)!important;color:#6B4E3A!important}
+.svc:hover{background:rgba(255,255,255,.62)!important;color:var(--text)!important}
+.svc.active,.svc[aria-pressed="true"]{
+  background:linear-gradient(150deg,rgba(222,138,80,.92),rgba(196,106,53,.88))!important;
+  color:#FFF8EE!important;border-color:rgba(255,255,255,.6)!important;
+  box-shadow:var(--glass-edge),0 14px 30px rgba(196,106,53,.36)!important}
+.svc.active .svgIcon svg{fill:#FFF8EE;stroke:#FFF8EE}
+.svc.active .txtIcon,.svc.active .svcName{color:#FFF8EE!important}
+#activePill{background:#C46A35!important;box-shadow:0 0 10px rgba(196,106,53,.55)!important}
+.svc .badge{background:#D64545!important;border-color:#FFF4E4!important}
+.svc .pin{background:#C46A35!important}
+.svcName,.svcSep.grpHead{color:#7D6758!important}
+.svcSep.grpHead:hover{color:var(--text)!important}
+#addBtn{border:1.5px dashed rgba(196,106,53,.55)!important;color:#B25A2A!important;
+  background:rgba(255,255,255,.30)!important}
+#parkedBtn,#lockBtn,#settingsBtn{color:#6B4E3A!important}
+#parkedBtn:hover,#lockBtn:hover,#settingsBtn:hover{
+  background:rgba(255,255,255,.58)!important;color:var(--text)!important}
+/* Topbar kaca. */
+#topbar{background:linear-gradient(180deg,rgba(255,250,242,.62),rgba(255,244,228,.46))!important;
+  -webkit-backdrop-filter:blur(24px) saturate(118%) brightness(1.05)!important;
+  backdrop-filter:blur(24px) saturate(118%) brightness(1.05)!important;
+  border-bottom:1px solid rgba(255,255,255,.6)!important;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.9),0 12px 30px rgba(122,78,48,.14)!important}
+.toolBtn{color:#6B4E3A}.toolBtn:hover{background:rgba(255,255,255,.58);color:var(--text)}
+#updateBtn{background:linear-gradient(150deg,rgba(222,138,80,.92),rgba(196,106,53,.88))!important;
+  color:#FFF8EE!important;border:1px solid rgba(255,255,255,.55);
+  box-shadow:var(--glass-edge),0 12px 26px rgba(196,106,53,.32)!important}
+#updateBtn .updateDot{background:#D64545!important;border:2px solid #FFF8EE}
+.aiBurgerBtn{background:rgba(255,255,255,.46);border:1px solid rgba(255,255,255,.65);
+  color:var(--text);box-shadow:inset 0 1px 0 rgba(255,255,255,.9)}
+.aiBurgerBtn[aria-expanded="true"]{
+  background:linear-gradient(150deg,rgba(222,138,80,.92),rgba(196,106,53,.88));color:#FFF8EE}
+/* Panel/drawer/picker/popover kaca. */
+.drawer,.picker,.popMenu,#agentPanel{
+  background:linear-gradient(168deg,rgba(255,252,246,.78),rgba(255,242,224,.62))!important;
+  -webkit-backdrop-filter:blur(28px) saturate(118%) brightness(1.05);
+  backdrop-filter:blur(28px) saturate(118%) brightness(1.05);
+  border-color:rgba(255,255,255,.65)!important;color:var(--text)!important;
+  box-shadow:var(--glass-edge),-18px 0 46px rgba(122,78,48,.22)!important}
+.drawerHead,#agentPanel .drawerHead{background:transparent!important;
+  border-color:rgba(122,78,48,.14)!important}
+#agentPanel .museLoginCard,#agentPanel .agentInputBar,#agentPanel .agentEmpty{
+  background:rgba(255,255,255,.46)!important;border-color:rgba(255,255,255,.65)!important;
+  color:var(--text)!important;box-shadow:inset 0 1px 0 rgba(255,255,255,.9)}
+#agentPanel #museLoginBtn,#agentPanel #agentSendBtn,.btnPrimary{
+  background:linear-gradient(150deg,rgba(222,138,80,.94),rgba(196,106,53,.9))!important;
+  color:#FFF8EE!important;border:1px solid rgba(255,255,255,.5);
+  box-shadow:var(--glass-edge),0 10px 24px rgba(196,106,53,.30)}
+#agentPanel .agentBubble.user{background:rgba(196,106,53,.18)!important;
+  border-color:rgba(196,106,53,.28)!important;color:var(--text)!important}
+#agentPanel #agentInput{color:var(--text)!important}
+.agentResize:hover,.agentResize:focus{background:rgba(196,106,53,.45)!important}
+/* Welcome + loading: latar hidup supaya blur kaca terlihat. */
+#welcome{background:transparent!important}
+.fCard{background:linear-gradient(160deg,rgba(255,252,246,.66),rgba(255,242,224,.46))!important;
+  -webkit-backdrop-filter:blur(22px) saturate(118%);
+  backdrop-filter:blur(22px) saturate(118%);
+  border:1px solid rgba(255,255,255,.65)!important;
+  box-shadow:var(--glass-edge),0 18px 40px rgba(122,78,48,.16)!important}
+.fIcon{color:var(--accent)}
+#serviceLoading{background:transparent!important;color:var(--text)!important}
+#serviceLoading span{color:var(--muted)!important}
+.svcTag{background:rgba(61,47,40,.82);color:#FFF8EE}
+#linkBar,#companionBar{background:rgba(255,248,238,.66)!important;
+  -webkit-backdrop-filter:blur(20px) saturate(115%);
+  backdrop-filter:blur(20px) saturate(115%);color:var(--text)}
+#toast{background:rgba(255,250,242,.78);color:var(--text);
+  border-color:rgba(255,255,255,.7);
+  -webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px)}
+.kawungAccent{opacity:.35;filter:sepia(1) saturate(2.2) hue-rotate(-18deg)}
+.fIcon{background:rgba(255,255,255,.55)!important;color:var(--accent)!important;
+  border:1px solid rgba(255,255,255,.7);box-shadow:inset 0 1px 0 #fff}
+/* Veto korektor 0.3.19-6: sisa navy/sky/teal di permukaan
+   inti (tab Excel, popup file, chip/switch AI, tema lama)
+   ditimpa oranye kaca; tema glass/light tidak boleh
+   mengalahkan oranye. */
+:root{--navy:#8A4B28;--ink:#3D2F28;--sky:#C46A35;--teal:#A9744F;
+  --cloud:#FFF8EE;--navy-2:#A85A30;--navy-3:#7A3E1E;
+  --sky-soft:#E8A15C;--teal-soft:#D8B47E;--dock-ink:#6B4E3A;
+  --grad-active:linear-gradient(150deg,rgba(222,138,80,.92),rgba(196,106,53,.88));
+  --focus-ring:0 0 0 3px rgba(196,106,53,.28)}
+.xlTabBar{background:rgba(255,248,238,.58)!important;
+  -webkit-backdrop-filter:blur(22px) saturate(118%);
+  backdrop-filter:blur(22px) saturate(118%);
+  border-bottom:1px solid rgba(255,255,255,.6)!important}
+.xlTab{color:#6B4E3A!important;background:rgba(255,255,255,.34)!important;
+  border-color:rgba(255,255,255,.55)!important}
+.xlTab:hover{color:var(--text)!important;border-color:rgba(196,106,53,.45)!important}
+.xlTab[aria-selected="true"]{
+  background:linear-gradient(150deg,rgba(222,138,80,.92),rgba(196,106,53,.88))!important;
+  color:#FFF8EE!important;box-shadow:inset 0 1px 0 rgba(255,255,255,.8),
+  0 8px 20px rgba(196,106,53,.28)!important}
+.xlTabAddBtn{background:rgba(255,255,255,.46)!important;color:#B25A2A!important;
+  border:1px solid rgba(255,255,255,.65)!important}
+.xlTabAddBtn:hover{color:#9A4E24!important;background:rgba(255,255,255,.66)!important}
+.xlFilePopup,.xlSimple[data-sidebar-style="dark"] .xlMuseSidebar{
+  background:linear-gradient(168deg,rgba(255,252,246,.82),rgba(255,242,224,.68))!important;
+  -webkit-backdrop-filter:blur(26px) saturate(118%);
+  backdrop-filter:blur(26px) saturate(118%);
+  color:var(--text)!important;border-color:rgba(255,255,255,.65)!important;
+  box-shadow:var(--glass-edge),0 24px 54px rgba(122,78,48,.24)!important}
+.xlOpenFileBtn{background:linear-gradient(150deg,rgba(222,138,80,.92),rgba(196,106,53,.88))!important;
+  color:#FFF8EE!important;border-color:rgba(255,255,255,.55)!important}
+.museChip{background:rgba(255,255,255,.46)!important;color:var(--text)!important;
+  border-color:rgba(255,255,255,.65)!important}
+.museChip:hover{color:#9A4E24!important;border-color:rgba(196,106,53,.45)!important}
+.aiModeSwitch button[aria-selected="true"]{
+  background:linear-gradient(150deg,rgba(222,138,80,.92),rgba(196,106,53,.88))!important;
+  color:#FFF8EE!important;box-shadow:inset 0 1px 0 rgba(255,255,255,.8)!important}
+#agentPanel #agentAttachBtn:hover{color:#9A4E24!important;background:rgba(255,255,255,.58)!important}
+#agentPanel .agentInputBar:focus-within{border-color:rgba(196,106,53,.5)!important}
+.excelSideBtn,.museSideBtn{color:#6B4E3A!important}
+.svc .pin{background:#C46A35!important;box-shadow:0 0 8px rgba(196,106,53,.55)!important}
+.toolBtn:focus-visible,.compBtn:focus-visible,button:focus-visible{
+  outline:2px solid #C46A35!important;outline-offset:2px}
+:root[data-theme="glass"] #sidebar::before,
+:root[data-theme="light"] #sidebar::before{
+  background:linear-gradient(168deg,rgba(255,252,246,.62),rgba(255,244,228,.44) 46%,rgba(250,230,208,.52))!important;
+  border-color:rgba(255,255,255,.65)!important}
+:root[data-theme="light"] body{background:
+  radial-gradient(620px 460px at -60px -8%,rgba(232,145,72,.58),transparent 62%),
+  radial-gradient(560px 480px at 108% 104%,rgba(158,175,140,.42),transparent 64%),
+  linear-gradient(160deg,#F7EBDB,#F3E7D8 52%,#EFE0CC)!important}
+:root[data-theme="light"] .svc{background:rgba(255,255,255,.38)!important;color:#6B4E3A!important}
+:root[data-theme="light"] .svc:hover{background:rgba(255,255,255,.62)!important;color:var(--text)!important}
+:root[data-theme="light"] #topbar{
+  background:linear-gradient(180deg,rgba(255,250,242,.62),rgba(255,244,228,.46))!important}
+:root[data-theme="light"] #addBtn{color:#B25A2A!important}
+:root[data-theme="light"] .excelSideBtn,:root[data-theme="light"] .museSideBtn{color:#6B4E3A!important}
+.setGroupChev{width:15px;height:15px;border:0;color:var(--muted)}
+#agentSendBtn,#aiStopBtn,#cUploadBtn,#editUploadBtn{display:inline-flex;align-items:center;gap:7px}
+/* Token tema lama dikunci oranye: pilihan tema tidak lagi
+   mengembalikan navy/sky/teal atau permukaan gelap. */
+:root,:root[data-theme="glass"],:root[data-theme="light"],
+:root[data-theme="obsidian"]{color-scheme:light;
+  --bg:#F3E7D8;--chrome:rgba(255,248,238,.52);
+  --panel:rgba(255,250,242,.72);--raised:rgba(255,255,255,.46);
+  --hover:rgba(255,255,255,.66);--pressed:rgba(196,106,53,.14);
+  --border:rgba(122,78,48,.16);--border-strong:rgba(122,78,48,.28);
+  --border-dash:#C46A35;--text:#3D2F28;--text-2:#5C4638;
+  --muted:#7D6758;--faint:#A08A78;--accent:#C46A35;
+  --accent-hover:#B25A2A;--accent-press:#9A4E24;
+  --accent-dim:rgba(196,106,53,.16);--on-accent:#FFF8EE;
+  --shadow:0 18px 46px rgba(122,78,48,.22)}
+
+/* Veto final 0.3.19-6: sisa navy/slate hardcoded ditimpa
+   oranye kaca terang; teks panel AI terbaca di kaca krem. */
+#svcFadeTop,:root[data-theme="light"] #svcFadeTop{
+  background:linear-gradient(rgba(255,248,238,.88),transparent)!important}
+#svcFadeBottom,:root[data-theme="light"] #svcFadeBottom{
+  background:linear-gradient(transparent,rgba(250,235,214,.92))!important}
+.parkedCount{background:linear-gradient(150deg,rgba(222,138,80,.95),rgba(196,106,53,.92))!important;
+  border-color:rgba(255,255,255,.65)!important;color:#FFF8EE!important;
+  box-shadow:0 6px 14px rgba(196,106,53,.32)!important}
+.museLoginBody{background:rgba(255,255,255,.40)!important;
+  border-color:rgba(255,255,255,.65)!important}
+.museAdvanced{border-bottom:1px solid rgba(122,78,48,.16)!important}
+.museAdvanced summary{color:var(--muted)!important}
+.museAdvanced summary:hover{color:var(--text)!important}
+#agentPanel .agentStatusBar,.agentStatusBar{color:var(--muted)!important}
+.apiKeyRow{color:var(--muted)!important}
+.apiKeyRow .btnGhost{border-color:rgba(196,106,53,.45)!important;color:var(--text)!important;
+  background:rgba(255,255,255,.42)!important}
+#agentPanel .agentBubble.agent{color:var(--text)!important}
+.museHeadSub,#agentPanel .museHeadSub{color:var(--muted)!important}
+#agentPanel #agentAttachBtn{color:#6B4E3A!important}
+#agentPanel .agentEmpty{color:var(--muted)!important;background:rgba(255,255,255,.40)!important;
+  border-color:rgba(255,255,255,.65)!important}
+.aiModeSwitch{background:rgba(255,255,255,.40)!important;
+  border-color:rgba(255,255,255,.65)!important}
+.aiModeSwitch button{color:var(--muted)!important}
+.aiModeSwitch button[aria-selected="true"]{color:#FFF8EE!important}
+.xlTabClose:hover{background:rgba(255,255,255,.66)!important;color:var(--text)!important}
+.xlTab[aria-selected="true"] .xlTabClose:hover{background:rgba(255,255,255,.30)!important;color:#FFF8EE!important}
+.wsFileOpen,.wsFileIcon{color:var(--accent)!important}
+.setGroupHead:hover{background:rgba(255,255,255,.50)!important}
+.zoomCtl,.xlWelcome,.lockCard{background:rgba(255,250,242,.72)!important;color:var(--text)!important;
+  border-color:rgba(255,255,255,.65)!important}
+.museSideBtn:hover{box-shadow:0 0 0 1px rgba(196,106,53,.40),0 10px 24px rgba(196,106,53,.28)!important}
+.svc .healthDot{border-color:#FFF4E4!important}
+#agentPanel .drawerHead{background:transparent!important;border-color:rgba(122,78,48,.14)!important}
+#agentPanel .agentInputBar{background:rgba(255,255,255,.46)!important;border-color:rgba(255,255,255,.65)!important}
+#agentPanel #agentInput{background:transparent!important;border-color:transparent!important;color:var(--text)!important}
+/* Sapu bersih veto: blur panel benar-benar hidup (kalahkan
+   backdrop-filter:none lama) + sisa slate/navy permukaan Excel/AI. */
+.drawer,.picker,.popMenu,#agentPanel,.fCard,.xlTabBar,.xlFilePopup,
+#linkBar,#companionBar,#toast{
+  -webkit-backdrop-filter:blur(26px) saturate(118%) brightness(1.05)!important;
+  backdrop-filter:blur(26px) saturate(118%) brightness(1.05)!important}
+#agentPanel .agentMeta{color:var(--faint)!important}
+.xlMuseSidebar,.xlSimple[data-sidebar-style="dark"] .xlMuseSidebar,
+.xlSimple[data-sidebar-style="dribbble"] .xlSimpleFiles{
+  background:linear-gradient(168deg,rgba(255,252,246,.78),rgba(255,242,224,.62))!important;
+  color:var(--text)!important;border-color:rgba(255,255,255,.65)!important}
+.xlMuseHead span,.xlMuseHint{color:var(--muted)!important}
+.xlMuseMark{background:linear-gradient(150deg,rgba(222,138,80,.92),rgba(196,106,53,.88))!important;
+  color:#FFF8EE!important}
+.xlMuseSidebar .museLoginCard{background:rgba(255,255,255,.46)!important;
+  border-color:rgba(255,255,255,.65)!important;color:var(--text)!important}
+.xlSimple[data-sidebar-style="dribbble"] .xlSimpleFiles .btnGhost,
+.xlSimple[data-sidebar-style="dribbble"] .xlRecentBtn,
+.xlSimple[data-sidebar-style="dribbble"] .wsFile{
+  background:rgba(255,255,255,.46)!important;color:var(--text)!important;
+  border-color:rgba(255,255,255,.65)!important}
+.xlFilesToggle,.xlCopilotToggle,.xlFocusToggle{
+  background:rgba(255,255,255,.46)!important;color:var(--text)!important;
+  border-color:rgba(255,255,255,.65)!important}
+.healthDot{background:#A08A78!important}.healthDot.idle{background:#A08A78!important}
+.healthDot.ok{background:#7FA36B!important}.healthDot.warn{background:#C99A4A!important}
+.healthDot.bad{background:#C65D55!important}
+:root[data-theme="light"] .svcName{color:#7D6758!important}
+
+/* Sisa veto: ikon kecil tetap currentColor, tile aktif tema
+   light tetap oranye, tint navy light dibuang. */
+.msIconSm,.msIconLg{fill:currentColor}
+:root[data-theme="light"] .svc.active,
+:root[data-theme="light"] .svc[aria-pressed="true"]{
+  background:linear-gradient(150deg,rgba(222,138,80,.92),rgba(196,106,53,.88))!important;
+  color:#FFF8EE!important;border-color:rgba(255,255,255,.6)!important}
+:root[data-theme="light"] .dockCore{background:transparent!important;border-color:transparent!important}
+:root[data-theme="light"] #parkedBtn:hover,:root[data-theme="light"] #lockBtn:hover,
+:root[data-theme="light"] #settingsBtn:hover{border-color:rgba(196,106,53,.35)!important}
+
+/* === Sidebar rapi (keluhan Papah 25 Des, screenshot jelek):
+   label terpotong keluar tile, ikon beda ukuran, tile aktif
+   putih gede, tombol bawah kosong. Tile jadi pill selebar
+   dock di kolom 76px yang sama (geometri embed tidak
+   berubah): label ellipsis DI DALAM tile, semua ikon satu
+   kotak ukuran sama, grup berlabel rapi, tombol bawah
+   seragam. Glass oranye kayak kaca dipertahankan. === */
+#sidebar{padding:14px 8px 12px;gap:6px}
+.dockOrb{width:44px;height:44px;border-radius:14px;margin-bottom:2px}
+.dockLogo{width:24px;height:24px}
+.dockCore{width:100%}
+#servicesWrap{width:100%}
+#services{width:100%;gap:6px;padding:2px 0;align-items:stretch}
+.svc{width:100%!important;height:auto;min-height:48px;
+  padding:7px 4px 6px;gap:3px;border-radius:16px;overflow:hidden}
+body:not(.showNames) .svc{height:48px;min-height:48px;padding:0}
+.dockCore .svc{height:44px!important;min-height:44px;padding:0}
+.svc .svgIcon,.svc .txtIcon,body.showNames .svc .svgIcon,
+body.showNames .svc .txtIcon{width:min(var(--svc-sm),26px);
+  height:min(var(--svc-sm),26px);flex:none;display:grid;place-items:center}
+.svc .svgIcon svg{width:100%;height:100%}
+.svc .txtIcon{font-size:15px;line-height:1;font-weight:800}
+body.showNames .svcImg,.svcImg{width:min(var(--svc-sm),26px);
+  height:min(var(--svc-sm),26px);border-radius:8px;flex:none;object-fit:cover}
+.dockCore .svc .msIcon{width:22px;height:22px}
+.svcName{width:100%;max-width:100%;padding:0 2px;box-sizing:border-box;
+  font-size:9.5px;line-height:1.2;font-weight:600;text-align:center;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.svc.active .svcName{font-weight:800}
+.svcSep.grpHead{display:flex;align-items:center;justify-content:center;
+  gap:2px;width:100%;padding:9px 0 1px;font-size:8.5px;font-weight:800;
+  letter-spacing:.14em;text-transform:uppercase;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+.svcSep.grpHead .grpChev{width:13px;height:13px;margin:0;flex:none}
+#addBtn,#parkedBtn,#lockBtn,#settingsBtn{width:100%!important;
+  height:42px!important;flex:none;border-radius:14px;
+  display:grid;place-items:center}
+#addBtn .msIcon,#parkedBtn .msIcon,#lockBtn .msIcon,
+#settingsBtn .msIcon{width:20px;height:20px}
+#addBtn:hover,#parkedBtn:hover,#lockBtn:hover,#settingsBtn:hover,
+.svc:hover{transform:none!important}
+.svc .badge{top:4px;right:4px}
+.svc .healthDot{right:5px;bottom:5px;width:8px;height:8px}
+.svc .pin{top:5px;left:5px}
+.svcTag{bottom:4px;max-width:calc(100% - 8px)}
+.svcFade{height:18px}
+@media (max-width:560px){
+  .svc{width:100%!important}
+  body.showNames .svc{height:auto}
+  .dockCore .svc,#addBtn,#parkedBtn,#lockBtn,#settingsBtn{width:100%!important}
+}
+/* Sidebar rapi poles: label muat, status tidak nabrak label. */
+.dockLogo{width:28px;height:28px}
+.svc{padding:7px 2px 6px}
+.svcName{font-size:9px;letter-spacing:-.01em}
+.svc .healthDot{top:5px;right:5px;bottom:auto}
+#parkedBtn,#lockBtn,#settingsBtn{background:rgba(255,255,255,.38)!important;
+  border:1px solid rgba(255,255,255,.55)!important;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.8)}
+/* Glyph ikon seragam visual (veto Ima): kotak sama, glyph
+   brand diskala turun sedikit, ikon Excel disamakan. */
+.svc .svgIcon svg{transform:scale(.94)}
+.dockCore .svc .msIcon{width:24px;height:24px}

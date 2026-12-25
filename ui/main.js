@@ -284,6 +284,8 @@ const svcFadeTop = document.getElementById("svcFadeTop");
 const svcFadeBottom = document.getElementById("svcFadeBottom");
 const { invoke } = window.__TAURI__.core;
 const el = (id) => document.getElementById(id);
+// Google Material Symbols Rounded (Apache-2.0), sprite lokal di index.html.
+function msIcon(name, cls) { return '<svg class="' + (cls || "msIcon") + '" aria-hidden="true"><use href="#ms-' + name + '"/></svg>'; }
 // ---- Efficiency v0.1.3: render-on-change, power hints, lazy work ----
 // FNV-1a signature so panels repaint only when their data changed.
 function renderSig(parts) {
@@ -944,7 +946,7 @@ function layoutSplitChrome() {
       if (sel.dataset.opts !== opts) { sel.innerHTML = opts; sel.dataset.opts = opts; }
       sel.value = cur;
       const dot = b.querySelector(".healthDot");
-      dot.style.background = !cur ? "#94a3b8" : crashedServices.has(cur) ? "#e5484d" : "#30a46c";
+      dot.style.background = !cur ? "#A08A78" : crashedServices.has(cur) ? "#e5484d" : "#30a46c";
       b.title = !cur ? "Pane kosong" : crashedServices.has(cur) ? "Layanan error" : "Layanan sehat/terbuka";
     }
     // Companion picker/bar only owns top-right quadrant in grid.
@@ -1251,8 +1253,7 @@ async function cancelSplitPick() {
 // disabling of the active service, config import and startup.
 const NOTIF_LABELS = { allow: "Diizinkan", default: "Ikuti bawaan", deny: "Ditolak" };
 function bellSvg(mode) {
-  const slash = mode === "deny" ? '<path d="M4.5 4.5l15 15"/>' : "";
-  return '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16v-5a6 6 0 1 1 12 0v5l1.5 3h-15L6 16z"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>' + slash + "</svg>";
+  return msIcon(mode === "deny" ? "notifications_off" : "notifications");
 }
 function refreshNotifBtn() {
   const btn = el("notifBtn");
@@ -1749,7 +1750,7 @@ function processIconFile(file) {
 // showed for brand services). Uploaded images always win: render()
 // handles them before calling this.
 function glyphSvg(key, px, col) {
-  return '<svg viewBox="0 0 24 24" width="' + px + '" height="' + px + '" fill="none" stroke="' + col + '" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + GLYPHS[key] + "</svg>";
+  return '<svg viewBox="0 -960 960 960" width="' + px + '" height="' + px + '" fill="' + col + '" aria-hidden="true">' + GLYPHS[key] + "</svg>";
 }
 
 // CSS filter for an uploaded icon image with a hue shift (0 = none).
@@ -1766,8 +1767,13 @@ function safeColor(c, fallback) {
   return /^#[0-9a-fA-F]{3,8}$/.test(c || "") ? c : fallback;
 }
 
-function iconVisual(s, px) {
-  const col = safeColor(s.iconColor, "#ffffff");
+function iconVisual(s, px, onLightGlass) {
+  // Kaca krem terang: ikon putih bawaan tak terlihat; jadikan cokelat
+  // hangat. Warna brand pilihan user tetap dihormati, tile aktif
+  // dipaksa putih krem oleh CSS.
+  const onLight = onLightGlass || !s.color;
+  const col = onLight && /^#fff(fff)?$/i.test(s.iconColor || "")
+    ? "#6B4E3A" : safeColor(s.iconColor, onLight ? "#6B4E3A" : "#ffffff");
   const sp = document.createElement("span");
   if (s.glyph && GLYPHS[s.glyph]) {
     sp.className = "svgIcon";
@@ -1912,7 +1918,7 @@ function render() {
       sep.className = "svcSep grpHead";
       if (g) {
         sep.dataset.group = g;
-        sep.textContent = (collapsedGroups.has(g) ? "▸ " : "▾ ") + g;
+        sep.innerHTML = msIcon(collapsedGroups.has(g) ? "chevron_right" : "expand_more", "msIcon msIconSm grpChev"); sep.append(document.createTextNode(g));
         sep.title = "Kelompok " + g + " — klik buka/tutup, klik kanan menu";
         sep.setAttribute("aria-label", sep.title);
         sep.addEventListener("click", () => {
@@ -1952,12 +1958,12 @@ function render() {
       // A remote favicon URL can fail to load (offline, site gone):
       // fall back to the text/brand icon instead of a broken image.
       im.onerror = () => {
-        im.replaceWith(iconVisual(s, svcGlyphPx()));
+        im.replaceWith(iconVisual(s, svcGlyphPx(), true));
         if (s.color) b.style.background = s.color;
       };
       b.appendChild(im);
     } else {
-      b.appendChild(iconVisual(s, svcGlyphPx()));
+      b.appendChild(iconVisual(s, svcGlyphPx(), true));
       if (s.color) b.style.background = s.color;
     }
     if (pinned.has(s.id)) {
@@ -2121,7 +2127,7 @@ function renderParkedGrid() {
       const more = document.createElement("button");
       more.type = "button";
       more.className = "parkedMore";
-      more.textContent = "⋯";
+      more.innerHTML = msIcon("more_horiz");
       more.title = "Pilihan lain untuk " + s.name;
       more.setAttribute("aria-label", more.title);
       more.addEventListener("click", async () => {
@@ -2358,7 +2364,7 @@ function renderPicker() {
     t.title = "Klik untuk menambah " + cat.name;
     const ic = document.createElement("span");
     ic.className = "tileIcon"; ic.style.background = cat.color;
-    ic.appendChild(iconVisual({ brand: cat.slug, glyph: cat.glyph, icon: cat.name.slice(0, 2), name: cat.name, iconColor: "#ffffff" }, 28));
+    ic.appendChild(iconVisual({ brand: cat.slug, glyph: cat.glyph, icon: cat.name.slice(0, 2), name: cat.name, color: cat.color, iconColor: "#ffffff" }, 28));
     const nm = document.createElement("span");
     nm.className = "tileName"; nm.textContent = cat.name;
     t.append(ic, nm);
@@ -2855,6 +2861,7 @@ function draftVisual() {
     glyph: editDraft.mode === "glyph" ? editDraft.glyph : null,
     icon: editDraft.text || ((s && s.name) || "?").slice(0, 2),
     name: (s && s.name) || "",
+    color: editDraft.color,
     iconColor: editDraft.iconColor,
   };
 }
@@ -3519,19 +3526,14 @@ el("batikSel").addEventListener("change", () => {
   applyBatik();
 });
 
-const MG_ICONS = {
-  edit: '<path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>',
-  trash: '<path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/>',
-  chevUp: '<polyline points="18 15 12 9 6 15"/>',
-  chevDown: '<polyline points="6 9 12 15 18 9"/>',
-};
+const MG_ICONS = { edit: "edit", trash: "delete", chevUp: "keyboard_arrow_up", chevDown: "keyboard_arrow_down" };
 function mgIconButton(icon, cls, title, onClick) {
   const b = document.createElement("button");
   b.type = "button";
   b.className = "mgAct " + cls;
   b.title = title;
   b.setAttribute("aria-label", title);
-  b.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + MG_ICONS[icon] + "</svg>";
+  b.innerHTML = msIcon(MG_ICONS[icon]);
   b.addEventListener("click", onClick);
   return b;
 }
@@ -3717,7 +3719,7 @@ function renderManage() {
     grip.setAttribute("aria-label", "Ubah urutan " + s.name + " (seret, atau fokus lalu tekan panah atas/bawah)");
     grip.tabIndex = filtering ? -1 : 0;
     grip.setAttribute("role", "button");
-    grip.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.7"/><circle cx="15" cy="6" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18" r="1.7"/><circle cx="15" cy="18" r="1.7"/></svg>';
+    grip.innerHTML = msIcon("drag_indicator");
     grip.addEventListener("keydown", (e) => {
       if (filtering) return;
       if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
@@ -4222,7 +4224,7 @@ el("linkCopy").addEventListener("click", async () => {
     document.execCommand("copy");
     ta.remove();
   }
-  el("linkCopy").textContent = "Tersalin ✓";
+  el("linkCopy").textContent = "Tersalin";
   setTimeout(() => { el("linkCopy").textContent = "Salin link"; }, 1500);
 });
 
@@ -4583,18 +4585,14 @@ function dlActBtn(label, fn) {
 
 // Icon-only actions for history rows (folder / trash),
 // Feather paths drawn the same way as MG_ICONS/QUICK_ICONS.
-const DL_ICONS = {
-  copy: '<rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
-  folder: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
-  trash: '<path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/>',
-};
+const DL_ICONS = { copy: "content_copy", folder: "folder_open", trash: "delete" };
 function dlIconBtn(icon, cls, label, fn) {
   const b = document.createElement("button");
   b.type = "button";
   b.className = "dlIconBtn" + (cls ? " " + cls : "");
   b.title = label;
   b.setAttribute("aria-label", label);
-  b.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + DL_ICONS[icon] + "</svg>";
+  b.innerHTML = msIcon(DL_ICONS[icon]);
   b.addEventListener("click", fn);
   return b;
 }
@@ -4906,7 +4904,7 @@ function renderInbox() {
     wrap.className = "inboxEmpty";
     const ic = document.createElement("span");
     ic.className = "inboxEmptyIcon";
-    ic.innerHTML = '<svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>';
+    ic.innerHTML = msIcon("inbox", "msIcon msIconHuge");
     const t = document.createElement("div");
     t.className = "inboxEmptyTitle";
     t.textContent = "Belum ada notifikasi tercatat";
@@ -6721,25 +6719,8 @@ function highlightedText(text, positions) {
 // --- Command registry ----------------------------------------
 // Stroke icons for command rows, drawn the same way as the
 // gear the Settings row has always used.
-function quickIcon(inner) {
-  return '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + inner + "</svg>";
-}
-const QUICK_ICONS = {
-  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
-  lock: '<rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
-  moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
-  bell: '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
-  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
-  update: '<circle cx="12" cy="12" r="10"/><polyline points="16 12 12 8 8 12"/><line x1="12" y1="16" x2="12" y2="8"/>',
-  reload: '<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>',
-  plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
-  export: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
-  import: '<line x1="12" y1="3" x2="12" y2="15"/><polyline points="7 10 12 15 17 10"/><line x1="5" y1="21" x2="19" y2="21"/>',
-  play: '<polygon points="5 3 19 12 5 21 5 3"/>',
-  split: '<rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><line x1="12" y1="3" x2="12" y2="21"/>',
-  single: '<rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>',
-  tray: '<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
-};
+function quickIcon(name) { return msIcon(name, "msIcon msIconLg"); }
+const QUICK_ICONS = { gear: "settings", lock: "lock", moon: "notifications_off", bell: "notifications", download: "download", update: "system_update", reload: "refresh", plus: "add", export: "upload", import: "download", play: "play_arrow", split: "vertical_split", single: "crop_16_9", tray: "inbox" };
 
 // Group names worth a "Mulai kelompok" command: the stored
 // order first, then any group only services know about —
@@ -8057,7 +8038,7 @@ function appendFormattedAgentText(container, text) {
       copyBtn.addEventListener("click", async () => {
         try {
           await navigator.clipboard.writeText(code);
-          copyBtn.textContent = "Tersalin ✓";
+          copyBtn.textContent = "Tersalin";
           setTimeout(() => { copyBtn.textContent = "Salin"; }, 1400);
         } catch {
           showToast("Gagal menyalin teks.");
@@ -8420,7 +8401,7 @@ el("agentFileInput").addEventListener("change", async (e) => {
     }
     if (!text.trim()) { showToast("File kosong."); clearAgentAttachment(); return; }
     agentAttachment = { name: file.name, text: text.slice(0, 200000), rows };
-    el("agentAttachName").textContent = "📄 " + file.name + " (" + rows + " baris)";
+    el("agentAttachName").textContent = file.name + " (" + rows + " baris)";
     el("agentAttachPill").hidden = false;
     agentInput.focus();
   } catch (err) {
@@ -8548,11 +8529,11 @@ function scheduleAgentTokenCheck(tok) {
     try {
       const bot = await invoke("agent_test_telegram", { token: clean });
       if (el("agentTgToken").value.trim() === clean) {
-        msgEl.textContent = "🟢 Token valid · Terhubung ke " + bot;
+        msgEl.textContent = "Token valid · Terhubung ke " + bot;
       }
     } catch (err) {
       if (el("agentTgToken").value.trim() === clean) {
-        msgEl.textContent = "🔴 Token tidak valid: " + (typeof err === "string" ? err : "gagal terhubung");
+        msgEl.textContent = "Token tidak valid: " + (typeof err === "string" ? err : "gagal terhubung");
       }
     }
   }, 450);
@@ -8584,13 +8565,13 @@ el("agentTgTestBtn").addEventListener("click", async () => {
   try {
     if (cid) {
       const bot = await invoke("agent_test_telegram_send", { token: tok, chatId: cid });
-      st.textContent = "🟢 Terkirim lewat " + bot + " — cek Telegram kamu!";
+      st.textContent = "Terkirim lewat " + bot + " — cek Telegram kamu!";
     } else {
       const bot = await invoke("agent_test_telegram", { token: tok });
-      st.textContent = "🟢 Bot " + bot + " valid (isi Chat ID untuk tes kirim pesan)";
+      st.textContent = "Bot " + bot + " valid (isi Chat ID untuk tes kirim pesan)";
     }
   } catch (err) {
-    st.textContent = "🔴 " + (typeof err === "string" ? err : "Gagal terhubung");
+    st.textContent = "" + (typeof err === "string" ? err : "Gagal terhubung");
   }
 });
 el("agentTgDetectBtn").addEventListener("click", async () => {
@@ -8665,7 +8646,7 @@ window.__TAURI__.event.listen("agent-confirm", (e) => {
   card.className = "agentConfirmCard";
   const title = document.createElement("div");
   title.className = "agentConfirmTitle";
-  title.textContent = "⚠️ Konfirmasi aksi";
+  title.textContent = "Konfirmasi aksi";
   const desc = document.createElement("div");
   desc.className = "agentConfirmDesc";
   desc.textContent = c.description || "";
@@ -9022,7 +9003,7 @@ async function xlRefreshWorkspaces(autoScan) {
     titleWrap.append(title, pathEl);
     const openBtn = document.createElement("button"); openBtn.type = "button"; openBtn.className = "btnGhost"; openBtn.textContent = "Buka";
     openBtn.addEventListener("click", () => xlListFiles(ws, card));
-    const removeBtn = document.createElement("button"); removeBtn.type = "button"; removeBtn.className = "btnGhost"; removeBtn.textContent = "×"; removeBtn.title = "Cabut izin folder";
+    const removeBtn = document.createElement("button"); removeBtn.type = "button"; removeBtn.className = "btnGhost"; removeBtn.innerHTML = msIcon("close", "msIcon msIconSm"); removeBtn.setAttribute("aria-label", "Cabut izin folder"); removeBtn.title = "Cabut izin folder";
     removeBtn.addEventListener("click", () => {
       openConfirm({
         title: "Cabut izin workspace?",
@@ -9103,7 +9084,7 @@ async function xlListFiles(ws, card) {
   for (const f of shown) {
     const b = document.createElement("button"); b.type = "button"; b.className = "wsFile";
     const isSheet = ["xlsx", "xlsm", "xlsb", "xls", "csv", "ods"].includes(f.ext);
-    const icon = document.createElement("span"); icon.className = isSheet ? "excelGlyph" : ""; icon.textContent = f.is_dir ? "▣" : isSheet ? "X" : "▦";
+    const icon = document.createElement("span"); icon.className = "wsFileIcon"; icon.innerHTML = msIcon(f.is_dir ? "folder" : isSheet ? "table_chart" : "description");
     const nameWrap = document.createElement("span"); nameWrap.className = "wsFileMain";
     const name = document.createElement("span"); name.className = "wsFileName"; name.textContent = f.name;
     name.title = f.rel + (f.status ? " — " + f.status : "");
@@ -9438,7 +9419,7 @@ async function showExcelMain() {
   excelMainOpen = true;
   excelPanel.hidden = false;
   el("welcome").style.display = "none";
-  el("activeName").innerHTML = '<span class="excelGlyph" aria-hidden="true" title="Excel">X</span>';
+  el("activeName").innerHTML = msIcon("table_chart", "msIcon");
   paintExcelMainState(); xlApplyView();
   if (typeof xlEmbedSync === "function") xlEmbedSync(false);
   await invoke("set_services_parked", { parked: true }).catch(() => {});
@@ -9828,7 +9809,7 @@ async function executeAiCommand(cmd) {
 function paintAiStop() {
   const b = el("aiStopBtn");
   if (!b) return;
-  b.textContent = aiStopped ? "AI STOP — Lanjutkan" : "STOP AI";
+  b.innerHTML = msIcon("stop_circle", "msIcon msIconSm") + (aiStopped ? " AI STOP — Lanjutkan" : " STOP AI");
   b.classList.toggle("on", aiStopped);
   b.setAttribute("aria-pressed", aiStopped ? "true" : "false");
 }
@@ -10288,7 +10269,7 @@ function xlTabsRender(state) {
     }
     const x = document.createElement("span");
     x.className = "xlTabClose";
-    x.innerHTML = '<svg class="lkIcon lkIconSm" aria-hidden="true"><use href="#lk-x"/></svg>';
+    x.innerHTML = msIcon("close", "msIcon msIconSm");
     x.title = "Tutup " + tab.name;
     x.setAttribute("aria-label", "Tutup " + tab.name);
     x.setAttribute("role", "button");
