@@ -7329,7 +7329,7 @@ mod tests {
         muse_login_is_auth_url, muse_login_is_done, split_pane_widths, startup_window_plan,
         unresponsive_should_mark, valid_id, valid_url, CrashAction,
         AppState, LoadEvent, LoadPhase, LoadState, LogicalPosition, LogicalSize, PaneRect, PARK_POS,
-        COMPANION_STRIP_H, DIVIDER_W,
+        COMPANION_STRIP_H, DIVIDER_W, SIDEBAR_W,
     };
     use std::collections::{HashMap, HashSet};
 
