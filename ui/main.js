@@ -98,7 +98,6 @@ function storageGet(key, fallback = null) {
   try { const v = localStorage.getItem(key); return v === null ? fallback : v; }
   catch { return fallback; }
 }
-function svcById(id) { return svcById(id); }
 function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
 function invokeSafe(command, args) {
   return invoke(command, args).catch(() => undefined);
@@ -227,6 +226,10 @@ function scheduleConfigSave() {
 }
 
 let services = store.load();
+// Satu-satunya pencarian layanan by id. Dideklarasikan sesudah
+// `services` agar tidak ada jalur TDZ; id asing/angka menghasilkan
+// undefined, bukan error yang mengosongkan sidebar.
+function svcById(id) { return services.find(s => s.id === id); }
 // v0.3.19-3: akun bernama sama TIDAK dihapus senyap (veto Ima);
 // ikon Muse dibedakan tag nama di render().
 if (healDuplicateIds(services) > 0) store.save(services);
@@ -373,7 +376,22 @@ async function setSidebarHidden(hidden, opts) {
   }
   return changed;
 }
-function toggleSidebar() { return setSidebarHidden(!sidebarHidden); }
+let sidebarToggleChain = Promise.resolve();
+function toggleSidebar() {
+  // Klik/Ctrl+B berulang cepat diantrekan: tiap toggle membaca
+  // state terbaru sesudah toggle sebelumnya selesai, jadi lebar,
+  // aria, render, dan geometri Rust tidak balapan.
+  const run = sidebarToggleChain.then(async () => {
+    const changed = await setSidebarHidden(!sidebarHidden);
+    // Saat sidebar dimunculkan lagi, bangun ulang daftar layanan
+    // di tengahnya. Render-on-change tetap aman: render() hanya
+    // melewati rebuild bila nav benar-benar sudah berisi tile.
+    if (!sidebarHidden && typeof render === "function") render();
+    return changed;
+  });
+  sidebarToggleChain = run.catch(() => {});
+  return run;
+}
 applySidebarChrome();
 // Google Material Symbols Rounded (Apache-2.0), sprite lokal di index.html.
 function msIcon(name, cls) { return '<svg class="' + (cls || "msIcon") + '" aria-hidden="true"><use href="#ms-' + name + '"/></svg>'; }

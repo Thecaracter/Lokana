@@ -117,9 +117,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.19-16");
-assert.equal(tauriConf.version, "0.3.19-16");
-assert.ok(cargoToml.includes('version = "0.3.19-16"'));
+assert.equal(pkg.version, "0.3.19-17");
+assert.equal(tauriConf.version, "0.3.19-17");
+assert.ok(cargoToml.includes('version = "0.3.19-17"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -2209,7 +2209,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // fail-fast dialog modal. Tanpa bump versi.
 {
   const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkg.version, "0.3.19-16", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkg.version, "0.3.19-17", "penomoran kecil, tengah tetap 3");
   // 1 Stage marker LOKANA_COM_STAGE + label operasi di
   // Detail teknis timeout, stderr tail tidak dibuang.
   assert.ok(wsRs.includes('"LOKANA_COM_STAGE"')
@@ -2318,7 +2318,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // Tanpa bump versi.
 {
   const pkgJ = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkgJ.version, "0.3.19-16", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkgJ.version, "0.3.19-17", "penomoran kecil, tengah tetap 3");
   // 1 Judul: subjek Excel eksplisit, bukan "Belum muncul" saja.
   assert.ok(html.includes("<strong>Excel belum muncul di dalam Lokana.</strong>"),
     "judul banner Excel belum muncul");
@@ -2735,8 +2735,8 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && glueS.includes("let base_lx = if rect.hide_sidebar { 0.0 } else { SIDEBAR_W };"),
     "embed glue Excel lx 0/208, ribbon utuh di bawah tab bar");
   // Versi tidak berubah (tugas tanpa rilis/bump).
-  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.19-16"'),
-    "versi 0.3.19-16");
+  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.19-17"'),
+    "versi 0.3.19-17");
   console.log("sidebar sembunyi total tests OK");
 }
 
@@ -2863,4 +2863,34 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.equal((js.match(/el\("welcome"\)\.style\.display/g) || []).length, 1, "satu penulis display welcome");
   assert.ok(js.includes("belum berhasil dimuat"), "error switch toast terlihat");
   console.log("v0.3.19-16 welcome aktif tests OK");
+}
+
+// v0.3.19-17 sidebar tengah kosong: helper clean-code svcById
+// sempat memanggil dirinya sendiri, sehingga render() meledak
+// sebelum daftar layanan dibangun. Tes perilaku, bukan string saja.
+{
+  assert.ok(!js.includes("function svcById(id) { return svcById(id); }"),
+    "svcById tidak rekursif");
+  const m = js.match(/function svcById\(id\) \{[^}]+\}/);
+  assert.ok(m, "svcById ada");
+  const services = [{ id: "wa", name: "WhatsApp" }, { id: "xl", name: "Excel" }];
+  const svcById = eval(m[0] + "; svcById");
+  assert.equal(svcById("wa").name, "WhatsApp", "svcById menemukan WhatsApp");
+  assert.equal(svcById("tidak-ada"), undefined, "svcById id asing undefined");
+  assert.ok(js.includes("if (!sidebarHidden && typeof render === \"function\") render();"),
+    "sidebar dimunculkan lagi me-render daftar layanan tengah");
+  console.log("v0.3.19-17 sidebar tengah tests OK");
+}
+
+// v0.3.19-17 veto Ima/Jessica: TDZ + race toggle cepat
+{
+  assert.ok(js.indexOf("let services = store.load();") < js.indexOf("function svcById(id)"),
+    "svcById sesudah services, tanpa TDZ");
+  const m = js.match(/function svcById\(id\) \{[^}]+\}/);
+  const services = [{ id: "wa", name: "WhatsApp" }];
+  const svcById = eval(m[0] + "; svcById");
+  assert.equal(svcById(123), undefined, "id angka tidak error");
+  assert.equal(svcById(null), undefined, "id null tidak error");
+  assert.ok(js.includes("sidebarToggleChain = run.catch"), "toggle cepat diantrekan");
+  console.log("v0.3.19-17 veto sidebar tests OK");
 }
