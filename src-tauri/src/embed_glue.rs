@@ -2383,6 +2383,7 @@ pub mod embed_win {
             let want_style = super::glued_style_mode(cur_style, orig_of(excel).0, mode);
             let style_changed = want_style != cur_style;
             let cur_ex = get_long(excel, GWL_EXSTYLE);
+            let ex_before = cur_ex;
             let want_ex = super::glued_exstyle(cur_ex, mode);
             let ex_changed = want_ex != cur_ex;
             let cur_owner = get_long(excel, GWLP_HWNDPARENT);
@@ -2556,7 +2557,13 @@ pub mod embed_win {
                         m.detached = false;
                         m.target = (x, y, w, h);
                         if let Some(win) = win0 { m.win = rect_tuple(&win); }
-                        m.verified = same_rect || verified_clamp;
+                        // Verified HANYA bila parent+geometry+
+                        // style+vis semua benar saat ini juga,
+                        // bukan rect saja.
+                        m.verified = (same_rect || verified_clamp)
+                            && !style_changed && !ex_changed
+                            && !owner_changed && !vis_changed
+                            && !zoomed && !iconic;
                         if same_rect { m.verified_clamp_state = false; }
                     }
                     m.show = show;
@@ -2631,7 +2638,17 @@ pub mod embed_win {
                             // Excel sudah ditampilkan + ribbon
                             // Full diverifikasi jalur open
                             // sebelum reparent pertama.
-                            let _ = SetParent(ex, Some(hwnd(owner)));
+                            let set_parent_ok = SetParent(ex, Some(hwnd(owner))).is_ok()
+                                && get_long(excel, GWLP_HWNDPARENT) == owner;
+                            if !set_parent_ok {
+                                // Rollback: WS_CHILD tanpa parent
+                                // Lokana = window yatim/hilang.
+                                // Pulihkan style/exstyle sebelum
+                                // sentuhan ini; verified tetap
+                                // false lewat post_owner_ok.
+                                set_long(excel, GWL_STYLE, style_before);
+                                set_long(excel, GWL_EXSTYLE, ex_before);
+                            }
                         } else {
                             // Free-native: bersihkan owner Lokana
                             // lama SEKALI ke 0. Legacy fallback:
@@ -2858,7 +2875,16 @@ pub mod embed_win {
                         m.win = rect_tuple(&win);
                     }
                     m.show = show;
-                    if verified_clamp && post_style_ok && post_owner_ok
+                    // Clamp terverifikasi juga wajib geometry
+                    // clamp nyata saat verifikasi (kiri/atas
+                    // persis target, ukuran >= target), bukan
+                    // hanya flag dari loop SWP.
+                    let post_clamp_ok = after_b.map(|(b, _)| {
+                        b.left == x && b.top == y
+                            && b.right - b.left >= w
+                            && b.bottom - b.top >= h
+                    }).unwrap_or(false);
+                    if verified_clamp && post_clamp_ok && post_style_ok && post_owner_ok
                         && post_vis_ok && (child_mode || (!IsZoomed(ex).as_bool()
                         && !IsIconic(ex).as_bool()))
                     {

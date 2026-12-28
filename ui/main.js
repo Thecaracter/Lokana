@@ -63,6 +63,43 @@ const DEFAULT_SERVICES = [
   { id: "whatsapp", name: "WhatsApp", url: "https://web.whatsapp.com/", icon: "Wa", color: "#1faa55", brand: "whatsapp", iconColor: "#ffffff" },
 ];
 
+// Sanitasi daftar layanan dari sumber mana pun (localStorage,
+// config.json mirror, impor): mirror config TIDAK lewat
+// validateImport, jadi id liar (path traversal profil), URL
+// javascript:/userinfo, warna non-hex (innerHTML iconVisual),
+// img file:/tracking, dan tipe field liar wajib dibersihkan di
+// sini, satu pintu untuk semua jalur. Entri sehat dipertahankan.
+function sanitizeServiceList(v) {
+  if (!Array.isArray(v)) return [];
+  const hex = /^#[0-9a-fA-F]{3,8}$/;
+  const clean = [];
+  for (const x of v) {
+    if (!x || typeof x !== "object" || Array.isArray(x)) continue;
+    if (typeof x.id !== "string" || !/^[a-z0-9-]{1,64}$/.test(x.id)) continue;
+    if (typeof x.name !== "string" || !x.name.trim()) continue;
+    if (typeof x.url !== "string" || !validateServiceUrl(x.url).ok) continue;
+    const svc = { ...x, name: x.name.slice(0, 120), url: validateServiceUrl(x.url).url };
+    if (svc.color !== undefined && !hex.test(String(svc.color))) svc.color = "#262a33";
+    if (svc.iconColor !== undefined && !hex.test(String(svc.iconColor))) svc.iconColor = "#ffffff";
+    if (svc.img !== undefined) {
+      const img = String(svc.img);
+      const imgOk = (img.startsWith("data:image/") && img.includes(";base64,") && img.length <= 700 * 1024)
+        || /^https:\/\//i.test(img);
+      if (!imgOk) delete svc.img; else svc.img = img;
+    }
+    if (svc.favicon !== undefined && !/^https:\/\//i.test(String(svc.favicon))) delete svc.favicon;
+    for (const k of ["icon", "brand", "glyph", "group"]) {
+      if (svc[k] !== undefined && typeof svc[k] !== "string") delete svc[k];
+      else if (typeof svc[k] === "string") svc[k] = svc[k].slice(0, 80);
+    }
+    if (svc.notif !== undefined && !["allow", "default", "deny"].includes(svc.notif)) delete svc.notif;
+    if (svc.media !== undefined && !["allow", "default", "deny"].includes(svc.media)) delete svc.media;
+    if (svc.permAsked !== undefined) svc.permAsked = svc.permAsked === true;
+    if (svc.hue !== undefined && !(typeof svc.hue === "number" && Number.isFinite(svc.hue))) delete svc.hue;
+    clean.push(svc);
+  }
+  return clean;
+}
 const store = {
   load() {
     try {
@@ -70,19 +107,18 @@ const store = {
       // Config/impor rusak (bukan array / entri bukan objek) tidak
       // boleh membunuh script di healDuplicateIds/render: sidebar
       // kosong total. Entri sehat dipertahankan apa adanya.
-      if (!Array.isArray(v)) return structuredClone(DEFAULT_SERVICES);
-      const clean = v.filter(x => x && typeof x === "object" && typeof x.id === "string" && x.id && typeof x.name === "string" && typeof x.url === "string");
+      const clean = sanitizeServiceList(v);
       return clean.length ? clean : structuredClone(DEFAULT_SERVICES);
     } catch { return structuredClone(DEFAULT_SERVICES); }
   },
   save(list) { storageSet("lokana.services", JSON.stringify(list)); scheduleConfigSave(); if (typeof pushAgentConfig === "function") pushAgentConfig(); },
   pinned() {
-    try { const v = JSON.parse(localStorage.getItem("lokana.pinned") || "[]"); return new Set(Array.isArray(v) ? v.filter(x => typeof x === "string") : []); }
+    try { const v = JSON.parse(localStorage.getItem("lokana.pinned") || "[]"); return new Set(Array.isArray(v) ? v.filter(x => typeof x === "string" && /^[a-z0-9-]{1,64}$/.test(x)) : []); }
     catch { return new Set(); }
   },
   savePinned(set) { storageSet("lokana.pinned", JSON.stringify([...set])); scheduleConfigSave(); },
   disabled() {
-    try { const v = JSON.parse(localStorage.getItem("lokana.disabled") || "[]"); return new Set(Array.isArray(v) ? v.filter(x => typeof x === "string") : []); }
+    try { const v = JSON.parse(localStorage.getItem("lokana.disabled") || "[]"); return new Set(Array.isArray(v) ? v.filter(x => typeof x === "string" && /^[a-z0-9-]{1,64}$/.test(x)) : []); }
     catch { return new Set(); }
   },
   saveDisabled(set) { storageSet("lokana.disabled", JSON.stringify([...set])); scheduleConfigSave(); },
@@ -1481,12 +1517,18 @@ let panelSeq = 0;
 // parked, before they move back.
 let modalOpen = false;
 async function openPanel(panel) {
-  if (typeof xlEmbedHideNow === "function" && panel.classList.contains("picker")) await xlEmbedHideNow();
+  // Seq diambil SEBELUM await pertama: close/open yang lebih
+  // baru selama await wajib menang, panel lama tidak boleh
+  // bangkit lagi sesudahnya (race openPanel/closePanels).
   // App lock (v0.15.0): while locked, NO panel may open — not
   // Settings, not the drawers, not the update prompt (it is
   // deferred until unlock). closePanels stays usable: locking
-  // itself closes whatever is open.
+  // itself closes whatever is open. Cek lock SEBELUM seq supaya
+  // open yang ditolak tidak membatalkan close yang berjalan.
   if (appLocked) return;
+  const seq = ++panelSeq;
+  if (typeof xlEmbedHideNow === "function" && panel.classList.contains("picker")) await xlEmbedHideNow();
+  if (seq !== panelSeq || appLocked) return;
   // The first-open permission dialog saves on ANY way out
   // (v0.8.8): if another panel takes over while it is up, its
   // current choices land first. savePermChoices is defined with
@@ -1496,7 +1538,6 @@ async function openPanel(panel) {
   hideInboxMenu();
   hideDlMenu();
   hideAgentMenu();
-  panelSeq++;
   lastFocus = document.activeElement;
   for (const p of allPanels) { p.hidden = true; p.classList.remove("closing"); }
   // R32: every panel just hid, so both top-bar menus are closed.
@@ -1525,10 +1566,20 @@ async function openPanel(panel) {
   }
   modalOpen = true;
   await syncDrawerStrip();
+  if (seq !== panelSeq) return; // close/open lebih baru mengambil alih
   // Park the panes shown off-screen at their final size
   // (v0.19.2), never hide: the old hide/show cycle painted
   // a black first frame and reflowed the page on close.
   await invoke("set_services_parked", { parked: true }).catch(() => {});
+  if (seq !== panelSeq) {
+    // Close yang menang bisa sudah unpark sebelum park ini
+    // mendarat: jangan tinggalkan layanan parkir tanpa modal.
+    if (!appLocked && allPanels.every(p => p.hidden)
+      && (!excelMainOpen || waExcelSplitOn())) {
+      await invoke("set_services_parked", { parked: false }).catch(() => {});
+    }
+    return;
+  }
   panel.hidden = false;
   paintLoadBars();
   const f = panel.querySelector("input:not([type='file']), button:not([disabled])");
@@ -1575,6 +1626,7 @@ async function closePanels() {
   // are still parked, so a resize lands off-screen, then
   // move the panes back (v0.19.2).
   await syncDrawerStrip();
+  if (seq !== panelSeq) return; // panel baru terbuka: jangan unpark di bawah modal
   if (wasSuspended) inboxBecameVisible();
   // While the app is locked (v0.15.0) the services stay hidden
   // no matter which close path ran — the lock screen owns the
@@ -2389,9 +2441,16 @@ function switchTo(s) {
   return run;
 }
 async function switchToInner(s) {
+  // Revalidasi SESUDAH antrean switchChain: layanan bisa sudah
+  // dihapus/dinonaktifkan, atau aplikasi terkunci, selagi klik
+  // ini mengantre di belakang switch sebelumnya. Objek segar
+  // dari daftar dipakai (URL/nama bisa berubah), bukan snapshot
+  // basi dari klik lama.
+  const fresh = svcById(s && s.id);
+  if (!fresh || disabled.has(fresh.id) || appLocked) return;
+  s = fresh;
   closedTabs.delete(s.id);
   const mySwitch = ++switchSeq;
-  if (disabled.has(s.id)) return;
   if (linkPopupOpen) await closeLinkPopup();
   // Switching away would close the panels: a dirty edit draft
   // asks first instead of being discarded silently.
@@ -2401,7 +2460,11 @@ async function switchToInner(s) {
   // (Excel tetap separuh kanan); pindah ke layanan lain keluar
   // split dulu, kalau tidak pane layanan tinggal separuh lebar
   // dan flag Rust WA_EXCEL_SPLIT bocor selamanya.
-  const waSplitKeep = waExcelSplitOn() && excelMainOpen && (/whatsapp/i.test(s.name) || /whatsapp/i.test(s.url || ""));
+  // Transisi masuk split (setWaExcelSplitInner): Excel belum
+  // terbuka dan switch ke WA adalah bagian dari masuk split,
+  // bukan keluar split — jangan batalkan split yang baru mulai.
+  const waSplitEntering = document.body.classList.contains("waExcelSplitEntering");
+  const waSplitKeep = waExcelSplitOn() && (excelMainOpen || waSplitEntering) && (/whatsapp/i.test(s.name) || /whatsapp/i.test(s.url || ""));
   if (waExcelSplitOn() && !waSplitKeep && typeof clearWaExcelSplit === "function") await clearWaExcelSplit();
   if (excelMainOpen && !waSplitKeep) await hideExcelMain(false);
   // Drawer on a switch (v0.19.0): a temporary drawer closes
@@ -2468,7 +2531,12 @@ async function switchToInner(s) {
       // saat klik pertama. Tab aktif tidak boleh berakhir di
       // welcome hanya karena satu invoke gagal sesaat.
       await new Promise(r => setTimeout(r, 350));
-      if (mySwitch !== switchSeq) throw firstErr;
+      // Retry batal bila modal terbuka / terkunci / layanan
+      // hilang-nonaktif selama menunggu: unpark+switch ulang
+      // di bawah modal/layar kunci tidak boleh terjadi.
+      if (mySwitch !== switchSeq || appLocked
+        || allPanels.some(p => !p.hidden)
+        || !svcById(s.id) || disabled.has(s.id)) throw firstErr;
       await invoke("set_services_parked", { parked: false }).catch(() => {});
       await invoke("switch_service", { id: s.id, url: s.url });
     }
@@ -5890,6 +5958,9 @@ async function unlockApp() {
   await syncDrawerStrip();
   paintLoadBars();
   inboxBecameVisible();
+  // Consent/antrean yang tertahan selama terkunci diproses
+  // sekarang, bukan selama layar kunci.
+  if (typeof aiPollOnce === "function") aiPollOnce(true);
 }
 
 // The boot gate: asked BEFORE the pinned services start and
@@ -6374,6 +6445,7 @@ let pendingLatest = "";
 let installerVerified = false; // S7: true only after the hash matched
 let updatePhase = "idle"; // idle|downloading|paused|ready|installing|error
 let updateAssetSize = 0;
+let updateCheckSeq = 0; // cek lama tidak boleh menimpa hasil cek baru
 function installerReady() {
   // The installer may only run from a file this session
   // actually downloaded (T8): installerPath can also be
@@ -6445,9 +6517,14 @@ async function verifyInstaller() {
     return;
   }
   updateNote("Memverifikasi hash installer…");
+  const verifyPath = installerPath;
+  const verifyDigest = updateAssetSha256;
   try {
-    const hash = String(await invoke("file_sha256", { path: installerPath })).toLowerCase();
-    installerVerified = hash === updateAssetSha256;
+    const hash = String(await invoke("file_sha256", { path: verifyPath })).toLowerCase();
+    // Versi/path/digest berubah selama hash dihitung: hasil
+    // lama tidak boleh memverifikasi installer versi lain.
+    if (verifyPath !== installerPath || verifyDigest !== updateAssetSha256) return;
+    installerVerified = hash === verifyDigest;
     updateNote(installerVerified
       ? "Hash installer cocok (SHA-256) — aman dijalankan."
       : "Hash installer TIDAK cocok — file ini tidak akan dijalankan. Unduh lagi.");
@@ -6491,11 +6568,13 @@ function versionNewer(latest, current) {
 }
 
 async function checkUpdate(manual) {
+  const seq = ++updateCheckSeq;
   // Primary path (v0.1.6): official Tauri updater in Rust —
   // signature-verified, in-app download/install/restart.
   // GitHub API below only enriches size/notes/fallback.
   let rustInfo = null;
   try { rustInfo = await invoke("update_check"); } catch (e) { rustInfo = null; }
+  if (seq !== updateCheckSeq) return;
   // GitHub API hanya pengaya (ukuran/catatan/fallback legacy).
   // Dulu kegagalannya (rate-limit/offline) membatalkan seluruh
   // cek walau Rust sudah tahu ada update: titik merah tidak
@@ -6508,6 +6587,7 @@ async function checkUpdate(manual) {
     });
     if (res.ok) rel = await res.json();
   } catch { rel = null; }
+  if (seq !== updateCheckSeq) return;
   try {
     if (!rustInfo && !rel) throw new Error("no source");
     if (rel) {
@@ -6523,7 +6603,9 @@ async function checkUpdate(manual) {
     if (!appVer) appVer = current;
     if (!versionNewer(latest, appVer)) {
       pendingLatest = "";
-      refreshUpdateDot();
+      updateAssetUrl = ""; updateAssetSize = 0; updateAssetSha256 = "";
+      installerPath = ""; installerVerified = false; updatePhase = "idle";
+      refreshUpdateDot(); refreshUpdateButtons();
       if (manual) showToast("Lokana sudah versi terbaru (v" + appVer + ").");
       return;
     }
@@ -6538,8 +6620,16 @@ async function checkUpdate(manual) {
       archToken = arch === "aarch64" || arch === "arm64" ? "arm64"
         : arch === "x86" || arch === "i686" || arch === "i386" ? "x86" : "x64";
     } catch {}
-    const setups = ((rel && rel.assets) || []).filter(a => /setup\.exe$/i.test(a.name));
-    const asset = setups.find(a => a.name.toLowerCase().includes("_" + archToken + "-setup"));
+    if (seq !== updateCheckSeq) return;
+    // Asset/digest HANYA bila rilis GitHub persis versi latest
+    // terpilih: Rust bisa tahu versi lebih baru dari GitHub
+    // (rilis GitHub tertinggal), dan installer versi lama tidak
+    // boleh berlabel/digest versi baru. Nama asset juga wajib
+    // memuat versi persis (bukan substring: 0.3.19-1 di -19).
+    const setups = (ghLatest === latest ? ((rel && rel.assets) || []) : [])
+      .filter(a => /setup\.exe$/i.test(a.name));
+    const asset = setups.find(a => a.name.toLowerCase()
+      .includes("_" + latest.toLowerCase() + "_" + archToken + "-setup"));
     // S7 (v0.17.2): no "first asset" fallback — only a setup
     // installer is accepted. The digest GitHub publishes for
     // the asset is the trust anchor for the Install button.
@@ -6548,14 +6638,21 @@ async function checkUpdate(manual) {
     // stays reachable through "Buka di browser" (updateReleaseUrl).
     updateAssetUrl = asset ? asset.browser_download_url : "";
     updateAssetSize = asset ? Number(asset.size) || 0 : 0;
-    updateReleaseUrl = (rel && rel.html_url) || "";
+    updateReleaseUrl = (ghLatest === latest && rel && rel.html_url) || "";
     updateAssetSha256 = asset && typeof asset.digest === "string"
       ? String(asset.digest).replace(/^sha256:/i, "").toLowerCase() : "";
+    if (pendingLatest !== latest) {
+      // Versi berubah: phase/installer/verifikasi versi lama
+      // dibersihkan, tidak diwarisi versi baru.
+      installerPath = ""; installerVerified = false; updatePhase = "idle";
+    }
     pendingLatest = latest;
     // An installer for this exact version may already sit in the
     // download history (e.g. downloaded in a previous session).
+    // Nama wajib versi persis di antara underscore.
     if (!installerPath) {
-      const d = downloads.find(x => x.source === "lokana-update" && x.name.includes(latest));
+      const d = downloads.find(x => x.source === "lokana-update"
+        && x.name.toLowerCase().includes("_" + latest.toLowerCase() + "_"));
       if (d) installerPath = d.path;
     }
     refreshUpdateButtons();
@@ -8320,7 +8417,18 @@ function renderAgentMessages() {
   agentList.scrollTop = agentList.scrollHeight;
 }
 
+let openAgentDrawerBusy = false;
 async function openAgentDrawer() {
+  // Guard reentrancy: pin + jendela <1100 membuat strip drawer
+  // tersuspensi (agentPanel tetap hidden), dan museLoginShow
+  // yang melihat panel hidden memanggil openAgentDrawer lagi
+  // tanpa akhir. Satu pembukaan saja yang jalan.
+  if (openAgentDrawerBusy) return;
+  openAgentDrawerBusy = true;
+  try { await openAgentDrawerInner(); }
+  finally { openAgentDrawerBusy = false; }
+}
+async function openAgentDrawerInner() {
   try { agentMessages = await invoke("agent_history"); } catch { agentMessages = []; }
   renderAgentMessages();
   paintAgentStatus();
@@ -8330,7 +8438,9 @@ async function openAgentDrawer() {
     // Sudah login: panel langsung jadi chat Muse (webview
     // persisten). Belum login: kartu Login Muse saja, tanpa
     // chat agent lokal.
-    if (!museLoginOpen) museLoginShow();
+    // Panel masih hidden (pin tersuspensi jendela sempit/modal):
+    // jangan lahirkan login yang akan memanggil balik ke sini.
+    if (!museLoginOpen && !agentPanel.hidden) museLoginShow();
   } else {
     agentInput.focus();
   }
@@ -8376,11 +8486,21 @@ function museLoginRect() {
   const r = el("museLoginBody").getBoundingClientRect();
   return { x: r.left, y: r.top, w: r.width, h: r.height };
 }
+let museLoginShowBusy = false;
 async function museLoginShow() {
+  if (museLoginShowBusy) return;
+  museLoginShowBusy = true;
+  try { await museLoginShowInner(); }
+  finally { museLoginShowBusy = false; }
+}
+async function museLoginShowInner() {
   const gen = ++museLoginGen;
   const st = el("museLoginStatus");
   const dst = el("museLoginDialogStatus");
   if (agentPanel.hidden) await openAgentDrawer();
+  // Masih hidden sesudah usaha buka (pin + <1100 / modal):
+  // berhenti, jangan rekursi dan jangan lahirkan webview yatim.
+  if (agentPanel.hidden) return;
   aiMode = "Muse"; applyAiMode();
   el("museLoginRetry").hidden = true;
   el("museLoginBody").hidden = false;
@@ -8714,13 +8834,14 @@ let mcpInfoCache = null;
 async function refreshMcpInfo() {
   try {
     mcpInfoCache = await invoke("mcp_info");
+    try { aiMcpEnabledKnown = !!mcpInfoCache.enabled; } catch {} // deklarasi di bawah, sesudah boot aman
     el("mcpStatus").textContent = "MCP lokal: " + (mcpInfoCache.enabled ? "AKTIF (baca + draft; tulis wajib consent)" : "mati");
     el("mcpToggleBtn").textContent = mcpInfoCache.enabled ? "Matikan" : "Aktifkan";
     if (typeof aiPollSchedule === "function") aiPollSchedule(!!mcpInfoCache.enabled);
   } catch { el("mcpStatus").textContent = "MCP lokal: tidak tersedia"; }
 }
 el("mcpToggleBtn").addEventListener("click", async () => {
-  try { mcpInfoCache = await invoke("mcp_set_enabled", { enabled: !(mcpInfoCache && mcpInfoCache.enabled) }); await refreshMcpInfo(); showToast(mcpInfoCache.enabled ? "MCP aktif. Salin config ke client MCP." : "MCP dimatikan."); if (typeof aiPollOnce === "function") { const st = await aiPollOnce(); aiPollSchedule(!!(st && st.mcp_enabled)); } } catch (err) { showToast(typeof err === "string" ? err : "MCP gagal diubah."); }
+  try { mcpInfoCache = await invoke("mcp_set_enabled", { enabled: !(mcpInfoCache && mcpInfoCache.enabled) }); await refreshMcpInfo(); showToast(mcpInfoCache.enabled ? "MCP aktif. Salin config ke client MCP." : "MCP dimatikan."); if (typeof aiPollOnce === "function") { const st = await aiPollOnce(true); aiPollSchedule(!!(st && st.mcp_enabled)); } } catch (err) { showToast(typeof err === "string" ? err : "MCP gagal diubah."); }
 });
 el("mcpCopyBtn").addEventListener("click", async () => {
   if (!mcpInfoCache) await refreshMcpInfo();
@@ -9165,11 +9286,17 @@ async function applyConfigFromRust() {
     }
     if (!text) { scheduleConfigSave(); return; }
     const snap = JSON.parse(text);
-    if (!snap || !snap.data || !(snap.rev > cfgRev)) return;
+    if (!snap || typeof snap !== "object" || !snap.data || typeof snap.data !== "object"
+      || Array.isArray(snap.data) || typeof snap.rev !== "number"
+      || !Number.isFinite(snap.rev) || !(snap.rev > cfgRev)) return;
     applyingConfig = true;
     for (const k of CFG_KEYS) {
-      if (k in snap.data) localStorage.setItem(k, snap.data[k]);
-      else localStorage.removeItem(k);
+      // Mirror rusak: nilai non-string tidak boleh jadi
+      // "[object Object]" di localStorage; kunci itu dilewati
+      // (nilai lokal sehat dipertahankan, save berikut
+      // menimpa mirror). Layanan disanitasi store.load().
+      if (k in snap.data && typeof snap.data[k] === "string") localStorage.setItem(k, snap.data[k]);
+      else if (!(k in snap.data)) localStorage.removeItem(k);
     }
     cfgRev = snap.rev;
     localStorage.setItem("lokana.cfgRev", String(cfgRev));
@@ -9872,6 +9999,7 @@ let aiStopped = false;
 let aiPollTimer = null;
 let aiPollBusy = false;
 let aiPollWakeQueued = false;
+let aiMcpEnabledKnown = null; // null=belum tahu, bool sesudah poll/info pertama
 const aiDrafts = new Map();
 function aiContextSnapshot() {
   return {
@@ -10109,11 +10237,22 @@ el("aiStopBtn")?.addEventListener("click", async () => {
     showToast(aiStopped ? "STOP AI aktif: semua tool AI diblokir." : "AI dilanjutkan manual.");
   } catch (e) { xlErr(e); }
 });
-async function aiPollOnce() {
+async function aiPollOnce(force) {
+  // Terkunci: nol poll, nol panel consent, nol eksekusi antrean
+  // di belakang layar kunci. Wake tidak diantrekan (unlock
+  // mem-poll paksa sekali).
+  if (appLocked) return null;
+  // MCP mati + agent mati = nol poll idle (fokus/visibility/
+  // wake/safety). Jalur eksplisit (ai-cmd agent, toggle MCP,
+  // boot, unlock, keputusan consent) memakai force=true.
+  if (!force && aiMcpEnabledKnown === false
+    && localStorage.getItem("lokana.agent.enabled") !== "1") return null;
   if (aiPollBusy) { aiPollWakeQueued = true; return null; }
   aiPollBusy = true;
   try {
     const st = await invoke("ai_poll");
+    aiMcpEnabledKnown = !!(st && st.mcp_enabled);
+    if (appLocked) return null; // terkunci selama poll: jangan tampilkan consent/eksekusi
     aiStopped = !!st.stopped;
     paintAiStop();
     const pending = st.consent || [];
@@ -10136,6 +10275,7 @@ async function aiPollOnce() {
       if (mcpConsentCurrent) { mcpConsentCurrent = null; el("mcpConsentPanel").hidden = true; }
     }
     for (const cmd of (st.commands || [])) {
+      if (appLocked) break;
       // STOP dicek segar ke backend sebelum TIAP perintah
       // batch (bukan status poll di awal batch / variabel
       // lokal): STOP yang dinyalakan selagi perintah
@@ -10159,7 +10299,7 @@ async function aiPollOnce() {
     // Wake yang datang saat executor sibuk tidak hilang.
     if (aiPollWakeQueued) {
       aiPollWakeQueued = false;
-      setTimeout(() => aiPollOnce(), 0);
+      setTimeout(() => aiPollOnce(true), 0);
     }
   }
 }
@@ -10189,17 +10329,17 @@ async function mcpConsentDecide(approve) {
     await invoke("mcp_consent_decide", { id, approve });
     showToast(approve ? "Diizinkan sekali." : "Ditolak. Tidak dieksekusi.");
   } catch (e) { xlErr(e); }
-  aiPollOnce();
+  aiPollOnce(true);
 }
 el("mcpConsentApprove").addEventListener("click", () => mcpConsentDecide(true));
 el("mcpConsentDeny").addEventListener("click", () => mcpConsentDecide(false));
-window.__TAURI__.event.listen("ai-cmd", () => { aiPollOnce(); });
+window.__TAURI__.event.listen("ai-cmd", () => { aiPollOnce(true); });
 window.__TAURI__.event.listen("ai-poll-wake", () => { aiPollOnce(); });
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) aiPollOnce();
 });
 window.addEventListener("focus", () => { aiPollOnce(); });
-aiPollOnce().then(st => aiPollSchedule(!!(st && st.mcp_enabled)));
+aiPollOnce(true).then(st => aiPollSchedule(!!(st && st.mcp_enabled)));
 
 el("wsRescanBtn").addEventListener("click", async () => {
   await xlRefreshWorkspaces(false);
@@ -10981,14 +11121,25 @@ function renderTabs() {
 }
 // Split WA + Excel berdampingan
 let waExcelSplit = false;
-async function clearWaExcelSplit() {
+let waExcelSplitChain = Promise.resolve();
+async function clearWaExcelSplitNow() {
+  document.body.classList.remove("waExcelSplitEntering");
   if (!waExcelSplitOn()) { waExcelSplit = false; return; }
   waExcelSplit = false;
   document.body.classList.remove("waExcelSplit");
   el("waExcelSplitBtn")?.setAttribute("aria-pressed", "false");
   try { await invoke("set_wa_excel_split", { on: false }); } catch {}
 }
-let waExcelSplitChain = Promise.resolve();
+// Clear dari luar (switch layanan lain, tutup tab) masuk chain
+// yang sama dengan setWaExcelSplit: tidak balapan dengan
+// transisi masuk/keluar yang sedang berjalan. Jalur di dalam
+// chain memakai clearWaExcelSplitNow (anti-deadlock antrean
+// menunggu dirinya sendiri).
+function clearWaExcelSplit() {
+  const run = waExcelSplitChain.then(() => clearWaExcelSplitNow());
+  waExcelSplitChain = run.catch(() => {});
+  return run;
+}
 function setWaExcelSplit(on) {
   const run = waExcelSplitChain.then(() => setWaExcelSplitInner(on));
   waExcelSplitChain = run.catch(() => {});
@@ -10996,7 +11147,7 @@ function setWaExcelSplit(on) {
 }
 async function setWaExcelSplitInner(on) {
   if (!on) {
-    await clearWaExcelSplit();
+    await clearWaExcelSplitNow();
     // Matikan split saat Excel terbuka: WA wajib parkir lagi,
     // kalau tidak WA native melebar menimpa panel Excel.
     if (excelMainOpen) await invoke("set_services_parked", { parked: true }).catch(() => {});
@@ -11007,16 +11158,24 @@ async function setWaExcelSplitInner(on) {
   }
   waExcelSplit = true;
   document.body.classList.toggle("waExcelSplit", waExcelSplit);
+  // State transisi: selama masuk split, switch ke WA (Excel
+  // belum terbuka) tidak boleh membatalkan split ini lewat
+  // aturan keluar-split di switchToInner.
+  document.body.classList.add("waExcelSplitEntering");
   el("waExcelSplitBtn").setAttribute("aria-pressed", waExcelSplit ? "true" : "false");
-  try { await invoke("set_wa_excel_split", { on: waExcelSplit }); } catch {}
-  if (waExcelSplit) {
-    if (splitOn) await exitSplit();
-    const wa = services.find(s => /whatsapp/i.test(s.name) || /whatsapp/i.test(s.url || ""));
-    if (wa && activeId !== wa.id) await switchTo(wa);
-    await showExcelMain();
-    // showExcelMain memarkir layanan; buka lagi WA separuh kiri.
-    try { await invoke("set_services_parked", { parked: false }); } catch {}
-    try { await invoke("set_wa_excel_split", { on: true }); } catch {}
+  try {
+    try { await invoke("set_wa_excel_split", { on: waExcelSplit }); } catch {}
+    if (waExcelSplit) {
+      if (splitOn) await exitSplit();
+      const wa = services.find(s => /whatsapp/i.test(s.name) || /whatsapp/i.test(s.url || ""));
+      if (wa && activeId !== wa.id) await switchTo(wa);
+      await showExcelMain();
+      // showExcelMain memarkir layanan; buka lagi WA separuh kiri.
+      try { await invoke("set_services_parked", { parked: false }); } catch {}
+      try { await invoke("set_wa_excel_split", { on: true }); } catch {}
+    }
+  } finally {
+    document.body.classList.remove("waExcelSplitEntering");
   }
   if (typeof xlEmbedSync === "function") xlEmbedSync(false);
   renderTabs();

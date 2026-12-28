@@ -205,11 +205,30 @@ pub fn stop_path(data_dir: &Path) -> PathBuf {
     data_dir.join("ai-stop.json")
 }
 pub fn stop_active(data_dir: &Path) -> bool {
-    std::fs::read_to_string(stop_path(data_dir))
-        .ok()
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .and_then(|v| v.get("stopped").and_then(|b| b.as_bool()))
-        .unwrap_or(false)
+    let path = stop_path(data_dir);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => {
+            let parsed = serde_json::from_str::<Value>(&text).ok()
+                .and_then(|v| v.get("stopped").and_then(|b| b.as_bool()));
+            match parsed {
+                Some(stopped) => stopped,
+                None => {
+                    // File STOP rusak BUKAN berarti STOP mati:
+                    // karantina + tulis STOP aktif baru
+                    // (fail-closed, resume tetap manual dari UI).
+                    crate::workspace::quarantine_corrupt(&path);
+                    let _ = set_stop(data_dir, true, "corrupt-quarantine");
+                    true
+                }
+            }
+        }
+        Err(_) => crate::workspace::corrupt_marker_newer(&path),
+    }
+}
+/// Gerbang STOP untuk tool agent NON-parity (legacy): semua
+/// tool diblokir saat STOP, tanpa kecuali.
+pub fn agent_legacy_stop_blocks(_name: &str, stopped: bool) -> bool {
+    stopped
 }
 pub fn set_stop(data_dir: &Path, stopped: bool, source: &str) -> Result<(), String> {
     std::fs::create_dir_all(data_dir).map_err(|e| e.to_string())?;
@@ -737,6 +756,35 @@ mod tests {
         assert!(send_rate_ok(&[80_000], 100_000));
         let many: Vec<u64> = (0..20).map(|i| 100_000 + i * 11_000).collect();
         assert!(!send_rate_ok(&many, 100_000 + 20 * 11_000), "maks 20/jam");
+    }
+
+    #[test]
+    fn stop_corrupt_fail_closed_quarantine() {
+        let dir = std::env::temp_dir().join(format!(
+            "lokana-stop-corrupt-{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(stop_path(&dir), "{rusak").unwrap();
+        assert!(stop_active(&dir), "STOP rusak = aktif, bukan mati");
+        // Data rusak utuh di karantina, file STOP baru valid aktif.
+        let quarantined: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".corrupt-"))
+            .collect();
+        assert_eq!(quarantined.len(), 1);
+        assert_eq!(std::fs::read_to_string(quarantined[0].path()).unwrap(), "{rusak");
+        assert!(stop_active(&dir));
+        // Resume manual tetap bisa.
+        set_stop(&dir, false, "ui-manual").unwrap();
+        assert!(!stop_active(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_agent_tools_all_blocked_by_stop() {
+        for name in ["scrape_text", "click", "write_file", "read_csv",
+                     "remember", "capture_screenshot", "excel_apply_edit"] {
+            assert!(agent_legacy_stop_blocks(name, true), "{name} wajib terblokir STOP");
+            assert!(!agent_legacy_stop_blocks(name, false));
+        }
     }
 
     #[test]

@@ -5,8 +5,9 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+# PR (termasuk fork) hanya baca; tulis hanya job release tag.
 permissions:
-  contents: write
+  contents: read
 jobs:
   # Windows installers for every CPU family users actually have:
   # x64 (Intel/AMD 64-bit), x86 (32-bit Windows 10) and ARM64
@@ -49,7 +50,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - run: npm install
+      - run: npm ci
       - name: Generate app icon from Lokana logo
         shell: powershell
         run: |
@@ -85,16 +86,25 @@ jobs:
           cargo test --manifest-path src-tauri/Cargo.toml --target ${{ matrix.target }} --test embed_glue_harness -- --nocapture
           Write-Host "RUN_EXIT=$LASTEXITCODE"
           exit $LASTEXITCODE
-      - name: Build installers (${{ matrix.arch }})
+      # Signing secret HANYA jalur trusted (push main/tag/dispatch
+      # repo sendiri), tidak pernah PR.
+      - name: Build installers (${{ matrix.arch }}, signed)
+        if: github.event_name != 'pull_request'
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         shell: powershell
         run: |
-          # Penomoran 0.3.19-1: prerelease numerik diterima
-          # MSI (<=65535), jadi nsis,msi seperti biasa.
           $bundles = "nsis,msi"
           Write-Host "Bundles: $bundles"
           npx tauri build --target ${{ matrix.target }} --bundles $bundles
+          Write-Host "BUILD_EXIT=$LASTEXITCODE"
+          exit $LASTEXITCODE
+      - name: Build installers (${{ matrix.arch }}, PR unsigned)
+        if: github.event_name == 'pull_request'
+        shell: powershell
+        run: |
+          # Tanpa secret + tanpa updater artifacts di PR.
+          npx tauri build --target ${{ matrix.target }} --bundles nsis,msi --config '{"bundle":{"createUpdaterArtifacts":false}}'
           Write-Host "BUILD_EXIT=$LASTEXITCODE"
           exit $LASTEXITCODE
       - name: Verify installer artifact, PE arch, silent install test
@@ -108,9 +118,11 @@ jobs:
           if ($setup.Name -notmatch "_${{ matrix.arch }}-setup\.exe$") { throw "setup name $($setup.Name) does not carry arch ${{ matrix.arch }}" }
           $msi = Get-ChildItem -Recurse $bundle -Filter "*.msi" | Select-Object -First 1
           if (-not $msi) { throw "msi installer artifact not found" }
-          $sig = Get-ChildItem -Recurse $bundle -Filter "*setup.exe.sig" | Select-Object -First 1
-          if (-not $sig) { throw "updater signature .sig not found (createUpdaterArtifacts/signing broken)" }
-          Write-Host "Updater signature: $($sig.FullName) ($($sig.Length) bytes)"
+          if ("${{ github.event_name }}" -ne "pull_request") {
+            $sig = Get-ChildItem -Recurse $bundle -Filter "*setup.exe.sig" | Select-Object -First 1
+            if (-not $sig) { throw "updater signature .sig not found (createUpdaterArtifacts/signing broken)" }
+            Write-Host "Updater signature: $($sig.FullName) ($($sig.Length) bytes)"
+          }
           if ($msi) { Write-Host "MSI: $($msi.FullName) ($($msi.Length) bytes)" }
           # PE machine type of the app exe must match the target arch
           # (the NSIS stub itself is always 32-bit, so check Lokana.exe).
@@ -126,6 +138,7 @@ jobs:
             # artifact + PE verification only (honest limitation).
             $proc = Start-Process -FilePath $setup.FullName -ArgumentList "/S" -Wait -PassThru
             Write-Host "Silent install exit code: $($proc.ExitCode)"
+            if ($proc.ExitCode -ne 0) { throw "silent install gagal, exit code $($proc.ExitCode)" }
             $candidates = @(
               "$env:LOCALAPPDATA\Lokana\Lokana.exe",
               "$env:ProgramFiles\Lokana\Lokana.exe",
@@ -147,6 +160,7 @@ jobs:
             # install (what the in-app updater does), data untouched.
             $proc2 = Start-Process -FilePath $setup.FullName -ArgumentList "/P" -Wait -PassThru
             Write-Host "Passive update-install exit code: $($proc2.ExitCode)"
+            if ($proc2.ExitCode -ne 0) { throw "passive update install gagal, exit code $($proc2.ExitCode)" }
             if (-not (Test-Path $installed)) { throw "Lokana.exe missing after passive update install" }
           }
       - name: Assert exe RT_MANIFEST dpiAwareness=PerMonitorV2 (B5)
@@ -165,6 +179,7 @@ jobs:
           }
           Write-Host "RUN_EXIT=0"
       - uses: actions/upload-artifact@v7
+        if: github.event_name != 'pull_request'
         with:
           name: lokana-windows-${{ matrix.arch }}
           path: |
@@ -173,12 +188,22 @@ jobs:
             src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi
             src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi.sig
           if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'pull_request'
+        with:
+          name: lokana-windows-${{ matrix.arch }}
+          path: |
+            src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*setup.exe
+            src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi
+          if-no-files-found: error
   # One release job after all three arch builds, so assets never race
   # to create the GitHub Release.
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -274,12 +299,10 @@ jobs:
           npx tauri icon app-icon.png
           ls src-tauri/icons
           test -f src-tauri/icons/icon.icns
-      - name: Build only (Fase 0, no release)
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      - name: Build only (Fase 0, no release, unsigned)
         run: |
           set +e
-          npx tauri build --bundles ${{ matrix.bundles }}
+          npx tauri build --bundles ${{ matrix.bundles }} --config '{"bundle":{"createUpdaterArtifacts":false}}' 
           code=$?
           echo "BUILD_EXIT=$code"
           exit $code

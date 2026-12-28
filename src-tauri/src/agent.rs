@@ -15,6 +15,18 @@ const MAX_MEMORY_TEXT: usize = 200;
 const MAX_RECALL: usize = 5;
 const MAX_CSV_ROWS: usize = 50;
 const MAX_CSV_BYTES: u64 = 2 * 1024 * 1024;
+pub(crate) const MAX_WRITE_FILE_BYTES: usize = 256 * 1024;
+pub(crate) fn validate_write_file(fname: &str, content: &str) -> Result<(), String> {
+    if !valid_skill_name(fname) {
+        return Err("Nama file tidak valid".into());
+    }
+    if content.len() > MAX_WRITE_FILE_BYTES {
+        return Err(format!(
+            "Konten terlalu besar: {} byte (maks {} byte).",
+            content.len(), MAX_WRITE_FILE_BYTES));
+    }
+    Ok(())
+}
 const MAX_CELL_CHARS: usize = 100;
 const MAX_TABLE_CHARS: usize = 12_000;
 
@@ -2173,20 +2185,63 @@ fn csv_table_output(
     s
 }
 
+/// Path kandidat wajib di dalam salah satu root yang disetujui
+/// (canonical, symlink keluar root ditolak).
+pub(crate) fn path_under_roots(candidate: &std::path::Path, roots: &[std::path::PathBuf]) -> bool {
+    let Ok(canon) = candidate.canonicalize() else { return false };
+    roots.iter().any(|root| {
+        root.canonicalize().map(|r| canon.starts_with(&r)).unwrap_or(false)
+    })
+}
+
+fn approved_download_dir(app: &AppHandle) -> std::path::PathBuf {
+    let dl_dir = app.state::<AppState>().download_dir.lock().unwrap().clone();
+    if dl_dir.as_os_str().is_empty() {
+        // Bukan temp dir umum: folder unduhan OS, atau folder
+        // unduhan di data dir Lokana sendiri.
+        app.path().download_dir().unwrap_or_else(|_| {
+            crate::workspace::data_dir_of(app)
+                .map(|d| d.join("downloads"))
+                .unwrap_or_else(|| std::path::PathBuf::from("downloads"))
+        })
+    } else {
+        dl_dir
+    }
+}
+
 fn resolve_csv_path(app: &AppHandle, path: &str) -> Result<std::path::PathBuf, String> {
+    // read_csv HANYA workspace berizin read + folder unduhan
+    // yang disetujui; path absolut sembarang (mis. dokumen
+    // pribadi di luar workspace) ditolak.
+    let data_dir = crate::workspace::data_dir_of(app)
+        .ok_or("app data dir tidak tersedia")?;
+    let store = crate::workspace::load_store_at(&data_dir);
+    if store.stopped {
+        return Err("STOP aktif: akses workspace dihentikan user.".into());
+    }
+    let mut roots: Vec<std::path::PathBuf> = store.workspaces.iter()
+        .filter(|w| w.permissions.read)
+        .map(|w| std::path::PathBuf::from(&w.path))
+        .collect();
+    roots.push(approved_download_dir(app));
     let p = std::path::Path::new(path.trim());
     let full = if p.components().count() <= 1 {
         // Nama file saja: cari di folder Unduhan (tempat write_file menyimpan).
-        let dl_dir = app.state::<AppState>().download_dir.lock().unwrap().clone();
-        let out_dir = if dl_dir.as_os_str().is_empty() {
-            app.path().download_dir().unwrap_or_else(|_| std::env::temp_dir())
-        } else {
-            dl_dir
-        };
-        out_dir.join(p)
-    } else {
+        approved_download_dir(app).join(p)
+    } else if p.is_absolute() {
         p.to_path_buf()
+    } else {
+        // Relatif multi-komponen: hanya di dalam root berizin.
+        match roots.iter().map(|r| r.join(p)).find(|c| c.is_file()) {
+            Some(found) => found,
+            None => return Err(
+                "File CSV tidak ditemukan di workspace berizin / folder unduhan.                  Tambahkan foldernya sebagai workspace berizin read dulu.".into()),
+        }
     };
+    if !path_under_roots(&full, &roots) {
+        return Err(
+            "read_csv hanya boleh membaca di workspace berizin read atau folder              unduhan yang disetujui; path di luar itu ditolak.".into());
+    }
     let ext = full
         .extension()
         .and_then(|e| e.to_str())
@@ -2370,6 +2425,18 @@ fn execute_ai_parity_tool(app: &AppHandle, name: &str, args: &serde_json::Value)
 fn execute_tool(app: &AppHandle, name: &str, args: &serde_json::Value) -> String {
     if name.starts_with("lokana_") {
         return execute_ai_parity_tool(app, name, args);
+    }
+    // Gerbang STOP di AWAL untuk tool legacy non-parity juga:
+    // dulu scrape/click/write_file/read_csv/remember dll tetap
+    // jalan saat STOP AI aktif.
+    if let Some(dir) = crate::workspace::data_dir_of(app) {
+        if crate::ai_control::agent_legacy_stop_blocks(
+            name, crate::ai_control::stop_active(&dir)) {
+            crate::ai_control::audit(&dir, "agent", name, args, "blocked-stop");
+            return "ERROR: STOP AI aktif. Resume manual dari panel AI Lokana.".into();
+        }
+    } else {
+        return "ERROR: app data dir tidak tersedia".into();
     }
     let svc_id = args
         .get("service_id")
@@ -2724,17 +2791,31 @@ fn execute_tool(app: &AppHandle, name: &str, args: &serde_json::Value) -> String
                 .get("send_to_telegram")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            if !valid_skill_name(fname) {
-                return "ERROR: Nama file tidak valid".to_string();
+            if let Err(e) = validate_write_file(fname, content) {
+                return format!("ERROR: {e}");
             }
-            let dl_dir = app.state::<AppState>().download_dir.lock().unwrap().clone();
-            let out_dir = if dl_dir.as_os_str().is_empty() {
-                app.path().download_dir().unwrap_or_else(|_| std::env::temp_dir())
-            } else {
-                dl_dir
-            };
+            let out_dir = approved_download_dir(app);
             let _ = std::fs::create_dir_all(&out_dir);
             let target = out_dir.join(fname);
+            // Consent eksplisit per panggilan (dulu tulis bebas
+            // tanpa izin, termasuk menimpa file lama).
+            emit_status(app, "thinking", "Menunggu konfirmasi menulis file…");
+            let preview: String = content.chars().take(500).collect();
+            if !ask_confirmation(
+                app,
+                &format!("Tulis file '{fname}'{}?",
+                    if target.exists() { " (MENIMPA file lama)" } else { "" }),
+                &format!("Folder: {}\nUkuran: {} byte (maks {})\nPreview:\n{preview}",
+                    out_dir.display(), content.len(), MAX_WRITE_FILE_BYTES),
+            ) {
+                return "CANCELLED: Pengguna membatalkan penulisan file.".to_string();
+            }
+            // STOP recheck sesudah consent.
+            if let Some(dir) = crate::workspace::data_dir_of(app) {
+                if crate::ai_control::stop_active(&dir) {
+                    return "ERROR: STOP AI aktif sesudah consent; file tidak ditulis.".into();
+                }
+            }
             if let Err(e) = std::fs::write(&target, content.as_bytes()) {
                 return format!("ERROR: Gagal menulis file: {e}");
             }
@@ -4610,6 +4691,27 @@ mod tests {
         let full = WorkspacePermission { create: true, read: true, edit: true, delete: true };
         assert!(full.allows(WorkspaceOp::Create));
         assert!(full.needs_confirmation(WorkspaceOp::Delete));
+    }
+
+    #[test]
+    fn read_csv_roots_and_write_file_limits() {
+        let root = std::env::temp_dir().join(format!("lokana-csv-root-{}", now_ms()));
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        let inside = root.join("data.csv");
+        std::fs::write(&inside, "a,b\n1,2\n").unwrap();
+        assert!(path_under_roots(&inside, &[root.clone()]));
+        assert!(!path_under_roots(&inside, &[root.join("sub")]),
+            "root lain bukan persetujuan untuk file ini");
+        let outside = std::env::temp_dir().join(format!("lokana-csv-out-{}.csv", now_ms()));
+        std::fs::write(&outside, "x\n").unwrap();
+        assert!(!path_under_roots(&outside, &[root.clone()]),
+            "CSV di luar workspace/download ditolak");
+        let _ = std::fs::remove_file(&outside);
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(validate_write_file("laporan.txt", "isi").is_ok());
+        assert!(validate_write_file("../jahat.txt", "isi").is_err());
+        assert!(validate_write_file("laporan.txt",
+            &"x".repeat(MAX_WRITE_FILE_BYTES + 1)).is_err(), "batas ukuran write_file");
     }
 
     #[test]

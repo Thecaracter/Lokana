@@ -225,11 +225,67 @@ fn store_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join("workspaces.json"))
 }
 
+/// Karantina file config rusak: rename ke
+/// `<nama>.corrupt-<timestamp-ms>` di folder yang sama, data
+/// TIDAK dihapus (bisa dipulihkan manual). Return path karantina.
+pub(crate) fn quarantine_corrupt(path: &Path) -> Option<PathBuf> {
+    if !path.is_file() {
+        return None;
+    }
+    let name = path.file_name()?.to_string_lossy().to_string();
+    let parent = path.parent()?;
+    for n in 0..100 {
+        let dest = parent.join(format!("{name}.corrupt-{}{}", now_ms(),
+            if n == 0 { String::new() } else { format!("-{n}") }));
+        if !dest.exists() && std::fs::rename(path, &dest).is_ok() {
+            return Some(dest);
+        }
+    }
+    None
+}
+
+/// Ada file karantina yang lebih baru dari file aktif (atau file
+/// aktif hilang): config terakhir rusak dan belum digantikan
+/// config sehat yang tersimpan sesudahnya.
+pub(crate) fn corrupt_marker_newer(path: &Path) -> bool {
+    let Some(parent) = path.parent() else { return false };
+    let Some(name) = path.file_name().map(|n| n.to_string_lossy().to_string()) else {
+        return false;
+    };
+    let prefix = format!("{name}.corrupt-");
+    let active_mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    let Ok(entries) = std::fs::read_dir(parent) else { return false };
+    entries.flatten().any(|e| {
+        e.file_name().to_string_lossy().starts_with(&prefix)
+            && match (e.metadata().and_then(|m| m.modified()).ok(), active_mtime) {
+                (Some(corrupt), Some(active)) => corrupt > active,
+                (Some(_), None) => true,
+                _ => false,
+            }
+    })
+}
+
 pub(crate) fn load_store_at(data_dir: &Path) -> Store {
-    std::fs::read_to_string(data_dir.join("workspaces.json"))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    let path = data_dir.join("workspaces.json");
+    match std::fs::read_to_string(&path) {
+        Ok(text) => match serde_json::from_str::<Store>(&text) {
+            Ok(store) => store,
+            Err(_) => {
+                // Rusak = fail-closed: karantina (data utuh di
+                // file .corrupt-*) + STOP aktif, BUKAN default
+                // kosong yang menghapus STOP/workspace senyap
+                // lalu tertimpa audit/save berikutnya.
+                quarantine_corrupt(&path);
+                Store { stopped: true, ..Store::default() }
+            }
+        },
+        Err(_) => {
+            // File hilang tapi karantina lebih baru: tetap
+            // fail-closed sampai user memilih folder/resume
+            // (save sehat sesudahnya membuat marker basi).
+            Store { stopped: corrupt_marker_newer(&path), ..Store::default() }
+        }
+    }
 }
 
 fn load_store(app: &AppHandle) -> Store {
@@ -6235,6 +6291,20 @@ pub fn workbook_open_reason(data_dir: &Path, target: &Path) -> Option<String> {
     None
 }
 
+/// Tolak tulis file (apply/restore/cleaning) bila workbook
+/// sedang terbuka: menulis di bawah Excel hidup = perubahan
+/// user di Excel menimpa/hilang senyap.
+fn reject_if_workbook_open(app: &AppHandle, target: &Path) -> Result<(), String> {
+    let Some(dir) = data_dir_of(app) else {
+        return Err("app data dir tidak tersedia".into());
+    };
+    if let Some(reason) = workbook_open_reason(&dir, target) {
+        return Err(format!(
+            "Ditolak: {reason}. Tutup tab/workbook dulu, atau edit di Excel lalu simpan dari Excel."));
+    }
+    Ok(())
+}
+
 fn diff_edits(path: &Path, sheet_name: &str, edits: &[CellEdit]) -> Result<Vec<CellDiff>, String> {
     let book = umya_spreadsheet::reader::xlsx::read(path).map_err(|e| format!("Gagal membuka Excel: {e:?}"))?;
     let sheet = book.sheet_by_name(sheet_name).map_err(|_| format!("Sheet '{sheet_name}' tidak ditemukan."))?;
@@ -6353,6 +6423,7 @@ pub fn xl_apply_edit(
 ) -> Result<ApplyResult, String> {
     let ws = get_workspace(&app, &id, "edit")?;
     let target = resolve_in_root(Path::new(&ws.path), &rel)?;
+    reject_if_workbook_open(&app, &target)?;
     let backups = backup_dir(&app, &ws.id)?;
     let (diff, backup_name) = apply_edits_to_file(&target, &sheet, &edits, &backups)?;
     audit(&app, &ws.name, "excel_apply_edit", &rel,
@@ -6390,6 +6461,7 @@ pub fn xl_restore_backup(app: AppHandle, id: String, rel: String, backup_name: S
         return Err("Nama backup tidak valid.".into());
     }
     let target = resolve_in_root(Path::new(&ws.path), &rel)?;
+    reject_if_workbook_open(&app, &target)?;
     let backup = backup_dir(&app, &ws.id)?.join(&backup_name);
     if !backup.is_file() {
         return Err("Backup tidak ditemukan.".into());
@@ -6678,6 +6750,7 @@ pub fn xl_cleaning_apply(app: AppHandle, id: String, rel: String, sheet: String,
         if !d.old_formula.is_empty() { return Err(format!("Cell {} berisi formula; cleaning tidak menyentuh formula.", change.cell)); }
         if d.old_value != change.old { return Err(format!("Cell {} sudah berubah sejak preview ('{}' -> '{}'); muat ulang cleaning.", change.cell, change.old, d.old_value)); }
     }
+    reject_if_workbook_open(&app, &target)?;
     let backups = backup_dir(&app, &ws.id)?;
     let (diff, backup_name) = apply_edits_to_file(&target, &sheet, &edits, &backups)?;
     audit(&app, &ws.name, "excel_cleaning_apply", &rel, &format!("sheet {sheet}, {} cell, backup {backup_name}", diff.len()));
@@ -6810,6 +6883,9 @@ pub fn agent_apply_excel_edit(app: &AppHandle, id: &str, rel: &str, sheet: &str,
         Ok(t) => t,
         Err(e) => return format!("ERROR: {e}"),
     };
+    if let Err(e) = reject_if_workbook_open(app, &target) {
+        return format!("ERROR: {e}");
+    }
     let backups = match backup_dir(app, &ws.id) {
         Ok(d) => d,
         Err(e) => return format!("ERROR: {e}"),
@@ -6976,6 +7052,28 @@ mod tests {
         assert!(!p.allows("edit"));
         assert!(!p.allows("delete"));
         assert!(!p.allows("apa-aja"));
+    }
+
+    #[test]
+    fn corrupt_store_fail_closed_quarantine() {
+        let dir = temp_dir("corrupt-store");
+        std::fs::write(dir.join("workspaces.json"), "{rusak").unwrap();
+        let store = load_store_at(&dir);
+        assert!(store.stopped, "store rusak = STOP aktif, bukan default kosong");
+        assert!(store.workspaces.is_empty());
+        let quarantined: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".corrupt-"))
+            .collect();
+        assert_eq!(quarantined.len(), 1, "data rusak dikarantina, tidak dihapus");
+        assert_eq!(std::fs::read_to_string(quarantined[0].path()).unwrap(), "{rusak");
+        // Load berikutnya (file aktif hilang, marker lebih baru)
+        // tetap fail-closed sampai save sehat.
+        assert!(load_store_at(&dir).stopped);
+        save_store_at(&dir, &Store::default()).unwrap();
+        // Marker kini lebih lama dari file aktif sehat.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        save_store_at(&dir, &Store::default()).unwrap();
+        assert!(!load_store_at(&dir).stopped);
     }
 
     #[test]

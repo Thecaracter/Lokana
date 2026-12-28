@@ -6335,7 +6335,15 @@ fn adblock_blocked_count() -> u64 {
 #[tauri::command]
 fn load_config(app: tauri::AppHandle) -> Option<String> {
     let path = app.path().app_data_dir().ok()?.join("config.json");
-    std::fs::read_to_string(path).ok()
+    let text = std::fs::read_to_string(&path).ok()?;
+    if serde_json::from_str::<serde_json::Value>(&text).is_err() {
+        // Config mirror rusak: karantina supaya save berikut
+        // tidak menimpa satu-satunya salinan (lock/secrets di
+        // dalamnya) senyap; UI memakai salinan lokal sehat.
+        crate::workspace::quarantine_corrupt(&path);
+        return None;
+    }
+    Some(text)
 }
 
 /// Write the settings file atomically (temp file + rename), so a
@@ -6358,6 +6366,11 @@ fn save_config(app: tauri::AppHandle, data: String) -> Result<(), String> {
     let _config_guard = state.config_lock.lock().unwrap();
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    if let Ok(existing) = std::fs::read_to_string(dir.join("config.json")) {
+        if serde_json::from_str::<serde_json::Value>(&existing).is_err() {
+            crate::workspace::quarantine_corrupt(&dir.join("config.json"));
+        }
+    }
     let data = preserve_lock_key(&dir.join("config.json"), data);
     let tmp = dir.join("config.json.tmp");
     std::fs::write(&tmp, data).map_err(|e| e.to_string())?;
@@ -6447,10 +6460,16 @@ pub(crate) fn read_config_value(app: &tauri::AppHandle) -> serde_json::Value {
     let Some(path) = config_file_path(app) else {
         return serde_json::Value::Null;
     };
-    let Ok(text) = std::fs::read_to_string(path) else {
+    let Ok(text) = std::fs::read_to_string(&path) else {
         return serde_json::Value::Null;
     };
-    serde_json::from_str(&text).unwrap_or(serde_json::Value::Null)
+    match serde_json::from_str(&text) {
+        Ok(value) => value,
+        Err(_) => {
+            crate::workspace::quarantine_corrupt(&path);
+            serde_json::Value::Null
+        }
+    }
 }
 
 pub(crate) fn write_config_value(app: &tauri::AppHandle, value: &serde_json::Value) -> Result<(), String> {

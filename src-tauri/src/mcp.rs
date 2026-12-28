@@ -40,10 +40,19 @@ pub fn config_path(data_dir: &Path) -> PathBuf {
 }
 
 pub fn load_config(data_dir: &Path) -> McpConfig {
-    std::fs::read_to_string(config_path(data_dir))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    let path = config_path(data_dir);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => match serde_json::from_str::<McpConfig>(&text) {
+            Ok(cfg) => cfg,
+            Err(_) => {
+                // Rusak = MCP mati (fail-closed) + karantina,
+                // token lama tidak tertimpa senyap.
+                crate::workspace::quarantine_corrupt(&path);
+                McpConfig::default()
+            }
+        },
+        Err(_) => McpConfig::default(),
+    }
 }
 
 pub fn save_config(data_dir: &Path, cfg: &McpConfig) -> Result<(), String> {
@@ -458,6 +467,23 @@ fn request_consent(
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
+}
+
+/// Tool MCP lama (non-parity) yang diiklankan tools/list.
+pub const LEGACY_TOOLS: [&str; 10] = [
+    "notifications_list", "workspace_list", "workspace_list_files",
+    "excel_read_range", "excel_summarize", "reply_draft",
+    "token_estimate", "workspace_create_file", "excel_apply_edit",
+    "workspace_delete_file",
+];
+/// Whitelist tools/call = persis tools/list: legacy di atas +
+/// registry parity lokana_* yang sama dengan yang diiklankan.
+/// (Dulu known-list tools/call tidak memuat lokana_* sama
+/// sekali: parity terdaftar tapi setiap call ditolak; alias
+/// tersembunyi excel_audit sebaliknya bisa dipanggil tanpa
+/// terdaftar.)
+pub fn is_listed_tool(name: &str) -> bool {
+    LEGACY_TOOLS.contains(&name) || crate::ai_control::tool_def(name).is_some()
 }
 
 pub fn tools_list() -> Value {
@@ -923,6 +949,9 @@ pub fn ai_excel_edit(data_dir: &Path, args: &Value) -> Result<String, String> {
 }
 
 fn call_tool(data_dir: &Path, name: &str, args: &Value) -> Result<String, String> {
+    if !is_listed_tool(name) {
+        return Err(format!("Tool tidak dikenal: {name}"));
+    }
     match name {
         "notifications_list" => Ok(notifications(data_dir, args)),
         "workspace_list" => Ok(crate::workspace::mcp_list_workspaces(data_dir)),
@@ -945,7 +974,7 @@ fn call_tool(data_dir: &Path, name: &str, args: &Value) -> Result<String, String
                 arg_str(args, "range"),
             ))
         }
-        "excel_summarize" | "excel_audit" => {
+        "excel_summarize" => {
             let id = arg_str(args, "workspace_id").ok_or("workspace_id wajib diisi")?;
             let path = arg_str(args, "path").ok_or("path wajib diisi")?;
             Ok(crate::workspace::mcp_summarize_excel(data_dir, id, path))
@@ -1076,8 +1105,7 @@ pub fn handle(&mut self, req: &Value, data_dir: &Path, env_token: Option<&str>) 
                 return Some(error(id, -32001, &e));
             }
             let name = req.pointer("/params/name").and_then(|v| v.as_str()).unwrap_or("");
-            let known = ["notifications_list","workspace_list","workspace_list_files","excel_read_range","excel_summarize","excel_audit","reply_draft","token_estimate","workspace_create_file","excel_apply_edit","workspace_delete_file"];
-            if !known.contains(&name) {
+            if !is_listed_tool(name) {
                 return Some(error(id, -32602, &format!("Tool tidak dikenal: {name}")));
             }
             let args = req.pointer("/params/arguments").cloned().unwrap_or_else(|| json!({}));
@@ -1189,6 +1217,39 @@ mod tests {
             "10 tool MCP lama + registry parity lokana_*");
         assert!(tools.iter().any(|t| t["name"] == "lokana_context"));
         assert!(tools.iter().any(|t| t["name"] == "lokana_send_chat"));
+    }
+
+    #[test]
+    fn tools_call_whitelist_exactly_tools_list() {
+        // Setiap nama tools/list boleh dipanggil; nama lain
+        // (termasuk alias tersembunyi excel_audit dan lokana_*
+        // karangan) ditolak.
+        let listed: Vec<String> = tools_list().as_array().unwrap().iter()
+            .map(|t| t["name"].as_str().unwrap().to_string()).collect();
+        assert_eq!(listed.len(), LEGACY_TOOLS.len() + crate::ai_control::TOOLS.len());
+        for name in &listed {
+            assert!(is_listed_tool(name), "{name} terdaftar tapi tidak whitelist");
+        }
+        for name in ["excel_audit", "lokana_evil", "lokana_", "shell", ""] {
+            assert!(!is_listed_tool(name), "{name} tidak terdaftar tapi whitelist");
+        }
+        // Call parity nyata lewat handle: lokana_audit_list
+        // (backend, tanpa GUI) harus jalan, bukan -32602.
+        let dir = temp_dir("parity-call");
+        save_config(&dir, &McpConfig { enabled: true, token: "t".into() }).unwrap();
+        let mut sess = Session::default();
+        let _ = sess.handle(&json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}), &dir, None);
+        let ok = sess.handle(
+            &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"lokana_audit_list","arguments":{"limit":5}}}),
+            &dir, Some("t")).unwrap();
+        assert!(ok.get("error").is_none(), "parity call ditolak: {ok}");
+        assert!(ok["result"]["content"][0]["text"].as_str().unwrap().contains("audit"));
+        for bad in ["excel_audit", "lokana_evil"] {
+            let r = sess.handle(
+                &json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":bad,"arguments":{}}}),
+                &dir, Some("t")).unwrap();
+            assert!(r["error"].is_object(), "{bad} wajib ditolak: {r}");
+        }
     }
 
     #[test]

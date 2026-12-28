@@ -117,9 +117,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.19-18");
-assert.equal(tauriConf.version, "0.3.19-18");
-assert.ok(cargoToml.includes('version = "0.3.19-18"'));
+assert.equal(pkg.version, "0.3.19-19");
+assert.equal(tauriConf.version, "0.3.19-19");
+assert.ok(cargoToml.includes('version = "0.3.19-19"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -690,7 +690,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "login done keeps webview as persistent Muse chat");
   assert.ok(!js.includes('listen("muse-login-done", () => { museLoginHide(true); })'),
     "login done no longer closes the webview");
-  assert.ok(js.includes("if (!museLoginOpen) museLoginShow();") && js.includes("museLoginShow()"),
+  assert.ok(js.includes("if (!museLoginOpen && !agentPanel.hidden) museLoginShow();") && js.includes("museLoginShow()"),
     "panel open in Muse mode reopens chat webview when logged in");
   assert.ok(js.includes("Klik Coba lagi. (Screenshot baris ini"),
     "login failure error screenshot-able with retry");
@@ -2209,7 +2209,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // fail-fast dialog modal. Tanpa bump versi.
 {
   const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkg.version, "0.3.19-18", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkg.version, "0.3.19-19", "penomoran kecil, tengah tetap 3");
   // 1 Stage marker LOKANA_COM_STAGE + label operasi di
   // Detail teknis timeout, stderr tail tidak dibuang.
   assert.ok(wsRs.includes('"LOKANA_COM_STAGE"')
@@ -2318,7 +2318,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // Tanpa bump versi.
 {
   const pkgJ = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkgJ.version, "0.3.19-18", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkgJ.version, "0.3.19-19", "penomoran kecil, tengah tetap 3");
   // 1 Judul: subjek Excel eksplisit, bukan "Belum muncul" saja.
   assert.ok(html.includes("<strong>Excel belum muncul di dalam Lokana.</strong>"),
     "judul banner Excel belum muncul");
@@ -2735,8 +2735,8 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && glueS.includes("let base_lx = if rect.hide_sidebar { 0.0 } else { SIDEBAR_W };"),
     "embed glue Excel lx 0/208, ribbon utuh di bawah tab bar");
   // Versi tidak berubah (tugas tanpa rilis/bump).
-  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.19-18"'),
-    "versi 0.3.19-18");
+  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.19-19"'),
+    "versi 0.3.19-19");
   console.log("sidebar sembunyi total tests OK");
 }
 
@@ -2922,7 +2922,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.equal(children, 5);
   // Split WA+Excel satu sumber kebenaran + unpark sesudah modal.
   assert.ok(js.includes("function waExcelSplitOn()"), "waExcelSplitOn ada");
-  assert.ok(js.includes("async function clearWaExcelSplit()"), "clearWaExcelSplit ada");
+  assert.ok(js.includes("function clearWaExcelSplit()"), "clearWaExcelSplit masuk chain");
   assert.ok(js.includes("(!excelMainOpen || waExcelSplitOn())"), "closePanels/closeCmd unpark di split");
   assert.ok(js.includes("waSplitKeep"), "switch ke WA mempertahankan split");
   assert.ok(js.includes("if (!waExcelSplitOn()) await invoke(\"set_services_parked\", { parked: true })"),
@@ -2936,10 +2936,10 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "tidak ada fallback installer x64 untuk arch lain");
   assert.ok(!js.includes("|| setups[0]"), "tidak ada fallback setup pertama");
   // Config rusak tidak membunuh script.
-  assert.ok(js.includes("if (!Array.isArray(v)) return structuredClone(DEFAULT_SERVICES);"),
-    "services bukan array jatuh ke default");
-  assert.ok(js.includes("Array.isArray(v) ? v.filter(x => typeof x === \"string\") : []"),
-    "pinned/disabled/collapsedGroups tervalidasi");
+  assert.ok(js.includes("const clean = sanitizeServiceList(v);"),
+    "services disanitasi satu pintu");
+  assert.ok(js.includes("/^[a-z0-9-]{1,64}$/.test(x)"),
+    "pinned/disabled id tervalidasi bentuknya");
   // Ctrl+K tidak dicuri saat terkunci/mengetik; lock menutup palet.
   assert.ok(js.includes("if (appLocked) return;\n    const t = e.target;"), "Ctrl+K guard terkunci");
   assert.ok(js.includes('const cmdPal = el("cmdPalette"); if (cmdPal) cmdPal.hidden = true;'),
@@ -2960,4 +2960,173 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(glueRs.includes("(prev.pane_left - next.pane_left).abs() > 1.0"),
     "embed_rect_changed membandingkan pane_left");
   console.log("v0.3.19-18 audit kesalahan sendiri tests OK");
+}
+
+// v0.3.19-19 regression PERILAKU kode produksi (extract fungsi
+// asli dari ui/main.js + stub, bukan hanya includes): H1 rekursi
+// drawer/login, H2 split WA+Excel membatalkan diri, H4 poll
+// terkunci/MCP mati, M1 installer versi lama berlabel baru.
+{
+  const slice = (start, end) => {
+    const a = js.indexOf(start); assert.ok(a >= 0, "marker hilang: " + start);
+    const b = js.indexOf(end, a); assert.ok(b > a, "marker akhir hilang: " + end);
+    return js.slice(a, b);
+  };
+
+  // H1: pin + <1100, panel tetap hidden -> openAgentDrawer dan
+  // museLoginShow berhenti, tidak rekursi, nol webview login.
+  {
+    const code = slice("let openAgentDrawerBusy", "function toggleMuseSidePanel()")
+      + slice("let museLoginShowBusy", "async function museLoginHide");
+    let historyCalls = 0, loginCalls = 0;
+    const agentPanel = { hidden: true };
+    const fn = new Function(
+      "invoke", "renderAgentMessages", "paintAgentStatus", "paintTokenBudget",
+      "refreshMcpInfo", "showDrawer", "inboxPinnedPref", "INBOX_PIN_MIN_W",
+      "window", "aiMode", "museLoginOpen", "agentPanel", "agentInput",
+      "agentMessages", "el", "applyAiMode", "museLoginGen", "museLoginRect",
+      "xlEmbedSync", "showToast", "museLoggedIn", "paintMuseLoginBtn",
+      code + "; return { openAgentDrawer, museLoginShow };");
+    const elStub = () => ({ hidden: false, textContent: "", focus() {} });
+    const api = fn(
+      async (cmd) => { if (cmd === "agent_history") historyCalls++; if (cmd === "open_muse_login") loginCalls++; return []; },
+      () => {}, () => {}, () => {}, () => {},
+      async () => { /* strip tersuspensi: panel tetap hidden */ },
+      true, 1100, { innerWidth: 900 }, "Muse", false, agentPanel,
+      { focus() {} }, [], elStub, () => {}, 0,
+      () => ({ x: 0, y: 0, w: 10, h: 10 }), () => {}, () => {}, false, () => {});
+    await api.openAgentDrawer();
+    await api.museLoginShow();
+    assert.equal(historyCalls, 2, "H1: tiap panggilan eksternal tepat sekali, tanpa rekursi");
+    assert.equal(loginCalls, 0, "H1: panel hidden = nol webview login yatim");
+    console.log("v0.3.19-19 H1 drawer/login recursion tests OK");
+  }
+
+  // H2: masuk split dari layanan non-WA, Excel tertutup:
+  // switchToInner ke WA saat transisi TIDAK membersihkan split;
+  // switch ke layanan lain di luar transisi membersihkan.
+  {
+    const code = "let switchSeq = 0;\n" + slice("let switchChain = Promise.resolve();", "// Service picker (first run");
+    const runSwitch = async (entering, target) => {
+      const calls = [];
+      const wa = { id: "whatsapp", name: "WhatsApp", url: "https://web.whatsapp.com/" };
+      const gmail = { id: "gmail", name: "Gmail", url: "https://mail.google.com/" };
+      const services = [wa, gmail];
+      const classes = new Set(["waExcelSplit", ...(entering ? ["waExcelSplitEntering"] : [])]);
+      const fn = new Function(
+        "closedTabs", "disabled", "linkPopupOpen", "editIsDirty", "allPanels",
+        "waExcelSplitOn", "clearWaExcelSplit", "hideExcelMain", "drawerState",
+        "closeDrawer", "showDrawer", "splitOn", "companionId", "activeId",
+        "layoutMode", "zoomFor", "render", "scrollActiveTileIntoView",
+        "positionPill", "scheduleConfigSave", "noteRecentUse", "el",
+        "syncWelcome", "showServiceLoading", "hideServiceLoading", "invoke",
+        "zoomByService", "showZoom", "xlEmbedSync", "renderTabs",
+        "openPermDialog", "appLocked", "svcById", "document", "localStorage",
+        "excelMainOpen", "confirmDiscardEdit", "closePanels", "closeLinkPopup", "showToast",
+        "syncVisiblePaneZoom", "saveSplitPrefs",
+        code + "; return { switchToInner };");
+      const api = fn(
+        new Set(), new Set(), false, () => false, [],
+        () => classes.has("waExcelSplit"),
+        async () => { calls.push("clearSplit"); classes.delete("waExcelSplit"); },
+        async () => { calls.push("hideExcel"); },
+        "closed", async () => {}, async () => {}, false, null, "gmail",
+        1, () => 1, () => {}, () => {}, () => {}, () => {}, () => {},
+        () => ({ textContent: "", classList: { add() {}, remove() {} } }), () => {}, () => {}, () => {},
+        async (cmd) => { calls.push(cmd); return null; },
+        {}, () => {}, () => {}, () => {}, () => {}, false,
+        (id) => services.find(x => x.id === id),
+        { body: { classList: { contains: (c) => classes.has(c) } } },
+        { setItem() {} }, false, () => {}, async () => {}, async () => {},
+        async () => true, () => {}, () => {});
+      await api.switchToInner(target === "wa" ? wa : gmail);
+      return calls;
+    };
+    const entering = await runSwitch(true, "wa");
+    assert.ok(!entering.includes("clearSplit"), "H2: switch WA saat masuk split tidak membatalkan split");
+    assert.ok(entering.includes("switch_service"), "H2: WA benar-benar dibuka");
+    const leaving = await runSwitch(false, "gmail");
+    assert.ok(leaving.includes("clearSplit"), "H2: switch layanan lain keluar split bersih");
+    console.log("v0.3.19-19 H2 wa-excel split tests OK");
+  }
+
+  // H4: terkunci = nol poll; MCP mati + agent mati = nol poll
+  // idle; force (ai-cmd/boot/unlock) tetap poll sekali.
+  {
+    const code = "let aiPollTimer=null; let aiPollBusy=false; let aiPollWakeQueued=false; let aiMcpEnabledKnown=null;\n" + slice("async function aiPollOnce(force)", "async function mcpConsentDecide");
+    const runPoll = async ({ locked, mcpKnown, agentOn, force }) => {
+      let polls = 0;
+      const fn = new Function(
+        "appLocked", "localStorage", "invoke", "paintAiStop", "el",
+        "aiStopCheckFresh", "executeAiCommand", "xlEmbedSync",
+        "waExcelSplitOn", "excelMainOpen", "document", "aiStopped",
+        "mcpConsentCurrent",
+        code + "; aiMcpEnabledKnown = " + JSON.stringify(mcpKnown)
+          + "; return { aiPollOnce };");
+      const api = fn(locked,
+        { getItem: (k) => (k === "lokana.agent.enabled" && agentOn ? "1" : null) },
+        async (cmd) => { if (cmd === "ai_poll") { polls++; return { stopped: false, consent: [], commands: [], mcp_enabled: !!mcpKnown }; } return null; },
+        () => {}, () => ({ hidden: false, textContent: "", focus() {} }),
+        async () => false, async () => "{}", () => {}, () => false, false,
+        { hidden: false }, false, null);
+      await api.aiPollOnce(force);
+      return polls;
+    };
+    assert.equal(await runPoll({ locked: true, mcpKnown: true, agentOn: true, force: true }), 0,
+      "H4: terkunci nol poll walau force");
+    assert.equal(await runPoll({ locked: false, mcpKnown: false, agentOn: false, force: false }), 0,
+      "H4: MCP mati + agent mati nol poll idle");
+    assert.equal(await runPoll({ locked: false, mcpKnown: false, agentOn: false, force: true }), 1,
+      "H4: force eksplisit tetap poll");
+    assert.equal(await runPoll({ locked: false, mcpKnown: true, agentOn: false, force: false }), 1,
+      "H4: MCP aktif poll idle jalan");
+    console.log("v0.3.19-19 H4 ai poll tests OK");
+  }
+
+  // M1: Rust tahu -19, GitHub masih -18: asset/digest -18 tidak
+  // boleh dipakai; GitHub persis -19: asset persis dipakai.
+  {
+    const code = slice("function versionNewer(latest, current)", "// Automatic checks:");
+    const runCheck = async (ghTag) => {
+      const fn = new Function(
+        "invoke", "fetch", "updateSourceUrl", "localStorage",
+        "scheduleConfigSave", "showToast", "refreshUpdateDot",
+        "refreshUpdateButtons", "installerReady", "verifyInstaller",
+        "updateNote", "el", "fmtBytes", "refreshUpdateLog", "openPanel",
+        "updatePanel", "downloads",
+        "let appVer='0.3.19-18'; let updateAssetUrl=''; let updateReleaseUrl='';"
+        + "let updateAssetSha256=''; let pendingLatest=''; let installerVerified=false;"
+        + "let updatePhase='ready'; let updateAssetSize=0; let updateCheckSeq=0;"
+        + "let installerPath='C:/old/Lokana_0.3.19-18_x64-setup.exe';"
+        + code
+        + "; return { checkUpdate, get: () => ({ pendingLatest, updateAssetUrl,"
+        + " updateAssetSha256, updatePhase, installerPath }) };");
+      const asset = { name: "Lokana_" + ghTag + "_x64-setup.exe",
+        browser_download_url: "https://example.invalid/" + ghTag,
+        size: 123, digest: "sha256:" + "a".repeat(64) };
+      const api = fn(
+        async (cmd) => cmd === "update_check"
+          ? { available: true, version: "0.3.19-19", current_version: "0.3.19-18", body: "" }
+          : "x86_64",
+        async () => ({ ok: true, json: async () => ({
+          tag_name: "v" + ghTag, assets: [asset],
+          html_url: "https://example.invalid/rel", body: "" }) }),
+        () => "https://example.invalid", { setItem() {} }, () => {}, () => {},
+        () => {}, () => {}, () => false, async () => {}, () => {},
+        () => ({ textContent: "" }), (n) => String(n), () => {}, async () => {},
+        {}, []);
+      await api.checkUpdate(false);
+      return api.get();
+    };
+    const lagging = await runCheck("0.3.19-18");
+    assert.equal(lagging.pendingLatest, "0.3.19-19", "M1: latest dari Rust");
+    assert.equal(lagging.updateAssetUrl, "", "M1: asset versi lama tidak berlabel baru");
+    assert.equal(lagging.updateAssetSha256, "", "M1: digest versi lama tidak dipakai");
+    assert.equal(lagging.updatePhase, "idle", "M1: phase lama dibersihkan");
+    assert.equal(lagging.installerPath, "", "M1: installer lama dibersihkan");
+    const exact = await runCheck("0.3.19-19");
+    assert.ok(exact.updateAssetUrl.includes("0.3.19-19"), "M1: asset persis dipakai");
+    assert.equal(exact.updateAssetSha256, "a".repeat(64), "M1: digest persis dipakai");
+    console.log("v0.3.19-19 M1 update asset tests OK");
+  }
 }
