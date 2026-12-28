@@ -117,9 +117,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.19-10");
-assert.equal(tauriConf.version, "0.3.19-10");
-assert.ok(cargoToml.includes('version = "0.3.19-10"'));
+assert.equal(pkg.version, "0.3.19-11");
+assert.equal(tauriConf.version, "0.3.19-11");
+assert.ok(cargoToml.includes('version = "0.3.19-11"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -2208,7 +2208,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // fail-fast dialog modal. Tanpa bump versi.
 {
   const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkg.version, "0.3.19-10", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkg.version, "0.3.19-11", "penomoran kecil, tengah tetap 3");
   // 1 Stage marker LOKANA_COM_STAGE + label operasi di
   // Detail teknis timeout, stderr tail tidak dibuang.
   assert.ok(wsRs.includes('"LOKANA_COM_STAGE"')
@@ -2317,7 +2317,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // Tanpa bump versi.
 {
   const pkgJ = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkgJ.version, "0.3.19-10", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkgJ.version, "0.3.19-11", "penomoran kecil, tengah tetap 3");
   // 1 Judul: subjek Excel eksplisit, bukan "Belum muncul" saja.
   assert.ok(html.includes("<strong>Excel belum muncul di dalam Lokana.</strong>"),
     "judul banner Excel belum muncul");
@@ -2383,7 +2383,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 {
   assert.equal(versionNewer("0.3.19-2", "0.3.19-1"), true);
   assert.equal(versionNewer("0.3.19-1", "0.3.19-2"), false);
-  assert.equal(versionNewer("0.3.19", "0.3.19-10"), true);
+  assert.equal(versionNewer("0.3.19", "0.3.19-11"), true);
   assert.equal(versionNewer("0.3.19-1", "0.3.18"), true);
   assert.equal(versionNewer("0.3.18", "0.3.19-1"), false);
   assert.ok(!js.includes("latest-beta") && !build.includes("latest-beta")
@@ -2735,8 +2735,8 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && glueS.includes("let base_lx = if rect.hide_sidebar { 0.0 } else { SIDEBAR_W };"),
     "embed glue Excel lx 0/208, ribbon utuh di bawah tab bar");
   // Versi tidak berubah (tugas tanpa rilis/bump).
-  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.19-10"'),
-    "versi 0.3.19-10");
+  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.19-11"'),
+    "versi 0.3.19-11");
   console.log("sidebar sembunyi total tests OK");
 }
 
@@ -2774,7 +2774,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   console.log("adblock YouTube v1.2.0 tests OK");
 }
 
-// v0.3.19-10 prioritas tinggi + tema + pengaturan
+// v0.3.19-11 prioritas tinggi + tema + pengaturan
 {
   const html = readFileSync("ui/index.html", "utf8");
   const css = readFileSync("ui/style.css", "utf8");
@@ -2797,5 +2797,21 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     const buf = readFileSync(`ui/anime/${f}.webp`);
     assert.ok(buf.length > 1000 && buf.length < 90000, `aset anime ${f} ringan`);
   }
-  console.log("v0.3.19-10 prioritas+tema tests OK");
+  console.log("v0.3.19-11 prioritas+tema tests OK");
+}
+
+// v0.3.19-11 delapan tema spesial
+{
+  const html = readFileSync("ui/index.html", "utf8");
+  const css = readFileSync("ui/style.css", "utf8");
+  for (const t of ["anime-malam","cyberpunk","kawaii","pastoral","retro","galaksi","kopi","batik"]) {
+    assert.ok(html.includes(`value="${t}"`), `option tema ${t}`);
+    assert.ok(css.includes(`data-theme="${t}"`), `css tema ${t}`);
+    assert.ok(css.includes(`themes/${t}.svg`), `aset tema ${t} di css`);
+    assert.ok(js.includes(`"${t}"`), `THEMES memuat ${t}`);
+    const buf = readFileSync(`ui/themes/${t}.svg`);
+    assert.ok(buf.length > 800 && buf.length < 20000, `aset ${t} ringan ${buf.length}`);
+    assert.ok(buf.toString().includes("<svg"), `aset ${t} svg valid`);
+  }
+  console.log("v0.3.19-11 delapan tema tests OK");
 }

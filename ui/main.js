@@ -269,7 +269,7 @@ applyIconSize();
 // Tema tampilan (v0.18.1): Obsidian Na (bawaan, opak) atau Glass
 // (chrome blur, CSS saja). Nilai liar dari impor/config lama
 // jatuh ke obsidian, jadi tampilan lama tidak pernah rusak.
-const THEMES = ["obsidian", "light", "auto", "jepang", "hutan", "senja", "glass"];
+const THEMES = ["obsidian", "light", "auto", "jepang", "anime-malam", "cyberpunk", "kawaii", "pastoral", "retro", "galaksi", "kopi", "batik", "hutan", "senja", "glass"];
 let theme = localStorage.getItem("lokana.theme") || "obsidian";
 if (!THEMES.includes(theme)) theme = "obsidian";
 function effectiveTheme() {
@@ -10886,7 +10886,7 @@ async function aiExcelAsk(prompt) {
 el("xlAiTotalBtn")?.addEventListener("click", () => aiExcelAsk("Hitung total kolom yang sedang aktif di Excel ini dan jelaskan dari sel mana saja."));
 el("xlAiAnomaliBtn")?.addEventListener("click", () => aiExcelAsk("Cari data yang aneh atau tidak konsisten di sheet Excel yang sedang terbuka."));
 // Preview tema di Pengaturan (klik = langsung terapkan + tersimpan)
-const THEME_LABELS = { obsidian: "Gelap", light: "Terang", auto: "Otomatis", jepang: "Jepang anime", hutan: "Hutan", senja: "Senja", glass: "Glass" };
+const THEME_LABELS = { obsidian: "Gelap", light: "Terang", auto: "Otomatis", jepang: "Jepang anime", "anime-malam": "Anime Malam", cyberpunk: "Cyberpunk", kawaii: "Kawaii Pastel", pastoral: "Pastoral Anime", retro: "Retro Arcade", galaksi: "Galaksi", kopi: "Kopi Kafe", batik: "Batik Modern", hutan: "Hutan", senja: "Senja", glass: "Glass" };
 function renderThemePreview() {
   const box = el("themePreview"); if (!box) return;
   box.innerHTML = "";
