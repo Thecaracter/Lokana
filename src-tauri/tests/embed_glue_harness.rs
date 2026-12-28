@@ -518,9 +518,9 @@ fn make_rect(owner: HWND, scale: f64, drawer_w: f64) -> EmbedRect {
     let (_, cw, ch) = owner_client(owner);
     EmbedRect {
         x: 208.0,
-        y: 44.0,
+        y: 80.0,
         w: cw as f64 / scale - 208.0 - drawer_w,
-        h: ch as f64 / scale - 44.0,
+        h: ch as f64 / scale - 80.0,
         scale,
         vw: cw as f64 / scale,
         vh: ch as f64 / scale,
@@ -528,6 +528,7 @@ fn make_rect(owner: HWND, scale: f64, drawer_w: f64) -> EmbedRect {
         hide_sidebar: false,
         hide_header: false,
         tab_h: 0.0,
+        pane_left: 0.0,
     }
 }
 
