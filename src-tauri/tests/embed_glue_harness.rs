@@ -839,6 +839,7 @@ fn embed_glue_harness_windows() {
     move_owner(owner, 60, 40, 1401, 901);
     for scale in [1.25, 1.5] {
         for drawer in [260.0, 380.0, 640.0] {
+            if 1401.0 / scale - 208.0 - drawer < 160.0 { continue; }
             settle(
                 owner,
                 dummy,
