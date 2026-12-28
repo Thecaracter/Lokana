@@ -2564,9 +2564,11 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   const glue7 = readFileSync("src-tauri/src/embed_glue.rs", "utf8");
   assert.ok(lib7.includes("const SIDEBAR_W: f64 = 208.0;")
     && lib7.includes("const TOPBAR_H: f64 = 44.0;")
-    && js7.includes("const SIDEBAR_W = 208;")
+    && js7.includes("const SIDEBAR_W_OPEN = 208;")
+    && js7.includes("function sidebarW() { return sidebarHidden ? 0 : SIDEBAR_W_OPEN; }")
     && css7.includes("--sidebar-w:208px")
-    && glue7.includes("let lx = if rect.hide_sidebar { 0.0 } else { 208.0 };"),
+    && glue7.includes("pub const SIDEBAR_W: f64 = 208.0;")
+    && glue7.includes("let lx = if rect.hide_sidebar { 0.0 } else { SIDEBAR_W };"),
     "geometri sidebar 208/topbar 44 konsisten semua lapisan");
   assert.ok(css7.includes("#updateBtn{position:relative")
     && css7.includes("background:#E5484D!important")
@@ -2640,4 +2642,134 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(html.includes("mesin Brave") && html.includes("adblockBlocked"),
     "pengaturan menyebut mesin Brave + hitungan diblokir");
   console.log("v0.3.19-8 adblock Brave tests OK");
+}
+
+// Sidebar sembunyi total: tombol topbar jelas, Ctrl+B UI-only
+// (bukan global, bold Excel/WA aman), state persisten, dan
+// geometri dinamis 0/208 di JS/CSS/Rust/embed glue.
+{
+  const htmlS = readFileSync("ui/index.html", "utf8");
+  const jsS = readFileSync("ui/main.js", "utf8");
+  const cssS = readFileSync("ui/style.css", "utf8");
+  const libS = readFileSync("src-tauri/src/lib.rs", "utf8");
+  const glueS = readFileSync("src-tauri/src/embed_glue.rs", "utf8");
+  // Tombol collapse/expand jelas di topbar, sebelum backBtn.
+  assert.ok(htmlS.includes('id="sidebarToggleBtn"')
+    && htmlS.includes('aria-controls="sidebar"')
+    && htmlS.includes('<span class="btnLabel">Sidebar</span>')
+    && htmlS.indexOf('id="sidebarToggleBtn"') < htmlS.indexOf('id="backBtn"')
+    && htmlS.includes("<kbd>Ctrl</kbd>+<kbd>B</kbd> sidebar"),
+    "tombol Sidebar jelas di topbar + chip shortcut");
+  assert.ok(jsS.includes('el("sidebarToggleBtn").addEventListener("click"')
+    && jsS.includes('"Tampilkan sidebar (Ctrl+B)"')
+    && jsS.includes('"Sembunyikan sidebar (Ctrl+B)"')
+    && jsS.includes('btn.setAttribute("aria-expanded", sidebarHidden ? "false" : "true")'),
+    "label/aria tombol ikut state");
+  // Shortcut: Ctrl+B UI-only + guard editable; Rust TIDAK
+  // mendaftarkan KeyB global (bold Excel/WA tidak dicuri).
+  assert.ok(jsS.includes('(e.key === "b" || e.key === "B")')
+    && jsS.includes("t.isContentEditable")
+    && jsS.includes("BUKAN global shortcut Rust"),
+    "Ctrl+B UI-only dengan guard editable");
+  assert.ok(!libS.includes("Code::KeyB"),
+    "Ctrl+B tidak didaftarkan global di Rust (bold aman)");
+  // State persisten localStorage + config mirror.
+  assert.ok(jsS.includes('"lokana.sidebarHidden"')
+    && jsS.includes('storageSet("lokana.sidebarHidden", sidebarHidden ? "1" : "0")')
+    && /CFG_KEYS = \[.*"lokana\.sidebarHidden"\]/.test(jsS),
+    "state sidebarHidden persisten + ikut config.json");
+  assert.ok(jsS.indexOf("const el = (id) => document.getElementById(id);")
+    < jsS.indexOf("applySidebarChrome();"),
+    "el terdefinisi sebelum applySidebarChrome boot (tanpa TDZ)");
+  assert.ok(jsS.includes('await setSidebarHidden(sidebarHidden, { skipSave: true });'),
+    "boot push state tersimpan ke Rust sebelum layanan pertama");
+  // Geometri JS dinamis di semua permukaan.
+  assert.ok(!jsS.includes("const SIDEBAR_W = 208;")
+    && jsS.includes("function sidebarW() { return sidebarHidden ? 0 : SIDEBAR_W_OPEN; }"),
+    "SIDEBAR_W JS jadi dinamis sidebarW() 0/208");
+  for (const frag of [
+    "window.innerWidth - sidebarW() - drawerWidthPx() - SPLIT_DIVIDER_W", // split
+    "div.style.left = (sidebarW() + mainW)",                               // divider
+    "hd.style.left = sidebarW()",                                          // grid
+    "paintLoadSegment(el(\"loadBarMain\"), activeId, sidebarW(), mainW,",  // loadbar
+    "let left = sidebarW(), top = 44, width = W - sidebarW()",             // crash paneRect
+    "const popupLeft = sidebarW() + 24;",                                  // popup loadbar
+    "window.innerWidth-sidebarW()-420",                                    // agent clamp
+    'invoke("set_sidebar_hidden", { hidden: sidebarHidden })',
+    "hide_sidebar: sidebarHidden || document.body.classList.contains(\"xlHideSidebar\")",
+  ]) assert.ok(jsS.includes(frag), `geometri dinamis: ${frag}`);
+  // Menu clamp tetap dari rect tombol + lebar popMenu 208
+  // (bukan lebar sidebar): tidak ikut bergeser salah.
+  assert.ok(jsS.includes("Math.min(r.left, window.innerWidth - 224)"),
+    "menu clamp dari rect anchor");
+  // CSS: var 0, sidebar hilang total, palette oranye/navy/krem,
+  // modal/scrim/picker/drawer membaca var yang sama.
+  assert.ok(cssS.includes("body.sidebarHidden{--sidebar-w:0px}")
+    && cssS.includes("body.sidebarHidden #sidebar{display:none!important}")
+    && cssS.includes("#sidebarToggleBtn{width:auto!important")
+    && cssS.includes("color:#FFF8EE!important")
+    && cssS.includes("border-color:var(--accent)!important"),
+    "CSS sidebarHidden total + tombol palette kita");
+  for (const frag of [
+    "#topbar{left:var(--sidebar-w)!important;height:44px!important}",
+    "#crashPanel,#linkBar,#scrim,#serviceLoading{left:var(--sidebar-w)!important}",
+    ".picker{left:calc(var(--sidebar-w) + (100vw - var(--sidebar-w))/2)!important;",
+    ".drawer{width:min(380px,calc(100vw - var(--sidebar-w) - 32px))!important}",
+    ".excelMain{left:var(--sidebar-w)!important}",
+    "body.excelOpen.xlHideSidebar .excelMain{left:0!important}",
+  ]) assert.ok(cssS.includes(frag), `CSS geometri var: ${frag}`);
+  // Rust: state atomik, service/popup/split-drag dinamis,
+  // command terdaftar, unit test geometri hidden.
+  for (const frag of [
+    "static SIDEBAR_HIDDEN: std::sync::atomic::AtomicBool",
+    "fn sidebar_w_for(hidden: bool) -> f64",
+    "service_bounds_for(logical_inner_size(window), sidebar_w())",
+    "let x = sidebar_w() + 24.0;",
+    "let content_w = size.width - sidebar_w() - drawer_w;",
+    "let x = pos.x / scale - sidebar_w();",
+    "fn set_sidebar_hidden(app: tauri::AppHandle",
+    "            set_sidebar_hidden,",
+    "fn sidebar_hidden_widens_service_pane_to_left_edge()",
+  ]) assert.ok(libS.includes(frag), `Rust dinamis: ${frag}`);
+  assert.ok(glueS.includes("pub const SIDEBAR_W: f64 = 208.0;")
+    && glueS.includes("let lx = if rect.hide_sidebar { 0.0 } else { SIDEBAR_W };"),
+    "embed glue Excel lx 0/208, ribbon utuh di bawah tab bar");
+  // Versi tidak berubah (tugas tanpa rilis/bump).
+  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.19-8"'),
+    "versi tetap 0.3.19-8");
+  console.log("sidebar sembunyi total tests OK");
+}
+
+// Adblock YouTube diperkuat (skrip v1.2.0): prune
+// adPlacements/adSlots/playerAds dari ytInitialPlayerResponse +
+// fetch/XHR /youtubei/v1/player|next (fail-open, live/login
+// tidak disentuh), auto-skip 250 ms, aturan network YouTube di
+// engine Rust. Hash pin + versi manifest harus selalu cocok
+// dengan file skrip, kalau tidak update unduhan ditolak.
+{
+  const { createHash } = await import("node:crypto");
+  const yt = readFileSync("adblock/youtube.js", "utf8");
+  const man = JSON.parse(readFileSync("adblock/manifest.json", "utf8"));
+  const sha = createHash("sha256").update(yt).digest("hex");
+  assert.ok(js.includes(`ADBLOCK_EXPECTED_SHA256 = "${sha}"`),
+    "hash pin ui/main.js = sha256 adblock/youtube.js");
+  assert.ok(js.includes(`ADBLOCK_BUNDLED_VERSION = "${man.version}"`)
+    && yt.includes(`script version ${man.version}`),
+    "versi manifest = versi bundled = header skrip");
+  for (const marker of ["adPlacements", "adSlots", "playerAds",
+      "/youtubei/v1/player", "/youtubei/v1/next",
+      "ytInitialPlayerResponse", "isLive", "playabilityStatus",
+      "ad-showing", "playbackRate = 16", "adShowing ? 250 : 500",
+      "ytp-skip-ad-button", "ytd-promoted-video-renderer"]) {
+    assert.ok(yt.includes(marker), `youtube.js memuat ${marker}`);
+  }
+  const eng = readFileSync("src-tauri/src/adblock_engine.rs", "utf8");
+  for (const rule of ["||youtube.com/pagead/", "||youtube.com/ptracking^",
+      "||youtube.com/api/stats/ads^", "||youtube.com/get_midroll",
+      "||youtube.com/youtubei/v1/player/ad_break",
+      "||googleads.g.doubleclick.net^", "||pagead2.googlesyndication.com^",
+      "blocks_youtube_ad_endpoints_but_not_playback"]) {
+    assert.ok(eng.includes(rule), `adblock_engine memuat ${rule}`);
+  }
+  console.log("adblock YouTube v1.2.0 tests OK");
 }

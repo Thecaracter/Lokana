@@ -53,6 +53,29 @@ const LOKANA_RULES: &str = "\
 ||teads.tv^\n\
 ||mgid.com^\n\
 ||revcontent.com^\n\
+! --- YouTube ad endpoints (v0.3.19-8 hardening) ---\n\
+! Spelled out so a stale EasyList/EasyPrivacy snapshot can\n\
+! never re-open them. Deliberately NOT here: /youtubei/v1/\n\
+! player itself, /youtubei/v1/next, live_chat, browse,\n\
+! get_video_info, api/stats/playback|qoe|watchtime and\n\
+! googlevideo videoplayback — blocking any of those breaks\n\
+! the video, comments, or live chat. In-stream ad scheduling\n\
+! fields inside the player response are pruned by\n\
+! adblock/youtube.js instead of blocking the response.\n\
+||youtube.com/pagead/\n\
+||youtube-nocookie.com/pagead/\n\
+||youtube.com/ptracking^\n\
+||youtube.com/api/stats/ads^\n\
+||youtube.com/get_midroll\n\
+||youtube.com/youtubei/v1/player/ad_break\n\
+||doubleclick.com^\n\
+||googleads.g.doubleclick.net^\n\
+||pubads.g.doubleclick.net^\n\
+||securepubads.g.doubleclick.net^\n\
+||pagead2.googlesyndication.com^\n\
+||tpc.googlesyndication.com^\n\
+||adservice.google.com^\n\
+||adservice.google.co.id^\n\
 ";
 
 static ENGINE: OnceLock<Engine> = OnceLock::new();
@@ -240,6 +263,48 @@ mod tests {
             "script",
             "get"
         ));
+    }
+
+    #[test]
+    fn blocks_youtube_ad_endpoints_but_not_playback() {
+        let watch = "https://www.youtube.com/watch?v=x";
+        // Ad/tracking endpoints must be blocked from a watch page.
+        for url in [
+            "https://www.youtube.com/pagead/id?x=1",
+            "https://www.youtube.com/ptracking?html5=1&video_id=x",
+            "https://www.youtube.com/api/stats/ads?ver=2&ns=yt",
+            "https://www.youtube.com/get_midroll_info?video_id=x",
+            "https://www.youtube.com/youtubei/v1/player/ad_break?prettyPrint=false",
+            "https://googleads.g.doubleclick.net/pagead/id",
+            "https://pubads.g.doubleclick.net/gampad/ads?x=1",
+            "https://securepubads.g.doubleclick.net/gampad/ads?x=1",
+            "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
+            "https://tpc.googlesyndication.com/simgad/123",
+            "https://adservice.google.com/adsid/integrator.js",
+        ] {
+            assert!(
+                should_block(url, watch, "xmlhttprequest", "get"),
+                "{url} must be blocked"
+            );
+        }
+        // Playback, comments, live chat and identity must survive:
+        // blocking any of these breaks the video itself.
+        for url in [
+            "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+            "https://www.youtube.com/youtubei/v1/next?prettyPrint=false",
+            "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false",
+            "https://www.youtube.com/youtubei/v1/live_chat/get_live_chat?prettyPrint=false",
+            "https://www.youtube.com/api/stats/playback?ns=yt&el=detailpage",
+            "https://www.youtube.com/get_video_info?video_id=x",
+            "https://rr1---sn-x.googlevideo.com/videoplayback?expire=1&id=x",
+            "https://i.ytimg.com/vi/x/hqdefault.jpg",
+            "https://accounts.youtube.com/accounts/SetSID?x=1",
+        ] {
+            assert!(
+                !should_block(url, watch, "xmlhttprequest", "post"),
+                "{url} must not be blocked"
+            );
+        }
     }
 
     #[test]

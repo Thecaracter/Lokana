@@ -202,7 +202,11 @@ pub struct PaneTarget {
     pub sy: f64,
 }
 
-/// Pure rect math: logical WA service pane (sidebar 208, topbar 44,
+/// Sidebar width when shown; 0 while hidden (hide_sidebar).
+/// Same 208 as SIDEBAR_W in lib.rs and sidebarW() in the UI.
+pub const SIDEBAR_W: f64 = 208.0;
+
+/// Pure rect math: logical WA service pane (sidebar 208/0, topbar 44,
 /// minus the occupied drawer strip) mapped to physical pixels by
 /// owner-client / CSS-viewport scale, edges rounded so the pane
 /// ends flush with the client right/bottom edge.
@@ -224,7 +228,7 @@ pub fn pane_target(
     } else {
         fallback
     };
-    let lx = if rect.hide_sidebar { 0.0 } else { 208.0 };
+    let lx = if rect.hide_sidebar { 0.0 } else { SIDEBAR_W };
     // Tab bar workbook Lokana duduk di antara topbar Lokana
     // dan jendela Excel: pane Excel digeser turun sebesar
     // tab_h (clamp 0..=80 supaya rect rusak tidak menelan

@@ -174,7 +174,7 @@ function healDuplicateIds(list) {
 // allowed services/poll. API key + Telegram token live encrypted in
 // config.json under sodium.agentSecrets (Rust/DPAPI) and never ride
 // CFG_KEYS, config export, or import.
-const CFG_KEYS = ["lokana.services", "lokana.pinned", "lokana.disabled", "lokana.groups", "lokana.showNames", "lokana.lastActive", "lokana.onboarded", "lokana.zoom", "lokana.zoomByService", "lokana.maxAlive", "lokana.downloads", "lokana.dlSeenAt", "lokana.lastUpdateCheck", "lokana.updateSource", "lokana.iconSize", "lokana.ytAdblock", "lokana.ytAdblockInfo", "lokana.splitRatio", "lokana.splitCompanion", "lokana.splitOn", "lokana.notifSeenAt", "lokana.inboxPinned", "lokana.mute", "lokana.lockAuto", "lokana.lockTrigger", "lokana.theme", "lokana.batik", "lokana.agent.enabled", "lokana.agent.tgChatId", "lokana.agent.apiBase", "lokana.agent.model", "lokana.agent.allowedServices", "lokana.agent.pollEnabled", "lokana.layoutMode", "lokana.gridRatioY", "lokana.pane2", "lokana.pane3", "lokana.tokenBudget", "lokana.tokenUsage", "lokana.agentW", "lokana.collapsedGroups", "lokana.museLoggedIn"];
+const CFG_KEYS = ["lokana.services", "lokana.pinned", "lokana.disabled", "lokana.groups", "lokana.showNames", "lokana.lastActive", "lokana.onboarded", "lokana.zoom", "lokana.zoomByService", "lokana.maxAlive", "lokana.downloads", "lokana.dlSeenAt", "lokana.lastUpdateCheck", "lokana.updateSource", "lokana.iconSize", "lokana.ytAdblock", "lokana.ytAdblockInfo", "lokana.splitRatio", "lokana.splitCompanion", "lokana.splitOn", "lokana.notifSeenAt", "lokana.inboxPinned", "lokana.mute", "lokana.lockAuto", "lokana.lockTrigger", "lokana.theme", "lokana.batik", "lokana.agent.enabled", "lokana.agent.tgChatId", "lokana.agent.apiBase", "lokana.agent.model", "lokana.agent.allowedServices", "lokana.agent.pollEnabled", "lokana.layoutMode", "lokana.gridRatioY", "lokana.pane2", "lokana.pane3", "lokana.tokenBudget", "lokana.tokenUsage", "lokana.agentW", "lokana.collapsedGroups", "lokana.museLoggedIn", "lokana.sidebarHidden"];
 let cfgRev = parseInt(localStorage.getItem("lokana.cfgRev") || "0", 10) || 0;
 let cfgTimer = null;
 let applyingConfig = false;
@@ -285,10 +285,62 @@ const nav = document.getElementById("services");
 const svcFadeTop = document.getElementById("svcFadeTop");
 const svcFadeBottom = document.getElementById("svcFadeBottom");
 const { invoke } = window.__TAURI__.core;
-// Lebar sidebar daftar berlabel (redesign v0.3.19-7); harus sama
-// dengan SIDEBAR_W di Rust dan --sidebar-w di CSS.
-const SIDEBAR_W = 208;
 const el = (id) => document.getElementById(id);
+// Lebar sidebar daftar berlabel (redesign v0.3.19-7); harus sama
+// dengan SIDEBAR_W di Rust dan --sidebar-w di CSS. Sidebar bisa
+// disembunyikan total (tombol topbar / Ctrl+B): lebar efektif
+// sidebarW() 0 saat tersembunyi, 208 saat tampil. SEMUA geometri
+// JS (split, drawer, loadbar, crash/paneRect, menu clamp, agent
+// clamp, popup) wajib lewat sidebarW(), bukan konstanta mentah,
+// dan Rust menerima state yang sama via invoke set_sidebar_hidden
+// supaya pane WA/Excel ikut melebar refit. Pref Excel xlHideSidebar
+// (focus mode) terpisah: hanya menggeser rect embed Excel, tidak
+// mengubah --sidebar-w global (peek sidebar tetap bisa muncul).
+const SIDEBAR_W_OPEN = 208;
+let sidebarHidden = localStorage.getItem("lokana.sidebarHidden") === "1";
+function sidebarW() { return sidebarHidden ? 0 : SIDEBAR_W_OPEN; }
+function applySidebarChrome() {
+  document.body.classList.toggle("sidebarHidden", sidebarHidden);
+  document.documentElement.style.setProperty("--sidebar-w", sidebarW() + "px");
+  const btn = el("sidebarToggleBtn");
+  if (btn) {
+    btn.setAttribute("aria-expanded", sidebarHidden ? "false" : "true");
+    btn.setAttribute("aria-label", sidebarHidden ? "Tampilkan sidebar" : "Sembunyikan sidebar");
+    btn.title = sidebarHidden ? "Tampilkan sidebar (Ctrl+B)" : "Sembunyikan sidebar (Ctrl+B)";
+    btn.classList.toggle("on", sidebarHidden);
+  }
+  const sb = el("sidebar");
+  if (sb) sb.setAttribute("aria-hidden", sidebarHidden ? "true" : "false");
+}
+async function setSidebarHidden(hidden, opts) {
+  const next = !!hidden;
+  const changed = next !== sidebarHidden;
+  sidebarHidden = next;
+  if (!(opts && opts.skipSave)) {
+    storageSet("lokana.sidebarHidden", sidebarHidden ? "1" : "0");
+    scheduleConfigSave();
+  }
+  // Fokus tidak boleh tertinggal di sidebar yang hilang total.
+  if (sidebarHidden && el("sidebar") && el("sidebar").contains(document.activeElement)) {
+    el("sidebarToggleBtn")?.focus();
+  }
+  if (sidebarHidden && typeof hideGroupMenu === "function") hideGroupMenu();
+  applySidebarChrome();
+  // Rust dulu (pane WA/split/popup refit satu pass layout),
+  // baru chrome HTML menyusul geometri yang sama.
+  try { await invoke("set_sidebar_hidden", { hidden: sidebarHidden }); } catch (_) {}
+  if (typeof layoutSplitChrome === "function") layoutSplitChrome();
+  if (typeof paintCrashPanel === "function") paintCrashPanel();
+  if (typeof paintLoadBars === "function") paintLoadBars();
+  if (typeof syncDrawerStrip === "function") syncDrawerStrip();
+  if (typeof xlEmbedSync === "function") xlEmbedSync(false);
+  if (window.__museLoginOpen && typeof museLoginRect === "function") {
+    invoke("muse_login_resize", { rect: museLoginRect() }).catch(() => {});
+  }
+  return changed;
+}
+function toggleSidebar() { return setSidebarHidden(!sidebarHidden); }
+applySidebarChrome();
 // Google Material Symbols Rounded (Apache-2.0), sprite lokal di index.html.
 function msIcon(name, cls) { return '<svg class="' + (cls || "msIcon") + '" aria-hidden="true"><use href="#ms-' + name + '"/></svg>'; }
 // ---- Efficiency v0.1.3: render-on-change, power hints, lazy work ----
@@ -870,7 +922,7 @@ function saveSplitPrefs() {
 // mirroring split_pane_widths in lib.rs, so both panes shrink
 // beside a pinned panel instead of the companion parking.
 function splitMainW() {
-  const avail = Math.max(0, window.innerWidth - SIDEBAR_W - drawerWidthPx() - SPLIT_DIVIDER_W);
+  const avail = Math.max(0, window.innerWidth - sidebarW() - drawerWidthPx() - SPLIT_DIVIDER_W);
   if (avail <= 0) return 0;
   const minMain = Math.min(SPLIT_MIN_PANE, avail / 2);
   return Math.min(Math.max(avail * splitRatio, minMain), avail - minMain);
@@ -898,10 +950,10 @@ function layoutSplitChrome() {
   if (!splitOn) { div.hidden = true; picker.hidden = true; bar.hidden = true; el("gridDividerH").hidden = true; el("paneBar2").hidden = true; el("paneBar3").hidden = true; paintLoadBars(); return; }
   const mainW = splitMainW();
   div.hidden = false;
-  div.style.left = (SIDEBAR_W + mainW) + "px";
-  const avail = Math.max(1, window.innerWidth - SIDEBAR_W - drawerWidthPx() - SPLIT_DIVIDER_W);
+  div.style.left = (sidebarW() + mainW) + "px";
+  const avail = Math.max(1, window.innerWidth - sidebarW() - drawerWidthPx() - SPLIT_DIVIDER_W);
   div.setAttribute("aria-valuenow", String(Math.round(mainW / avail * 100)));
-  const rightLeft = SIDEBAR_W + mainW + SPLIT_DIVIDER_W;
+  const rightLeft = sidebarW() + mainW + SPLIT_DIVIDER_W;
   // The companion strip and picker end where the drawer strip
   // begins (v0.19.0); their CSS right:0 would otherwise slide
   // the Ganti/Tutup buttons under a pinned panel.
@@ -933,17 +985,17 @@ function layoutSplitChrome() {
   const grid = layoutMode === 4;
   const hd = el("gridDividerH");
   hd.hidden = !grid;
-  const contentW = Math.max(0, window.innerWidth - SIDEBAR_W - drawerWidthPx());
+  const contentW = Math.max(0, window.innerWidth - sidebarW() - drawerWidthPx());
   const contentH = Math.max(0, window.innerHeight - 44);
   const topH = gridTopH(contentH, gridRatioY);
   if (grid) {
-    hd.style.left = SIDEBAR_W + "px"; hd.style.width = contentW + "px"; hd.style.top = (44 + topH) + "px";
+    hd.style.left = sidebarW() + "px"; hd.style.width = contentW + "px"; hd.style.top = (44 + topH) + "px";
     const rightW = Math.max(0, contentW - mainW - SPLIT_DIVIDER_W);
     for (const slot of [2, 3]) {
       const b = el("paneBar" + slot);
       b.hidden = false;
       b.style.top = (44 + topH + SPLIT_DIVIDER_W) + "px";
-      b.style.left = (slot === 2 ? SIDEBAR_W : rightLeft) + "px";
+      b.style.left = (slot === 2 ? sidebarW() : rightLeft) + "px";
       b.style.width = (slot === 2 ? mainW : rightW) + "px";
       const sel = el("paneSelect" + slot);
       const cur = paneIds[slot] || "";
@@ -5138,6 +5190,7 @@ invoke("notifications_list").then((list) => {
 // finishes (applyInboxPinnedPref), not from here.
 invoke("set_drawer_open", { open: false }).catch(() => {});
 el("reloadBtn").addEventListener("click", () => { invoke("reload_service").catch(() => {}); });
+el("sidebarToggleBtn").addEventListener("click", () => { toggleSidebar(); });
 
 // Back / forward / copy-address (v0.18.3). The buttons paint
 // only from the active service's navState entry — Rust's
@@ -5299,22 +5352,23 @@ function paintLoadBars() {
   const modalOpen = allPanels.some(p => !p.hidden);
   const popupOpen = !el("linkBar").hidden;
   const blocked = modalOpen || appLocked;
-  const contentW = Math.max(0, window.innerWidth - SIDEBAR_W - drawerWidthPx());
+  const contentW = Math.max(0, window.innerWidth - sidebarW() - drawerWidthPx());
   let mainW = contentW;
   let compLeft = 0;
   let compW = 0;
   if (splitOn && splitGateOk) {
     mainW = splitMainW();
-    compLeft = SIDEBAR_W + mainW + SPLIT_DIVIDER_W;
+    compLeft = sidebarW() + mainW + SPLIT_DIVIDER_W;
     compW = Math.max(0, contentW - mainW - SPLIT_DIVIDER_W);
   }
-  paintLoadSegment(el("loadBarMain"), activeId, SIDEBAR_W, mainW,
+  paintLoadSegment(el("loadBarMain"), activeId, sidebarW(), mainW,
     !blocked && !popupOpen && !!activeId && !crashedServices.has(activeId));
   paintLoadSegment(el("loadBarCompanion"), companionId, compLeft, compW,
     !blocked && !popupOpen && splitOn && splitGateOk && !!companionId &&
     !splitPicking && !crashedServices.has(companionId));
-  const popupW = Math.max(0, window.innerWidth - 100 - 24 - drawerWidthPx());
-  paintLoadSegment(el("loadBarPopup"), "link-popup", 100, popupW,
+  const popupLeft = sidebarW() + 24;
+  const popupW = Math.max(0, window.innerWidth - popupLeft - 24 - drawerWidthPx());
+  paintLoadSegment(el("loadBarPopup"), "link-popup", popupLeft, popupW,
     !blocked && popupOpen);
 }
 window.__TAURI__.event.listen("load-state", (e) => {
@@ -5362,17 +5416,17 @@ function paintCrashPanel() {
     : name + " berhenti tiba-tiba dan pemulihan otomatisnya tidak berhasil. Sesi login tetap tersimpan, muat ulang untuk melanjutkan.";
   el("crashWait").hidden = kind !== "unresponsive";
   // Geometry mirrors layout_services in Rust: content starts
-  // after the 208px labelled sidebar and 44px topbar; an occupied drawer
+  // after the labelled sidebar (sidebarW(), 0 saat tersembunyi) and 44px topbar; an occupied drawer
   // strip pushes the single-mode service (and this panel) by
   // its width, and in split mode both panes share what the
   // drawer leaves (v0.19.0) at splitRatio with a 6px divider.
   const W = window.innerWidth, H = window.innerHeight;
-  let left = SIDEBAR_W, top = 44, width = W - SIDEBAR_W, height = H - 44;
+  let left = sidebarW(), top = 44, width = W - sidebarW(), height = H - 44;
   if (splitOn && splitGateOk) {
     const avail = width - drawerWidthPx() - 6;
     let mainW = avail * splitRatio;
     mainW = Math.max(400, Math.min(avail - 400, mainW));
-    if (role === "companion") { left = SIDEBAR_W + mainW + 6; width = avail - mainW; top = 44 + 32; height = H - 44 - 32; }
+    if (role === "companion") { left = sidebarW() + mainW + 6; width = avail - mainW; top = 44 + 32; height = H - 44 - 32; }
     else width = mainW;
   } else {
     width -= drawerWidthPx();
@@ -6046,7 +6100,7 @@ splitDivider.addEventListener("dblclick", async () => {
 splitDivider.addEventListener("keydown", async (e) => {
   if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
   e.preventDefault();
-  const avail = Math.max(1, window.innerWidth - SIDEBAR_W - drawerWidthPx() - SPLIT_DIVIDER_W);
+  const avail = Math.max(1, window.innerWidth - sidebarW() - drawerWidthPx() - SPLIT_DIVIDER_W);
   const cur = splitMainW() / avail;
   const next = Math.min(0.95, Math.max(0.05, cur + (e.key === "ArrowRight" ? 0.02 : -0.02)));
   splitRatio = next;
@@ -6442,16 +6496,16 @@ el("updateInstall").addEventListener("click", async () => {
 // Rust via set_adblock_script. The copy bundled with
 // the app is the fallback until a download succeeds. The on/off
 // switch is global for every youtube.com service.
-const ADBLOCK_BUNDLED_VERSION = "1.1.0";
+const ADBLOCK_BUNDLED_VERSION = "1.2.0";
 const ADBLOCK_MANIFEST_URL = "https://raw.githubusercontent.com/Thecaracter/Lokana/main/adblock/manifest.json";
 const ADBLOCK_SCRIPT_URL = "https://raw.githubusercontent.com/Thecaracter/Lokana/main/adblock/youtube.js";
 // S6 (v0.17.2): the expected SHA-256 of the adblock script in
-// the repo (adblock/youtube.js v1.1.0). A downloaded script
+// the repo (adblock/youtube.js v1.2.0). A downloaded script
 // whose hash does not match is refused, so a compromised repo
 // or a corrupted download cannot inject code into YouTube
 // webviews. Changing the script means shipping a new app
 // release carrying the new hash (see BLUEPRINT §48).
-const ADBLOCK_EXPECTED_SHA256 = "9af071a83286acdb9dcefa929f7fa6d846a917b2b4a13bd81cd8c568df35cb94";
+const ADBLOCK_EXPECTED_SHA256 = "8ca668db18115f99f0fc2f6997a007a888f297cf3d3baa8aa587a616b9514486";
 async function sha256Hex(text) {
   if (!window.crypto || !crypto.subtle) throw new Error("no subtle crypto");
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -7607,6 +7661,7 @@ async function reloadImportedState(oldUrls, oldPinned) {
   el("batikSel").value = batik;
   el("maxAlive").value = localStorage.getItem("lokana.maxAlive") || "1";
   el("updateSourceSel").value = getUpdateSource();
+  await setSidebarHidden(localStorage.getItem("lokana.sidebarHidden") === "1", { skipSave: true });
 
   // Push the restored settings into Rust. The maxAlive value
   // goes through parseInt with a hard fallback so a corrupt
@@ -7737,6 +7792,19 @@ window.addEventListener("keydown", async (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === ",") {
     e.preventDefault();
     openSettings();
+  }
+  // Ctrl+B sembunyi/tampil sidebar total. Sengaja UI-only,
+  // BUKAN global shortcut Rust seperti Ctrl+1..9: global akan
+  // mencuri Ctrl+B = bold di Excel/WA saat pane native fokus.
+  // Di chrome Lokana sendiri tidak ada konflik (tidak ada
+  // handler Ctrl+B lain); field editable dilewati supaya
+  // mengetik tidak pernah terganggu.
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey &&
+      (e.key === "b" || e.key === "B")) {
+    const t = e.target;
+    const editable = t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" ||
+      t.tagName === "SELECT" || t.isContentEditable);
+    if (!editable) { e.preventDefault(); toggleSidebar(); }
   }
 });
 
@@ -8794,6 +8862,11 @@ function bootRestoreNote(last, isDisabled) {
 
 async function init() {
   await applyConfigFromRust();
+  // Sidebar tersembunyi dari sesi/config sebelumnya: terapkan
+  // + push ke Rust sebelum webview layanan pertama dibuat,
+  // supaya pane pertama langsung melebar (bukan refit belakangan).
+  sidebarHidden = localStorage.getItem("lokana.sidebarHidden") === "1";
+  await setSidebarHidden(sidebarHidden, { skipSave: true });
 
   // Split gate, asked once up front; Rust recomputes it on
   // resize / move / scale changes and reports flips as
@@ -8967,6 +9040,8 @@ async function applyConfigFromRust() {
     el("showNamesToggle").checked = showNames;
     el("themeSel").value = theme;
     el("batikSel").value = batik;
+    sidebarHidden = localStorage.getItem("lokana.sidebarHidden") === "1";
+    applySidebarChrome();
   } catch { applyingConfig = false; }
 }
 
@@ -10032,7 +10107,7 @@ function xlEmbedRect() {
   // bawahnya, ribbon utuh tidak tertutup tab Lokana.
   const tab_h = XL_TAB_H;
   // v0.3.5: Excel rect = WA service pane rect exactly
-  // (Rust service_bounds: x=SIDEBAR_W 208, y=TOPBAR_H 44, to the
+  // (Rust service_bounds: x=sidebar_w() 0/208, y=TOPBAR_H 44, to the
   // drawer/window edge and window bottom; 0 when header/sidebar
   // hidden). Panel Muse open, closed, or drag-resized: Excel
   // always fits the remaining pane, no gap, no offset.
@@ -10065,7 +10140,7 @@ function xlEmbedRect() {
   }
   if (drawer_w > 0) w = Math.max(320, window.innerWidth - drawer_w - panel.left);
   return { x: panel.left, y: panel.top + tab_h, w, h, scale: window.devicePixelRatio || 1, vw: window.innerWidth, vh: window.innerHeight,
-    drawer_w, hide_sidebar: document.body.classList.contains("xlHideSidebar"),
+    drawer_w, hide_sidebar: sidebarHidden || document.body.classList.contains("xlHideSidebar"),
     hide_header: document.body.classList.contains("xlHideHeader"), tab_h };
 }
 function xlEmbedModalOpen() {
@@ -10636,7 +10711,7 @@ try {
 (function(){
   const panel=el("agentPanel"), handle=el("agentResize"); if(!panel||!handle) return;
   handle.hidden=false;
-  const clampW=w=>Math.max(300,Math.min(560,Math.min(w,Math.max(300,window.innerWidth-SIDEBAR_W-420))));
+  const clampW=w=>Math.max(300,Math.min(560,Math.min(w,Math.max(300,window.innerWidth-sidebarW()-420))));
   const applyW=(w,save)=>{ agentPanelW=clampW(w); panel.style.width=agentPanelW+"px";
     document.documentElement.style.setProperty("--agent-w",agentPanelW+"px");
     handle.setAttribute("aria-valuenow",String(agentPanelW));

@@ -18,8 +18,30 @@ mod ocr;
 mod updater;
 mod workspace;
 
-/// Width of the sidebar rendered by Sodium's own UI (ui/index.html).
+/// Width of the sidebar rendered by Sodium's own UI (ui/index.html)
+/// when it is shown. The user can hide it entirely (topbar toggle
+/// / Ctrl+B in the UI): the effective width is then 0 everywhere
+/// (see sidebar_w), so service panes, split, popup and the Excel
+/// embed widen to the window's left edge.
 const SIDEBAR_W: f64 = 208.0;
+
+/// Whether the UI sidebar is hidden entirely, pushed by the UI
+/// through set_sidebar_hidden at boot (persisted preference) and
+/// on every toggle. Atomic like DRAWER_W_PX: layout passes read
+/// it from several threads without taking AppState locks.
+static SIDEBAR_HIDDEN: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Effective sidebar width for a hidden flag. Pure, unit-tested.
+fn sidebar_w_for(hidden: bool) -> f64 {
+    if hidden { 0.0 } else { SIDEBAR_W }
+}
+
+/// Effective sidebar width right now: 0 hidden, 208 shown.
+/// Mirrors sidebarW() in ui/main.js and --sidebar-w in CSS.
+fn sidebar_w() -> f64 {
+    sidebar_w_for(SIDEBAR_HIDDEN.load(std::sync::atomic::Ordering::SeqCst))
+}
 
 /// Height of the top bar rendered by Sodium's own UI (ui/index.html):
 /// active service name, zoom controls and the "Hidup bareng" setting.
@@ -1074,16 +1096,24 @@ fn full_bounds(window: &tauri::Window) -> (LogicalPosition<f64>, LogicalSize<f64
     (LogicalPosition::new(0.0, 0.0), logical_inner_size(window))
 }
 
-/// Bounds for a service webview: right of the sidebar, below the top
-/// bar.
-fn service_bounds(window: &tauri::Window) -> (LogicalPosition<f64>, LogicalSize<f64>) {
-    let size = logical_inner_size(window);
-    let w = size.width.max(SIDEBAR_W + 100.0);
+/// Pure service-pane bounds for a window size and an effective
+/// sidebar width (0 hidden / 208 shown). Unit-tested.
+fn service_bounds_for(
+    size: LogicalSize<f64>,
+    sidebar: f64,
+) -> (LogicalPosition<f64>, LogicalSize<f64>) {
+    let w = size.width.max(sidebar + 100.0);
     let h = size.height.max(TOPBAR_H + 100.0);
     (
-        LogicalPosition::new(SIDEBAR_W, TOPBAR_H),
-        LogicalSize::new(w - SIDEBAR_W, h - TOPBAR_H),
+        LogicalPosition::new(sidebar, TOPBAR_H),
+        LogicalSize::new(w - sidebar, h - TOPBAR_H),
     )
+}
+
+/// Bounds for a service webview: right of the sidebar (or at the
+/// left edge while it is hidden), below the top bar.
+fn service_bounds(window: &tauri::Window) -> (LogicalPosition<f64>, LogicalSize<f64>) {
+    service_bounds_for(logical_inner_size(window), sidebar_w())
 }
 
 /// Where inactive service webviews are parked: far outside every
@@ -2120,7 +2150,7 @@ pub(crate) fn save_window_state(app: &tauri::AppHandle, window: &tauri::Window) 
 /// would cover the drawer. Position, height, and margins unchanged.
 fn popup_bounds(window: &tauri::Window, drawer_open: bool) -> (LogicalPosition<f64>, LogicalSize<f64>) {
     let size = logical_inner_size(window);
-    let x = SIDEBAR_W + 24.0;
+    let x = sidebar_w() + 24.0;
     let y = TOPBAR_H + LINKBAR_H + 16.0;
     let mut w = (size.width - x - 24.0).max(200.0);
     if drawer_open {
@@ -4677,6 +4707,21 @@ fn set_services_parked(app: tauri::AppHandle, state: State<'_, AppState>, parked
 /// drawer state machine calls this whenever the strip is
 /// taken or freed, and once with `false` at startup, so the
 /// flag can never outlive a drawer.
+/// Hide or show the UI sidebar entirely (topbar toggle / Ctrl+B,
+/// persisted by the UI in lokana.sidebarHidden and pushed here at
+/// boot and on every toggle). One layout pass refits every pane:
+/// single service, split/grid panes (their rects derive from
+/// service_bounds), parked sizes and the link popup all widen or
+/// narrow by exactly the sidebar width. The Excel embed follows
+/// through the UI's xlEmbedSync hide_sidebar flag, same geometry.
+#[tauri::command]
+fn set_sidebar_hidden(app: tauri::AppHandle, state: State<'_, AppState>, hidden: bool) {
+    SIDEBAR_HIDDEN.store(hidden, std::sync::atomic::Ordering::SeqCst);
+    if let Some(window) = state.main_window.lock().unwrap().clone() {
+        layout_services(&app, &state, &window);
+    }
+}
+
 #[tauri::command]
 fn set_drawer_open(app: tauri::AppHandle, state: State<'_, AppState>, open: bool, width: Option<f64>) {
     if let Some(w) = width {
@@ -5916,14 +5961,14 @@ fn split_drag_start(app: tauri::AppHandle, state: State<'_, AppState>) {
             } else {
                 0.0
             };
-            let content_w = size.width - SIDEBAR_W - drawer_w;
+            let content_w = size.width - sidebar_w() - drawer_w;
             if content_w <= DIVIDER_W + 2.0 {
                 continue;
             }
             // cursor_position is relative to the window's client
             // area, in physical pixels: to logical content
             // coordinates, then to a (clamped) ratio.
-            let x = pos.x / scale - SIDEBAR_W;
+            let x = pos.x / scale - sidebar_w();
             let ratio = clamp_split_ratio(x / (content_w - DIVIDER_W), content_w);
             let changed = {
                 let mut r = state.split_ratio.lock().unwrap();
@@ -7250,6 +7295,7 @@ pub fn run() {
             set_services_visible,
             set_services_parked,
             set_drawer_open,
+            set_sidebar_hidden,
             close_service,
             close_webview,
             free_ram,
@@ -7481,7 +7527,8 @@ mod tests {
     use super::{
         clamp_split_ratio, companion_rect, forget_destroyed_webview, grid_ratio_y, grid_rects, crash_action, layout_order, load_tick,
         load_transition, main_pane_size, modal_park_active, pane_rect_for, parse_unread,
-        muse_login_is_auth_url, muse_login_is_done, split_pane_widths, startup_window_plan,
+        muse_login_is_auth_url, muse_login_is_done, service_bounds_for, sidebar_w_for,
+        split_pane_widths, startup_window_plan,
         unresponsive_should_mark, valid_id, valid_url, CrashAction,
         AppState, LoadEvent, LoadPhase, LoadState, LogicalPosition, LogicalSize, PaneRect, PARK_POS,
         COMPANION_STRIP_H, DIVIDER_W, SIDEBAR_W,
@@ -7496,6 +7543,27 @@ mod tests {
             (1100.0, 700.0, Some(40.0), Some(30.0), true),
             "rect normal tersimpan = restore-down, startup tetap maximized"
         );
+    }
+
+    #[test]
+    fn sidebar_hidden_widens_service_pane_to_left_edge() {
+        assert_eq!(sidebar_w_for(false), SIDEBAR_W);
+        assert_eq!(sidebar_w_for(true), 0.0);
+        let size = LogicalSize::new(1600.0, 900.0);
+        let (pos, pane) = service_bounds_for(size, sidebar_w_for(false));
+        assert_eq!((pos.x, pos.y), (208.0, 44.0));
+        assert_eq!((pane.width, pane.height), (1392.0, 856.0));
+        // Hidden: pane starts at x=0 and gains exactly 208px;
+        // topbar height and one-taskbar geometry unchanged.
+        let (pos, pane) = service_bounds_for(size, sidebar_w_for(true));
+        assert_eq!((pos.x, pos.y), (0.0, 44.0));
+        assert_eq!((pane.width, pane.height), (1600.0, 856.0));
+        // Split/grid rects derive from this origin: hidden origin
+        // tiles to the drawer edge with no sidebar gap.
+        let rects = grid_rects(pos, pane, 380.0, 0.5, 0.5);
+        assert_eq!(rects[0].x, 0.0);
+        assert!((rects[1].x + rects[1].w - (1600.0 - 380.0)).abs() < 0.01);
+        assert!((rects[3].x + rects[3].w - (1600.0 - 380.0)).abs() < 0.01);
     }
 
     #[test]

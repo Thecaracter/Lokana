@@ -2555,3 +2555,32 @@ body:not(.showNames) .svcName{display:none}
 .btnPrimary:active{background:var(--accent-press)!important;
   color:#FFF8EE!important}
 ::selection{background:rgba(196,106,53,.38);color:#FFF8EE}
+
+/* Sidebar sembunyi total (tombol topbar / Ctrl+B): --sidebar-w
+   jadi 0 (di-set JS applySidebarChrome, sama dengan sidebarW()
+   JS dan sidebar_w() Rust), sidebar hilang dari layout, dan
+   semua permukaan yang membaca var (topbar, loadbar, scrim,
+   picker/modal, drawer, welcome, excelMain, crash/link/loading)
+   melebar refit. Palette kita: navy raised, oranye aksen, krem. */
+body.sidebarHidden{--sidebar-w:0px}
+body.sidebarHidden #sidebar{display:none!important}
+#sidebarToggleBtn{width:auto!important;padding:0 10px!important;gap:6px;
+  background:var(--raised)!important;border:1px solid var(--border-strong)!important;
+  color:#FFF8EE!important;font-size:12.5px;font-weight:650;flex:none}
+#sidebarToggleBtn:hover{background:var(--hover)!important;color:#FFF8EE!important}
+#sidebarToggleBtn .sidebarToggleIcon{width:17px;height:17px;
+  transform:rotate(180deg);transition:transform .15s var(--ease-out)}
+body.sidebarHidden #sidebarToggleBtn{background:var(--accent-dim)!important;
+  border-color:var(--accent)!important;color:var(--accent-text)!important}
+body.sidebarHidden #sidebarToggleBtn .sidebarToggleIcon{transform:none}
+@media (max-width:1100px){#sidebarToggleBtn .btnLabel{display:none}
+  #sidebarToggleBtn{padding:0 8px!important}}
+@media (prefers-reduced-motion:reduce){
+  #sidebarToggleBtn .sidebarToggleIcon{transition:none!important}}
+/* Excel focus-hide sidebar/header harus menang atas geometri
+   var !important di atas, kalau tidak tab bar Excel tertinggal
+   di 208px sementara jendela Excel native mulai di x=0 dan
+   ribbon/tab tidak segaris. Satu taskbar, ribbon utuh. */
+body.excelOpen.xlHideSidebar .excelMain{left:0!important}
+body.excelOpen.xlHideHeader .excelMain{top:0!important}
+body.sidebarHidden.excelOpen.xlPeekSidebar #sidebar{display:none!important}
