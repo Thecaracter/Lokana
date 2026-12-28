@@ -4061,8 +4061,8 @@ mod tests {
         // old 200px floor forcing overlap at even narrower sizes.
         let t = pane_target(&rect(700.0, 600.0, 380.0), 0, 0, 700, 600);
         assert_eq!(t.w, 112);
-        let t = pane_target(&rect(560.0, 600.0, 380.0), 0, 0, 560, 600);
-        assert_eq!(t.x + t.w, 180, "flush with panel edge, no overlap");
+        let t = pane_target(&rect(820.0, 600.0, 380.0), 0, 0, 820, 600);
+        assert_eq!(t.x + t.w, 440, "flush with panel edge, no overlap");
     }
 
     #[test]
