@@ -184,6 +184,10 @@ pub struct EmbedRect {
     // formula bar Excel; rect embed memuat ketiganya utuh.
     #[serde(default)]
     pub tab_h: f64,
+    // Split WA+Excel: tepi kiri pane Excel (CSS px). 0 = pane
+    // penuh mulai sesudah sidebar seperti biasa.
+    #[serde(default)]
+    pub pane_left: f64,
 }
 
 /// Physical pane target plus the logical pane and mapping that
@@ -228,14 +232,15 @@ pub fn pane_target(
     } else {
         fallback
     };
-    let lx = if rect.hide_sidebar { 0.0 } else { SIDEBAR_W };
+    let base_lx = if rect.hide_sidebar { 0.0 } else { SIDEBAR_W };
+    let lx = if rect.pane_left > base_lx { rect.pane_left } else { base_lx };
     // Tab bar workbook Lokana duduk di antara topbar Lokana
     // dan jendela Excel: pane Excel digeser turun sebesar
     // tab_h (clamp 0..=80 supaya rect rusak tidak menelan
     // pane), tinggi pane berkurang sama besar. Ribbon Excel
     // tetap utuh di dalam rect embed, di bawah tab bar.
     let tab_h = rect.tab_h.clamp(0.0, 80.0);
-    let ly = (if rect.hide_header { 0.0 } else { 44.0 }) + tab_h;
+    let ly = (if rect.hide_header { 0.0 } else { 80.0 }) + tab_h; // 44 topbar + 36 tab layanan
     let drawer = rect.drawer_w.max(0.0);
     let lw = if rect.vw > 0.0 {
         (rect.vw - lx - drawer).max(1.0)
@@ -3998,9 +4003,9 @@ mod tests {
     fn rect(vw: f64, vh: f64, drawer_w: f64) -> EmbedRect {
         EmbedRect {
             x: 208.0,
-            y: 44.0,
+            y: 80.0,
             w: vw - 208.0 - drawer_w,
-            h: vh - 44.0,
+            h: vh - 80.0,
             scale: 1.0,
             vw,
             vh,
@@ -4027,7 +4032,7 @@ mod tests {
             assert_eq!(t.x + t.w, 100 + cw, "right edge scale {scale}");
             assert_eq!(t.y + t.h, 50 + ch, "bottom edge scale {scale}");
             assert_eq!(t.x, 100 + (208.0 * scale).round() as i32);
-            assert_eq!(t.y, 50 + (44.0 * scale).round() as i32);
+            assert_eq!(t.y, 50 + (80.0 * scale).round() as i32);
         }
     }
 

@@ -31,6 +31,10 @@ const SIDEBAR_W: f64 = 208.0;
 /// it from several threads without taking AppState locks.
 static SIDEBAR_HIDDEN: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+/// Split WA+Excel (v0.3.19-10): layanan aktif (WA) separuh kiri,
+/// Excel asli separuh kanan. Atomic seperti SIDEBAR_HIDDEN.
+static WA_EXCEL_SPLIT: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 /// Effective sidebar width for a hidden flag. Pure, unit-tested.
 fn sidebar_w_for(hidden: bool) -> f64 {
@@ -45,7 +49,7 @@ fn sidebar_w() -> f64 {
 
 /// Height of the top bar rendered by Sodium's own UI (ui/index.html):
 /// active service name, zoom controls and the "Hidup bareng" setting.
-const TOPBAR_H: f64 = 44.0;
+const TOPBAR_H: f64 = 80.0; // 44 topbar + 36 tab layanan (v0.3.19-10)
 
 /// Height of the link bar the UI shows above the link popup.
 const LINKBAR_H: f64 = 40.0;
@@ -1403,6 +1407,10 @@ fn main_pane_size(
     if split {
         let (main_w, _) = split_pane_widths(content.width, drawer_w, ratio);
         LogicalSize::new(main_w, content.height)
+    } else if WA_EXCEL_SPLIT.load(std::sync::atomic::Ordering::SeqCst) {
+        // WA separuh kiri; Excel asli separuh kanan (embed_glue
+        // pane_left). Drawer AI tetap mengurangi total dulu.
+        LogicalSize::new(((content.width - drawer_w).max(0.0)) / 2.0, content.height)
     } else {
         LogicalSize::new((content.width - drawer_w).max(0.0), content.height)
     }
@@ -4723,6 +4731,14 @@ fn set_sidebar_hidden(app: tauri::AppHandle, state: State<'_, AppState>, hidden:
 }
 
 #[tauri::command]
+fn set_wa_excel_split(app: tauri::AppHandle, state: State<'_, AppState>, on: bool) {
+    WA_EXCEL_SPLIT.store(on, std::sync::atomic::Ordering::SeqCst);
+    if let Some(window) = state.main_window.lock().unwrap().clone() {
+        layout_services(&app, &state, &window);
+    }
+}
+
+#[tauri::command]
 fn set_drawer_open(app: tauri::AppHandle, state: State<'_, AppState>, open: bool, width: Option<f64>) {
     if let Some(w) = width {
         if w.is_finite() && w > 0.0 {
@@ -7296,6 +7312,7 @@ pub fn run() {
             set_services_parked,
             set_drawer_open,
             set_sidebar_hidden,
+            set_wa_excel_split,
             close_service,
             close_webview,
             free_ram,
@@ -7551,12 +7568,12 @@ mod tests {
         assert_eq!(sidebar_w_for(true), 0.0);
         let size = LogicalSize::new(1600.0, 900.0);
         let (pos, pane) = service_bounds_for(size, sidebar_w_for(false));
-        assert_eq!((pos.x, pos.y), (208.0, 44.0));
+        assert_eq!((pos.x, pos.y), (208.0, 80.0));
         assert_eq!((pane.width, pane.height), (1392.0, 856.0));
         // Hidden: pane starts at x=0 and gains exactly 208px;
         // topbar height and one-taskbar geometry unchanged.
         let (pos, pane) = service_bounds_for(size, sidebar_w_for(true));
-        assert_eq!((pos.x, pos.y), (0.0, 44.0));
+        assert_eq!((pos.x, pos.y), (0.0, 80.0));
         assert_eq!((pane.width, pane.height), (1600.0, 856.0));
         // Split/grid rects derive from this origin: hidden origin
         // tiles to the drawer edge with no sidebar gap.
@@ -7634,7 +7651,7 @@ mod tests {
     #[test]
     fn grid_rects_tile_without_overlap() {
         let rects = grid_rects(
-            LogicalPosition::new(SIDEBAR_W, 44.0),
+            LogicalPosition::new(SIDEBAR_W, 80.0),
             LogicalSize::new(1600.0, 900.0),
             380.0,
             0.5,
@@ -7710,7 +7727,7 @@ mod tests {
         for (stored, want_top_h) in [(0.05, 240.0), (0.95, 654.0), (0.5, 447.0)] {
             *state.grid_ratio_y.lock().unwrap() = stored;
             let rects = grid_rects(
-                LogicalPosition::new(SIDEBAR_W, 44.0),
+                LogicalPosition::new(SIDEBAR_W, 80.0),
                 LogicalSize::new(1600.0, 900.0),
                 0.0,
                 0.5,
@@ -7738,7 +7755,7 @@ mod tests {
         ] {
             let content = LogicalSize::new(1600.0, 900.0);
             let rects = grid_rects(
-                LogicalPosition::new(SIDEBAR_W, 44.0),
+                LogicalPosition::new(SIDEBAR_W, 80.0),
                 content,
                 drawer_w,
                 ratio_x,
@@ -7772,8 +7789,8 @@ mod tests {
             assert!((rects[0].y + rects[0].h - (rects[1].y + rects[1].h)).abs() < 0.01);
             assert!((rects[2].y - (rects[0].y + rects[0].h + DIVIDER_W + COMPANION_STRIP_H)).abs() < 0.01);
             assert_eq!(rects[2].y, rects[3].y);
-            assert!((rects[2].y + rects[2].h - (44.0 + content.height)).abs() < 0.01);
-            assert!((rects[3].y + rects[3].h - (44.0 + content.height)).abs() < 0.01);
+            assert!((rects[2].y + rects[2].h - (80.0 + content.height)).abs() < 0.01);
+            assert!((rects[3].y + rects[3].h - (80.0 + content.height)).abs() < 0.01);
             assert!(rects.iter().all(|r| r.w > 0.0 && r.h > 0.0));
         }
     }
@@ -7819,7 +7836,7 @@ mod tests {
         );
         // Companion rect: right of main + divider, below
         // the 32px header strip.
-        let rect = companion_rect(LogicalPosition::new(SIDEBAR_W, 44.0), content, 380.0, 0.5);
+        let rect = companion_rect(LogicalPosition::new(SIDEBAR_W, 80.0), content, 380.0, 0.5);
         assert_eq!(
             rect,
             PaneRect { x: 717.0, y: 76.0, w: 503.0, h: 768.0 }
@@ -7828,7 +7845,7 @@ mod tests {
 
     #[test]
     fn layout_order_covers_before_parking_outgoing() {
-        let rect = |x: f64, w: f64| PaneRect { x, y: 44.0, w, h: 800.0 };
+        let rect = |x: f64, w: f64| PaneRect { x, y: 80.0, w, h: 800.0 };
         // Switch A -> B with C already parked: C resizes
         // off-screen first, B lands final, only then A parks.
         let desired = vec![("service-b".to_string(), rect(SIDEBAR_W, 1012.0))];

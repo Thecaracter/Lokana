@@ -117,9 +117,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.19-9");
-assert.equal(tauriConf.version, "0.3.19-9");
-assert.ok(cargoToml.includes('version = "0.3.19-9"'));
+assert.equal(pkg.version, "0.3.19-10");
+assert.equal(tauriConf.version, "0.3.19-10");
+assert.ok(cargoToml.includes('version = "0.3.19-10"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -2208,7 +2208,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // fail-fast dialog modal. Tanpa bump versi.
 {
   const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkg.version, "0.3.19-9", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkg.version, "0.3.19-10", "penomoran kecil, tengah tetap 3");
   // 1 Stage marker LOKANA_COM_STAGE + label operasi di
   // Detail teknis timeout, stderr tail tidak dibuang.
   assert.ok(wsRs.includes('"LOKANA_COM_STAGE"')
@@ -2317,7 +2317,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // Tanpa bump versi.
 {
   const pkgJ = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkgJ.version, "0.3.19-9", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkgJ.version, "0.3.19-10", "penomoran kecil, tengah tetap 3");
   // 1 Judul: subjek Excel eksplisit, bukan "Belum muncul" saja.
   assert.ok(html.includes("<strong>Excel belum muncul di dalam Lokana.</strong>"),
     "judul banner Excel belum muncul");
@@ -2383,7 +2383,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 {
   assert.equal(versionNewer("0.3.19-2", "0.3.19-1"), true);
   assert.equal(versionNewer("0.3.19-1", "0.3.19-2"), false);
-  assert.equal(versionNewer("0.3.19", "0.3.19-9"), true);
+  assert.equal(versionNewer("0.3.19", "0.3.19-10"), true);
   assert.equal(versionNewer("0.3.19-1", "0.3.18"), true);
   assert.equal(versionNewer("0.3.18", "0.3.19-1"), false);
   assert.ok(!js.includes("latest-beta") && !build.includes("latest-beta")
@@ -2563,13 +2563,13 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   const lib7 = readFileSync("src-tauri/src/lib.rs", "utf8");
   const glue7 = readFileSync("src-tauri/src/embed_glue.rs", "utf8");
   assert.ok(lib7.includes("const SIDEBAR_W: f64 = 208.0;")
-    && lib7.includes("const TOPBAR_H: f64 = 44.0;")
+    && lib7.includes("const TOPBAR_H: f64 = 80.0;")
     && js7.includes("const SIDEBAR_W_OPEN = 208;")
     && js7.includes("function sidebarW() { return sidebarHidden ? 0 : SIDEBAR_W_OPEN; }")
     && css7.includes("--sidebar-w:208px")
     && glue7.includes("pub const SIDEBAR_W: f64 = 208.0;")
-    && glue7.includes("let lx = if rect.hide_sidebar { 0.0 } else { SIDEBAR_W };"),
-    "geometri sidebar 208/topbar 44 konsisten semua lapisan");
+    && glue7.includes("let base_lx = if rect.hide_sidebar { 0.0 } else { SIDEBAR_W };"),
+    "geometri sidebar 208/chrome 80 konsisten semua lapisan");
   assert.ok(css7.includes("#updateBtn{position:relative")
     && css7.includes("background:#E5484D!important")
     && html7.includes('id="updateDot" class="updateDot"'),
@@ -2692,7 +2692,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "div.style.left = (sidebarW() + mainW)",                               // divider
     "hd.style.left = sidebarW()",                                          // grid
     "paintLoadSegment(el(\"loadBarMain\"), activeId, sidebarW(), mainW,",  // loadbar
-    "let left = sidebarW(), top = 44, width = W - sidebarW()",             // crash paneRect
+    "let left = sidebarW(), top = 80, width = W - sidebarW()",             // crash paneRect
     "const popupLeft = sidebarW() + 24;",                                  // popup loadbar
     "window.innerWidth-sidebarW()-420",                                    // agent clamp
     'invoke("set_sidebar_hidden", { hidden: sidebarHidden })',
@@ -2732,11 +2732,11 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "fn sidebar_hidden_widens_service_pane_to_left_edge()",
   ]) assert.ok(libS.includes(frag), `Rust dinamis: ${frag}`);
   assert.ok(glueS.includes("pub const SIDEBAR_W: f64 = 208.0;")
-    && glueS.includes("let lx = if rect.hide_sidebar { 0.0 } else { SIDEBAR_W };"),
+    && glueS.includes("let base_lx = if rect.hide_sidebar { 0.0 } else { SIDEBAR_W };"),
     "embed glue Excel lx 0/208, ribbon utuh di bawah tab bar");
   // Versi tidak berubah (tugas tanpa rilis/bump).
-  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.19-9"'),
-    "versi 0.3.19-9");
+  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.19-10"'),
+    "versi 0.3.19-10");
   console.log("sidebar sembunyi total tests OK");
 }
 
@@ -2772,4 +2772,30 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     assert.ok(eng.includes(rule), `adblock_engine memuat ${rule}`);
   }
   console.log("adblock YouTube v1.2.0 tests OK");
+}
+
+// v0.3.19-10 prioritas tinggi + tema + pengaturan
+{
+  const html = readFileSync("ui/index.html", "utf8");
+  const css = readFileSync("ui/style.css", "utf8");
+  const lib = readFileSync("src-tauri/src/lib.rs", "utf8");
+  const glue = readFileSync("src-tauri/src/embed_glue.rs", "utf8");
+  for (const m of ["tabStrip","tabList","cmdPalette","cmdInput","waExcelSplitBtn",
+      "themePreview","secShortcut","xlAiTotalBtn","xlAiAnomaliBtn",
+      'value="jepang"','value="auto"','value="hutan"','value="senja"'])
+    assert.ok(html.includes(m), `index.html memuat ${m}`);
+  for (const m of ["renderTabs","openCmd","cmdData","setWaExcelSplit","aiExcelAsk",
+      "renderThemePreview","effectiveTheme","pane_left","klik untuk membuka"])
+    assert.ok(js.includes(m), `main.js memuat ${m}`);
+  for (const m of ['data-theme="jepang"','data-theme="hutan"','data-theme="senja"',
+      'data-theme="light"',"anime/neko.webp","anime/banner.webp","--chrome-top:80px",".svcTab",".cmdPalette"])
+    assert.ok(css.includes(m), `style.css memuat ${m}`);
+  assert.ok(lib.includes("const TOPBAR_H: f64 = 80.0"), "TOPBAR_H 80");
+  assert.ok(lib.includes("set_wa_excel_split"), "command split WA+Excel");
+  assert.ok(glue.includes("pane_left"), "embed pane_left");
+  for (const f of ["banner","neko","programmer","fox","cat"]) {
+    const buf = readFileSync(`ui/anime/${f}.webp`);
+    assert.ok(buf.length > 1000 && buf.length < 90000, `aset anime ${f} ringan`);
+  }
+  console.log("v0.3.19-10 prioritas+tema tests OK");
 }

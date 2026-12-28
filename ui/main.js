@@ -269,12 +269,20 @@ applyIconSize();
 // Tema tampilan (v0.18.1): Obsidian Na (bawaan, opak) atau Glass
 // (chrome blur, CSS saja). Nilai liar dari impor/config lama
 // jatuh ke obsidian, jadi tampilan lama tidak pernah rusak.
+const THEMES = ["obsidian", "light", "auto", "jepang", "hutan", "senja", "glass"];
 let theme = localStorage.getItem("lokana.theme") || "obsidian";
-if (!["glass", "light"].includes(theme)) theme = "obsidian";
+if (!THEMES.includes(theme)) theme = "obsidian";
+function effectiveTheme() {
+  if (theme !== "auto") return theme;
+  const h = new Date().getHours();
+  return (h >= 6 && h < 19) ? "light" : "obsidian";
+}
 function applyTheme() {
-  document.documentElement.setAttribute("data-theme", theme);
+  document.documentElement.setAttribute("data-theme", effectiveTheme());
+  document.documentElement.setAttribute("data-theme-pref", theme);
 }
 applyTheme();
+setInterval(() => { if (theme === "auto") applyTheme(); }, 60000);
 let batik = localStorage.getItem("lokana.batik") === "mati" ? "mati" : "halus";
 function applyBatik() {
   document.documentElement.setAttribute("data-batik", batik);
@@ -986,10 +994,10 @@ function layoutSplitChrome() {
   const hd = el("gridDividerH");
   hd.hidden = !grid;
   const contentW = Math.max(0, window.innerWidth - sidebarW() - drawerWidthPx());
-  const contentH = Math.max(0, window.innerHeight - 44);
+  const contentH = Math.max(0, window.innerHeight - 80);
   const topH = gridTopH(contentH, gridRatioY);
   if (grid) {
-    hd.style.left = sidebarW() + "px"; hd.style.width = contentW + "px"; hd.style.top = (44 + topH) + "px";
+    hd.style.left = sidebarW() + "px"; hd.style.width = contentW + "px"; hd.style.top = (80 + topH) + "px";
     const rightW = Math.max(0, contentW - mainW - SPLIT_DIVIDER_W);
     for (const slot of [2, 3]) {
       const b = el("paneBar" + slot);
@@ -2078,6 +2086,7 @@ function render() {
     nav.appendChild(b);
   }
   popId = null;
+  if (typeof renderTabs === "function") renderTabs();
   // Restore the scroll position saved above, before the pill
   // measures the active tile (its rect depends on the scroll).
   nav.scrollTop = savedScrollTop;
@@ -3585,9 +3594,9 @@ el("iconSizeSel").addEventListener("input", () => {
   render();
 });
 el("themeSel").addEventListener("change", () => {
-  theme = ["glass", "light"].includes(el("themeSel").value) ? el("themeSel").value : "obsidian";
+  theme = THEMES.includes(el("themeSel").value) ? el("themeSel").value : "obsidian";
   localStorage.setItem("lokana.theme", theme); scheduleConfigSave();
-  applyTheme();
+  applyTheme(); renderThemePreview();
 });
 el("batikSel").addEventListener("change", () => {
   batik = el("batikSel").value === "mati" ? "mati" : "halus";
@@ -5164,6 +5173,15 @@ window.__TAURI__.event.listen("notif-added", (e) => {
     renderInbox();
   }
   renderInboxBadge(true);
+  // Pesan masuk walau lagi di Excel/layanan lain: toast bisa
+  // diklik lompat ke chat-nya. Tidak auto-reply, tidak blast.
+  const svc = services.find(x => x.id === n.service_id);
+  if (svc && !disabled.has(svc.id) && (excelMainOpen || activeId !== svc.id) && !muteOnNow()) {
+    showToast(svc.name + ": " + (n.title || "Pesan baru") + " — klik untuk membuka");
+    const t = el("toast");
+    t.classList.add("clickable");
+    t.onclick = () => { t.classList.remove("clickable"); t.onclick = null; switchTo(svc); };
+  }
 });
 
 // A pointerdown on a service page while the drawer strip is
@@ -5421,12 +5439,12 @@ function paintCrashPanel() {
   // its width, and in split mode both panes share what the
   // drawer leaves (v0.19.0) at splitRatio with a 6px divider.
   const W = window.innerWidth, H = window.innerHeight;
-  let left = sidebarW(), top = 44, width = W - sidebarW(), height = H - 44;
+  let left = sidebarW(), top = 80, width = W - sidebarW(), height = H - 80;
   if (splitOn && splitGateOk) {
     const avail = width - drawerWidthPx() - 6;
     let mainW = avail * splitRatio;
     mainW = Math.max(400, Math.min(avail - 400, mainW));
-    if (role === "companion") { left = sidebarW() + mainW + 6; width = avail - mainW; top = 44 + 32; height = H - 44 - 32; }
+    if (role === "companion") { left = sidebarW() + mainW + 6; width = avail - mainW; top = 80 + 32; height = H - 80 - 32; }
     else width = mainW;
   } else {
     width -= drawerWidthPx();
@@ -6071,7 +6089,7 @@ el("gridDividerH").addEventListener("pointermove", async (e) => {
   // Denominator excludes the divider itself, matching
   // grid_rects/gridTopH: topH = (contentH - divider) * ratioY,
   // so the divider tracks the pointer instead of lagging it.
-  gridRatioY = Math.min(0.95, Math.max(0.05, (e.clientY - 44) / Math.max(1, window.innerHeight - 44 - SPLIT_DIVIDER_W)));
+  gridRatioY = Math.min(0.95, Math.max(0.05, (e.clientY - 80) / Math.max(1, window.innerHeight - 80 - SPLIT_DIVIDER_W)));
   layoutSplitChrome();
 });
 el("gridDividerH").addEventListener("pointerup", async () => {
@@ -7443,7 +7461,7 @@ function validateImport(snap) {
       }
     }
     if (snap.data["lokana.theme"] !== undefined) {
-    if (!["obsidian", "glass", "light"].includes(snap.data["lokana.theme"])) delete snap.data["lokana.theme"];
+    if (!THEMES.includes(snap.data["lokana.theme"])) delete snap.data["lokana.theme"];
   }
   // S5 (v0.17.2): lock settings never ride an import — the
   // user's own lock stays exactly as it is. Overwrite with
@@ -10140,7 +10158,8 @@ function xlEmbedRect() {
   }
   if (drawer_w > 0) w = Math.max(320, window.innerWidth - drawer_w - panel.left);
   return { x: panel.left, y: panel.top + tab_h, w, h, scale: window.devicePixelRatio || 1, vw: window.innerWidth, vh: window.innerHeight,
-    drawer_w, hide_sidebar: sidebarHidden || document.body.classList.contains("xlHideSidebar"),
+    drawer_w, pane_left: document.body.classList.contains("waExcelSplit") ? panel.left : 0,
+    hide_sidebar: sidebarHidden || document.body.classList.contains("xlHideSidebar"),
     hide_header: document.body.classList.contains("xlHideHeader"), tab_h };
 }
 function xlEmbedModalOpen() {
@@ -10169,7 +10188,7 @@ let xlEmbedHiddenSent = false;
 function xlEmbedRectChanged(a, b) {
   if (!a || !b) return true;
   if (a.hide_sidebar !== b.hide_sidebar || a.hide_header !== b.hide_header) return true;
-  return ["x", "y", "w", "h", "vw", "vh", "drawer_w", "tab_h"].some(k => Math.abs((a[k] || 0) - (b[k] || 0)) > 1)
+  return ["x", "y", "w", "h", "vw", "vh", "drawer_w", "tab_h", "pane_left"].some(k => Math.abs((a[k] || 0) - (b[k] || 0)) > 1)
     || Math.abs((a.scale || 1) - (b.scale || 1)) > 0.001;
 }
 function xlEmbedEnqueue(job) {
@@ -10730,3 +10749,160 @@ try {
   handle.addEventListener("keydown",e=>{ if(e.key==="ArrowLeft"){applyW(agentPanelW+16,true);e.preventDefault();}
     if(e.key==="ArrowRight"){applyW(agentPanelW-16,true);e.preventDefault();} });
 })();
+
+// ===== v0.3.19-10: tab layanan, Ctrl+K, split WA+Excel, tema =====
+function renderTabs() {
+  const box = el("tabList"); if (!box) return;
+  const sig = services.map(s => s.id + s.name + (unread.get(s.id) || 0)).join(";")
+    + "|" + activeId + "|" + excelMainOpen + "|" + [...disabled].join(",");
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  box.innerHTML = "";
+  for (const s of services) {
+    if (disabled.has(s.id)) continue;
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "svcTab" + (!excelMainOpen && s.id === activeId ? " active" : "");
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-selected", (!excelMainOpen && s.id === activeId) ? "true" : "false");
+    b.title = s.name;
+    const nm = document.createElement("span"); nm.textContent = s.name; b.appendChild(nm);
+    const n = unread.get(s.id);
+    if (n && !muteOnNow()) {
+      const bd = document.createElement("span"); bd.className = "tabBadge";
+      bd.textContent = n > 99 ? "99+" : String(n); b.appendChild(bd);
+    }
+    b.addEventListener("click", () => switchTo(s));
+    box.appendChild(b);
+  }
+  const xb = document.createElement("button");
+  xb.type = "button"; xb.className = "svcTab" + (excelMainOpen ? " active" : "");
+  xb.setAttribute("role", "tab"); xb.setAttribute("aria-selected", excelMainOpen ? "true" : "false");
+  xb.title = "Excel";
+  const xn = document.createElement("span"); xn.textContent = "Excel"; xb.appendChild(xn);
+  xb.addEventListener("click", () => showExcelMain());
+  box.appendChild(xb);
+}
+// Split WA + Excel berdampingan
+let waExcelSplit = false;
+async function setWaExcelSplit(on) {
+  waExcelSplit = !!on;
+  document.body.classList.toggle("waExcelSplit", waExcelSplit);
+  el("waExcelSplitBtn").setAttribute("aria-pressed", waExcelSplit ? "true" : "false");
+  try { await invoke("set_wa_excel_split", { on: waExcelSplit }); } catch {}
+  if (waExcelSplit) {
+    if (splitOn) await exitSplit();
+    const wa = services.find(s => /whatsapp/i.test(s.name) || /whatsapp/i.test(s.url || ""));
+    if (wa && activeId !== wa.id) await switchTo(wa);
+    await showExcelMain();
+    // showExcelMain memarkir layanan; buka lagi WA separuh kiri.
+    try { await invoke("set_services_parked", { parked: false }); } catch {}
+    try { await invoke("set_wa_excel_split", { on: true }); } catch {}
+  }
+  if (typeof xlEmbedSync === "function") xlEmbedSync(true);
+  renderTabs();
+}
+el("waExcelSplitBtn").addEventListener("click", () => setWaExcelSplit(!waExcelSplit));
+// Pencarian global Ctrl+K: layanan, file Excel, chat (notifikasi), perintah
+let cmdSel = 0, cmdItems = [];
+function cmdData(q) {
+  q = (q || "").trim().toLowerCase();
+  const out = [];
+  for (const s of services) if (!disabled.has(s.id))
+    out.push({ label: s.name, kind: "Layanan", run: () => switchTo(s) });
+  out.push({ label: "Excel", kind: "Layanan", run: () => showExcelMain() });
+  for (const t of (xlTabsState.tabs || []))
+    out.push({ label: t.name || t.path || "Workbook", kind: "File Excel terbuka", run: () => showExcelMain() });
+  for (const f of (xlState.files || []))
+    if (f.supported) out.push({ label: f.name || f.rel, kind: "File Excel", run: async () => { await showExcelMain(); xlOpenFile(xlState.wsId, f.rel, null); } });
+  const seenChat = new Set();
+  for (const n of inboxItems) {
+    const key = n.service_id + "|" + n.title;
+    if (seenChat.has(key)) continue; seenChat.add(key);
+    const s = services.find(x => x.id === n.service_id);
+    if (s) out.push({ label: n.title || s.name, kind: "Chat · " + s.name, run: () => switchTo(s) });
+  }
+  out.push({ label: "WA + Excel berdampingan", kind: "Perintah", run: () => setWaExcelSplit(!waExcelSplit) });
+  out.push({ label: "Sembunyikan / tampilkan sidebar", kind: "Perintah", run: () => toggleSidebar() });
+  out.push({ label: "Tanya AI tentang Excel aktif", kind: "Perintah", run: () => aiExcelAsk("Analisis file Excel yang sedang terbuka dan beri ringkasan.") });
+  out.push({ label: "Pengaturan", kind: "Perintah", run: () => openSettings() });
+  const scored = out.map(x => ({ x, i: (x.label + " " + x.kind).toLowerCase().indexOf(q) }))
+    .filter(o => !q || o.i >= 0).sort((a, b) => a.i - b.i).slice(0, 30);
+  return scored.map(o => o.x);
+}
+function renderCmd() {
+  cmdItems = cmdData(el("cmdInput").value);
+  cmdSel = Math.min(cmdSel, Math.max(0, cmdItems.length - 1));
+  const box = el("cmdResults"); box.innerHTML = "";
+  cmdItems.forEach((it, i) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "cmdItem" + (i === cmdSel ? " sel" : "");
+    b.setAttribute("role", "option");
+    const t = document.createElement("span"); t.textContent = it.label;
+    const k = document.createElement("small"); k.textContent = it.kind;
+    b.append(t, k);
+    b.addEventListener("click", () => runCmd(i));
+    box.appendChild(b);
+  });
+  if (!cmdItems.length) box.innerHTML = '<div class="cmdItem">Tidak ditemukan</div>';
+}
+async function openCmd() {
+  el("cmdPalette").hidden = false;
+  try { await invoke("set_services_parked", { parked: true }); } catch {}
+  if (excelMainOpen && typeof xlEmbedHideNow === "function") xlEmbedHideNow();
+  el("cmdInput").value = ""; cmdSel = 0; renderCmd();
+  el("cmdInput").focus();
+}
+async function closeCmd() {
+  el("cmdPalette").hidden = true;
+  if (!appLocked && !excelMainOpen) { try { await invoke("set_services_parked", { parked: false }); } catch {} }
+  if (excelMainOpen && typeof xlEmbedSync === "function") xlEmbedSync(true);
+}
+async function runCmd(i) {
+  const it = cmdItems[i]; if (!it) return;
+  await closeCmd(); await it.run();
+}
+el("tabSearchBtn").addEventListener("click", openCmd);
+el("cmdInput").addEventListener("input", () => { cmdSel = 0; renderCmd(); });
+el("cmdPalette").addEventListener("click", (e) => { if (e.target === el("cmdPalette")) closeCmd(); });
+el("cmdInput").addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown") { e.preventDefault(); cmdSel = Math.min(cmdSel + 1, cmdItems.length - 1); renderCmd(); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); cmdSel = Math.max(cmdSel - 1, 0); renderCmd(); }
+  else if (e.key === "Enter") { e.preventDefault(); runCmd(cmdSel); }
+  else if (e.key === "Escape") { e.preventDefault(); closeCmd(); }
+});
+document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === "k" || e.key === "K")) {
+    e.preventDefault();
+    if (el("cmdPalette").hidden) openCmd(); else closeCmd();
+  }
+});
+// AI baca Excel aktif: baca dulu, ubah hanya dengan izin
+// (preview diff + backup + audit + STOP sudah di tool AI).
+async function aiExcelAsk(prompt) {
+  await openAgentDrawer();
+  el("agentInput").value = prompt + " Baca dulu saja; kalau perlu mengubah sel, minta izin saya dulu dan tampilkan preview perubahannya.";
+  el("agentInput").focus();
+}
+el("xlAiTotalBtn")?.addEventListener("click", () => aiExcelAsk("Hitung total kolom yang sedang aktif di Excel ini dan jelaskan dari sel mana saja."));
+el("xlAiAnomaliBtn")?.addEventListener("click", () => aiExcelAsk("Cari data yang aneh atau tidak konsisten di sheet Excel yang sedang terbuka."));
+// Preview tema di Pengaturan (klik = langsung terapkan + tersimpan)
+const THEME_LABELS = { obsidian: "Gelap", light: "Terang", auto: "Otomatis", jepang: "Jepang anime", hutan: "Hutan", senja: "Senja", glass: "Glass" };
+function renderThemePreview() {
+  const box = el("themePreview"); if (!box) return;
+  box.innerHTML = "";
+  for (const t of THEMES) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "themeCard" + (t === theme ? " sel" : "");
+    b.setAttribute("aria-pressed", t === theme ? "true" : "false");
+    const sw = document.createElement("div"); sw.className = "themeSwatch " + t;
+    const lb = document.createElement("div"); lb.textContent = THEME_LABELS[t];
+    b.append(sw, lb);
+    b.addEventListener("click", () => {
+      theme = t; localStorage.setItem("lokana.theme", theme); scheduleConfigSave();
+      el("themeSel").value = theme; applyTheme(); renderThemePreview();
+    });
+    box.appendChild(b);
+  }
+}
+renderThemePreview();
+renderTabs();

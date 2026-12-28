@@ -139,6 +139,18 @@
       <span id="appVersion" class="appVersion"></span>
     </div>
   </header>
+  <nav id="tabStrip" aria-label="Tab layanan">
+    <div id="tabList" role="tablist" aria-label="Layanan terbuka"></div>
+    <button id="tabSearchBtn" type="button" title="Cari layanan, file, chat (Ctrl+K)"><svg class="msIcon" aria-hidden="true"><use href="#ms-search"/></svg><span>Cari</span><kbd>Ctrl+K</kbd></button>
+    <button id="waExcelSplitBtn" type="button" aria-pressed="false" title="WhatsApp dan Excel berdampingan"><svg class="msIcon" aria-hidden="true"><use href="#ms-vertical_split"/></svg><span>WA + Excel</span></button>
+  </nav>
+  <div id="cmdPalette" class="cmdPalette" role="dialog" aria-modal="true" aria-label="Pencarian global" hidden>
+    <div class="cmdBox">
+      <input id="cmdInput" type="text" autocomplete="off" placeholder="Cari layanan, file Excel, chat, atau perintah…" aria-label="Pencarian global"/>
+      <div id="cmdResults" role="listbox" aria-label="Hasil pencarian"></div>
+      <div class="cmdFoot">↑↓ pilih · Enter buka · Esc tutup</div>
+    </div>
+  </div>
   <div id="loadBarMain" class="loadBar" aria-hidden="true" hidden><div class="loadBarFill"></div></div>
   <div id="linkBar" hidden>
     <span id="linkUrlText"></span>
@@ -294,6 +306,7 @@
         <button type="button" class="setNavItem" role="tab" id="setTab-keamanan" data-section="keamanan" aria-controls="secKeamanan" aria-selected="false" tabindex="-1"><svg class="msIcon" aria-hidden="true"><use href="#ms-lock"/></svg>Keamanan</button>
         <button type="button" class="setNavItem" role="tab" id="setTab-tampilan" data-section="tampilan" aria-controls="secTampilan" aria-selected="false" tabindex="-1"><svg class="msIcon" aria-hidden="true"><use href="#ms-monitor"/></svg>Tampilan</button>
         <button type="button" class="setNavItem" role="tab" id="setTab-adblock" data-section="adblock" aria-controls="secAdblock" aria-selected="false" tabindex="-1"><svg class="msIcon" aria-hidden="true"><use href="#ms-shield"/></svg>Adblock</button>
+        <button type="button" class="setNavItem" role="tab" id="setTab-shortcut" data-section="shortcut" aria-controls="secShortcut" aria-selected="false" tabindex="-1"><svg class="msIcon" aria-hidden="true"><use href="#ms-menu"/></svg>Shortcut</button>
         <button type="button" class="setNavItem" role="tab" id="setTab-data" data-section="data" aria-controls="secData" aria-selected="false" tabindex="-1"><svg class="msIcon" aria-hidden="true"><use href="#ms-info"/></svg>Data &amp; Tentang</button>
         <button type="button" class="setNavItem" role="tab" id="setTab-agent" data-section="agent" aria-controls="secAgent" aria-selected="false" tabindex="-1"><svg class="msIcon" aria-hidden="true"><use href="#ms-smart_toy"/></svg>Agent</button>
       </div>
@@ -461,9 +474,13 @@
               </label>
               <label class="mgSetItem"><span>Tema</span>
                 <select id="themeSel" aria-label="Tema tampilan">
-                  <option value="obsidian">Lokana Dark</option>
+                  <option value="obsidian">Gelap (Lokana Dark)</option>
+                  <option value="light">Terang</option>
+                  <option value="auto">Otomatis ikut jam</option>
+                  <option value="jepang">Jepang — anime sakura</option>
+                  <option value="hutan">Hutan</option>
+                  <option value="senja">Senja</option>
                   <option value="glass">Glass</option>
-                  <option value="light">Lokana Light</option>
                 </select>
               </label>
               <label class="mgSetItem"><span>Batik Kawung</span>
@@ -473,7 +490,8 @@
                 </select>
               </label>
             </div>
-            <p class="setHelp">Motif Kawung Jawa hanya aksen samar di welcome dan layar kunci, tidak memenuhi background.</p>
+            <div id="themePreview" class="themePreview" aria-label="Preview tema"></div>
+            <p class="setHelp">Tema hanya mengubah tampilan Lokana, isi WhatsApp/Excel/Muse tidak berubah. Otomatis: terang 06.00–18.59, gelap malam hari. Motif Kawung Jawa hanya aksen samar di welcome dan layar kunci.</p>
             </div>
           </div>
         </section>
@@ -491,6 +509,17 @@
             </div>
             </div>
           </div>
+        </section>
+        <section id="secShortcut" class="setSection" data-section="shortcut" role="tabpanel" aria-labelledby="setTab-shortcut" hidden>
+          <h3>Shortcut</h3>
+          <div class="setScroll"><div class="setCard">
+            <div class="setRow"><span>Cari layanan, file, chat</span><kbd>Ctrl+K</kbd></div>
+            <div class="setRow"><span>Sembunyikan / tampilkan sidebar</span><kbd>Ctrl+B</kbd></div>
+            <div class="setRow"><span>Pindah layanan</span><kbd>Ctrl+1…9</kbd></div>
+            <div class="setRow"><span>Pengaturan</span><kbd>Ctrl+,</kbd></div>
+            <div class="setRow"><span>Tutup panel / popup</span><kbd>Esc</kbd></div>
+            <p class="setHelp">Shortcut hanya bekerja saat fokus di tampilan Lokana, tidak mencuri tombol di Excel atau WhatsApp.</p>
+          </div></div>
         </section>
         <section id="secData" class="setSection" data-section="data" role="tabpanel" aria-labelledby="setTab-data" hidden>
           <h3>Data &amp; Tentang</h3>
@@ -690,7 +719,7 @@
       <p class="copilotHint">MCP baca + draft bebas token. Tool tulis wajib izin eksplisit Anda per panggilan di dialog consent; tanpa izin/timeout tidak dieksekusi. Chat tidak pernah auto-send.</p><div id="mcpConsentBox" class="mcpConsentBox" hidden></div>
     </section></details>
     <div id="agentList" class="drawerList agentChatList"></div>
-    <div class="museQuickRow"><button id="xlMuseAnalyzeBtn" type="button" class="museChip">Analisis file Excel ini</button></div>
+    <div class="museQuickRow"><button id="xlMuseAnalyzeBtn" type="button" class="museChip">Analisis file Excel ini</button><button id="xlAiTotalBtn" type="button" class="museChip">Total kolom aktif</button><button id="xlAiAnomaliBtn" type="button" class="museChip">Cari data aneh</button></div>
     <div id="agentAttachPill" class="agentAttachPill" hidden>
       <span id="agentAttachName"></span>
       <button id="agentAttachClear" type="button" title="Hapus lampiran" aria-label="Hapus lampiran"><svg class="msIcon msIconSm" aria-hidden="true"><use href="#ms-close"/></svg></button>
