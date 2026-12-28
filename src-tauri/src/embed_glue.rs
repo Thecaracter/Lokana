@@ -4057,10 +4057,10 @@ mod tests {
 
     #[test]
     fn narrow_window_no_floor_overlap() {
-        // vw 700, drawer 380: remaining pane 244 logical, not the
+        // vw 700, sidebar 208, drawer 380: remaining pane 112 logical, not the
         // old 200px floor forcing overlap at even narrower sizes.
         let t = pane_target(&rect(700.0, 600.0, 380.0), 0, 0, 700, 600);
-        assert_eq!(t.w, 244);
+        assert_eq!(t.w, 112);
         let t = pane_target(&rect(560.0, 600.0, 380.0), 0, 0, 560, 600);
         assert_eq!(t.x + t.w, 180, "flush with panel edge, no overlap");
     }
