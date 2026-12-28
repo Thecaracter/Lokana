@@ -2748,7 +2748,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // dengan file skrip, kalau tidak update unduhan ditolak.
 {
   const { createHash } = await import("node:crypto");
-  const yt = readFileSync("adblock/youtube.js", "utf8");
+  const yt = readFileSync("adblock/youtube.js", "utf8").replace(/\r\n/g, "\n");
   const man = JSON.parse(readFileSync("adblock/manifest.json", "utf8"));
   const sha = createHash("sha256").update(yt).digest("hex");
   assert.ok(js.includes(`ADBLOCK_EXPECTED_SHA256 = "${sha}"`),
