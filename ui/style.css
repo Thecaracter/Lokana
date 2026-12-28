@@ -2730,3 +2730,6 @@ body.waExcelSplit.drawerOccupied .excelMain{left:calc(var(--sidebar-w) + (100vw 
 :root[data-theme="batik"] #sidebar{background:linear-gradient(180deg,color-mix(in srgb,var(--chrome) 60%,transparent),color-mix(in srgb,var(--chrome) 80%,transparent)),url("themes/batik.webp") bottom center/cover no-repeat!important}
 :root[data-theme="batik"] #welcome,:root[data-theme="batik"] #lockScreen{background:linear-gradient(color-mix(in srgb,var(--bg) 66%,transparent),color-mix(in srgb,var(--bg) 82%,transparent)),url("themes/batik.webp") center/cover no-repeat!important}
 .themeSwatch.batik{background:url("themes/batik.webp") center/cover no-repeat}
+
+.tabClose{margin-left:6px;padding:0 4px;border-radius:6px;opacity:.55;font-size:14px;line-height:1}
+.tabClose:hover{opacity:1;background:var(--accent-dim)}

@@ -2815,3 +2815,12 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   }
   console.log("v0.3.19-12 delapan tema tests OK");
 }
+
+// v0.3.19-12 tutup tab YouTube berhenti total
+{
+  assert.ok(js.includes("closeTabService") && js.includes("closedTabs"), "tutup tab ada");
+  assert.ok(js.includes('invoke("close_webview"'), "tutup tab hancurkan webview");
+  const lib = readFileSync("src-tauri/src/lib.rs", "utf8");
+  assert.ok(lib.includes("m.pause()"), "media di-pause sebelum destroy");
+  console.log("v0.3.19-12 tutup tab berhenti tests OK");
+}

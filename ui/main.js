@@ -2299,6 +2299,7 @@ function scrollActiveTileIntoView() {
 }
 
 async function switchTo(s) {
+  closedTabs.delete(s.id);
   const mySwitch = ++switchSeq;
   if (disabled.has(s.id)) return;
   if (linkPopupOpen) await closeLinkPopup();
@@ -10751,15 +10752,29 @@ try {
 })();
 
 // ===== v0.3.19-10: tab layanan, Ctrl+K, split WA+Excel, tema =====
+// Tutup tab (x) = berhenti total: webview dihancurkan, media
+// pause, tidak ada audio latar. Pindah layanan biasa tetap
+// jalan di latar. Buka lagi dari sidebar/tab memunculkan lagi.
+const closedTabs = new Set();
+async function closeTabService(s) {
+  closedTabs.add(s.id);
+  try { await invoke("close_webview", { id: s.id }); } catch {}
+  if (activeId === s.id) {
+    activeId = null;
+    el("activeName").textContent = "Lokana";
+    el("welcome").style.display = "";
+  }
+  renderTabs(); render();
+}
 function renderTabs() {
   const box = el("tabList"); if (!box) return;
   const sig = services.map(s => s.id + s.name + (unread.get(s.id) || 0)).join(";")
-    + "|" + activeId + "|" + excelMainOpen + "|" + [...disabled].join(",");
+    + "|" + activeId + "|" + excelMainOpen + "|" + [...disabled].join(",") + "|" + [...closedTabs].join(",");
   if (box.dataset.sig === sig) return;
   box.dataset.sig = sig;
   box.innerHTML = "";
   for (const s of services) {
-    if (disabled.has(s.id)) continue;
+    if (disabled.has(s.id) || closedTabs.has(s.id)) continue;
     const b = document.createElement("button");
     b.type = "button"; b.className = "svcTab" + (!excelMainOpen && s.id === activeId ? " active" : "");
     b.setAttribute("role", "tab");
@@ -10771,6 +10786,11 @@ function renderTabs() {
       const bd = document.createElement("span"); bd.className = "tabBadge";
       bd.textContent = n > 99 ? "99+" : String(n); b.appendChild(bd);
     }
+    const x = document.createElement("span"); x.className = "tabClose";
+    x.textContent = "\u00d7"; x.title = "Tutup " + s.name + " (berhenti total)";
+    x.setAttribute("aria-label", "Tutup " + s.name);
+    x.addEventListener("click", (e) => { e.stopPropagation(); closeTabService(s); });
+    b.appendChild(x);
     b.addEventListener("click", () => switchTo(s));
     box.appendChild(b);
   }

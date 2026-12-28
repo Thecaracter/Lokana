@@ -5222,6 +5222,9 @@ async fn close_service(app: tauri::AppHandle, state: State<'_, AppState>, id: St
 fn destroy_webview(app: &tauri::AppHandle, state: &AppState, id: &str) {
     let label = label_for(id);
     if let Some(wv) = app.get_webview(&label) {
+        // Tutup = berhenti total: pause semua media dulu agar
+        // tidak ada audio latar (YouTube), baru hancurkan.
+        let _ = wv.eval("document.querySelectorAll('video,audio').forEach(m=>{try{m.pause();m.removeAttribute('src');m.load()}catch(e){}})");
         let _ = wv.close();
     }
     let _ = app.emit_to(UI_LABEL, "unread-changed", (id.to_string(), 0usize));
