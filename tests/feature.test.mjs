@@ -117,9 +117,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.19-13");
-assert.equal(tauriConf.version, "0.3.19-13");
-assert.ok(cargoToml.includes('version = "0.3.19-13"'));
+assert.equal(pkg.version, "0.3.19-14");
+assert.equal(tauriConf.version, "0.3.19-14");
+assert.ok(cargoToml.includes('version = "0.3.19-14"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -2208,7 +2208,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // fail-fast dialog modal. Tanpa bump versi.
 {
   const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkg.version, "0.3.19-13", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkg.version, "0.3.19-14", "penomoran kecil, tengah tetap 3");
   // 1 Stage marker LOKANA_COM_STAGE + label operasi di
   // Detail teknis timeout, stderr tail tidak dibuang.
   assert.ok(wsRs.includes('"LOKANA_COM_STAGE"')
@@ -2317,7 +2317,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // Tanpa bump versi.
 {
   const pkgJ = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkgJ.version, "0.3.19-13", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkgJ.version, "0.3.19-14", "penomoran kecil, tengah tetap 3");
   // 1 Judul: subjek Excel eksplisit, bukan "Belum muncul" saja.
   assert.ok(html.includes("<strong>Excel belum muncul di dalam Lokana.</strong>"),
     "judul banner Excel belum muncul");
@@ -2735,8 +2735,8 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && glueS.includes("let base_lx = if rect.hide_sidebar { 0.0 } else { SIDEBAR_W };"),
     "embed glue Excel lx 0/208, ribbon utuh di bawah tab bar");
   // Versi tidak berubah (tugas tanpa rilis/bump).
-  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.19-13"'),
-    "versi 0.3.19-13");
+  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.19-14"'),
+    "versi 0.3.19-14");
   console.log("sidebar sembunyi total tests OK");
 }
 
@@ -2834,4 +2834,11 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     assert.ok(js.includes(m), `reusable helper ${m}`);
   assert.ok(js.indexOf('invoke("set_sidebar_hidden"') < js.indexOf("applySidebarChrome();", js.indexOf('invoke("set_sidebar_hidden"')), "sidebar geometri dulu");
   console.log("v0.3.19-13 excel/smooth/ram tests OK");
+}
+
+// v0.3.19-14 P0 split/Ctrl+K tidak menyembunyikan Excel
+{
+  assert.ok(!js.includes("xlEmbedSync(true)"), "tidak ada forceHide salah");
+  assert.ok(js.includes('el("cmdPalette")'), "cmdPalette modal Excel");
+  console.log("v0.3.19-14 split/ctrlk excel tests OK");
 }

@@ -10191,7 +10191,8 @@ function xlEmbedRect() {
 function xlEmbedModalOpen() {
   return [...document.querySelectorAll(".picker")].some(n => !n.hidden)
     || !el("scrim").hidden
-    || !(el("xlFilePopup")?.hidden ?? true);
+    || !(el("xlFilePopup")?.hidden ?? true)
+    || !(el("cmdPalette")?.hidden ?? true);
 }
 // Iterasi 2 B1/B2: ONE serialized queue for hide + resize.
 // xlEmbedHideNow used to invoke the backend directly, outside
@@ -10843,7 +10844,7 @@ async function setWaExcelSplit(on) {
     try { await invoke("set_services_parked", { parked: false }); } catch {}
     try { await invoke("set_wa_excel_split", { on: true }); } catch {}
   }
-  if (typeof xlEmbedSync === "function") xlEmbedSync(true);
+  if (typeof xlEmbedSync === "function") xlEmbedSync(false);
   renderTabs();
 }
 el("waExcelSplitBtn").addEventListener("click", () => setWaExcelSplit(!waExcelSplit));
@@ -10900,7 +10901,7 @@ async function openCmd() {
 async function closeCmd() {
   el("cmdPalette").hidden = true;
   if (!appLocked && !excelMainOpen) { try { await invoke("set_services_parked", { parked: false }); } catch {} }
-  if (excelMainOpen && typeof xlEmbedSync === "function") xlEmbedSync(true);
+  if (excelMainOpen && typeof xlEmbedSync === "function") xlEmbedSync(false);
 }
 async function runCmd(i) {
   const it = cmdItems[i]; if (!it) return;
