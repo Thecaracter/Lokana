@@ -1065,7 +1065,8 @@ fn embed_glue_harness_windows() {
 
     // B3 min-track clamp 480x320, target smaller: defined
     // behaviour = clamped size, diag TIDAK BISA FIT, no churn.
-    move_owner(owner, 60, 40, 900, 700);
+    // Sidebar 208: owner 1200 drawer 640 -> pane 352 (<480).
+    move_owner(owner, 60, 40, 1200, 700);
     unsafe {
         let _ = PostMessageW(
             Some(embed_win::hwnd(dummy)),
