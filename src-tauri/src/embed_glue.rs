@@ -202,7 +202,7 @@ pub struct PaneTarget {
     pub sy: f64,
 }
 
-/// Pure rect math: logical WA service pane (sidebar 76, topbar 44,
+/// Pure rect math: logical WA service pane (sidebar 208, topbar 44,
 /// minus the occupied drawer strip) mapped to physical pixels by
 /// owner-client / CSS-viewport scale, edges rounded so the pane
 /// ends flush with the client right/bottom edge.
@@ -224,7 +224,7 @@ pub fn pane_target(
     } else {
         fallback
     };
-    let lx = if rect.hide_sidebar { 0.0 } else { 76.0 };
+    let lx = if rect.hide_sidebar { 0.0 } else { 208.0 };
     // Tab bar workbook Lokana duduk di antara topbar Lokana
     // dan jendela Excel: pane Excel digeser turun sebesar
     // tab_h (clamp 0..=80 supaya rect rusak tidak menelan
@@ -3993,9 +3993,9 @@ mod tests {
 
     fn rect(vw: f64, vh: f64, drawer_w: f64) -> EmbedRect {
         EmbedRect {
-            x: 76.0,
+            x: 208.0,
             y: 44.0,
-            w: vw - 76.0 - drawer_w,
+            w: vw - 208.0 - drawer_w,
             h: vh - 44.0,
             scale: 1.0,
             vw,
@@ -4022,7 +4022,7 @@ mod tests {
             );
             assert_eq!(t.x + t.w, 100 + cw, "right edge scale {scale}");
             assert_eq!(t.y + t.h, 50 + ch, "bottom edge scale {scale}");
-            assert_eq!(t.x, 100 + (76.0 * scale).round() as i32);
+            assert_eq!(t.x, 100 + (208.0 * scale).round() as i32);
             assert_eq!(t.y, 50 + (44.0 * scale).round() as i32);
         }
     }

@@ -2177,3 +2177,312 @@ body.showNames .svcImg,.svcImg{width:min(var(--svc-sm),26px);
 :root[data-theme="light"] .svc.active,
 :root[data-theme="light"] .svc[aria-pressed="true"]{
   background:linear-gradient(150deg,rgba(168,90,48,.95),rgba(154,78,36,.95))!important}
+
+/* ============================================================
+   Redesign v0.3.19-7 — chrome gelap hangat menyatu konten.
+   Design read: ruang kerja admin desktop premium tenang;
+   satu aksen oranye terbakar hanya untuk aktif/fokus/titik
+   update; glass hanya chrome, bukan semua permukaan.
+   Sidebar daftar berlabel 208px (nama penuh, ikon chip 28px
+   optik sama), topbar 44px tetap. Geometri: --sidebar-w
+   208px = SIDEBAR_W Rust = SIDEBAR_W JS. Kontras teks
+   utama 15,9:1, muted 8,2:1, faint 5,6:1 di #171310.
+   ============================================================ */
+:root,:root[data-theme="glass"],:root[data-theme="light"],
+:root[data-theme="obsidian"]{
+  color-scheme:dark;
+  --sidebar-w:208px;
+  --bg:#14110E; --chrome:#171310; --panel:#1D1915;
+  --raised:#26201A; --hover:#2E2720; --pressed:#211B16;
+  --border:rgba(237,230,218,.09);
+  --border-strong:rgba(237,230,218,.17);
+  --border-dash:rgba(237,230,218,.28);
+  --text:#F3EDE3; --text-2:#E3D9C8; --muted:#B8AB98; --faint:#9A8B76;
+  --accent:#E08A4C; --accent-hover:#EE9C5F; --accent-press:#C9743A;
+  --accent-dim:rgba(224,138,76,.16); --on-accent:#241407;
+  --danger-bg:rgba(229,72,77,.14); --danger-bg-hover:rgba(229,72,77,.22);
+  --danger-text:#FF9D9A; --badge:#E5484D;
+  --shadow:0 18px 48px rgba(0,0,0,.48);
+  --ease-out:cubic-bezier(0.2,0,0,1);
+}
+body{background:var(--bg)!important;color:var(--text)!important;
+  font-family:system-ui,"Segoe UI",sans-serif}
+button{font-family:inherit}
+:focus-visible{outline:2px solid var(--accent)!important;outline-offset:2px}
+
+/* --- Geometri 208/44 di semua permukaan chrome --- */
+#sidebar{width:var(--sidebar-w)!important}
+#topbar{left:var(--sidebar-w)!important;height:44px!important}
+#loadBarMain{left:var(--sidebar-w)!important}
+#crashPanel,#linkBar,#scrim,#serviceLoading{left:var(--sidebar-w)!important}
+#welcome{margin-left:var(--sidebar-w)!important}
+.excelMain{left:var(--sidebar-w)!important}
+.picker{left:calc(var(--sidebar-w) + (100vw - var(--sidebar-w))/2)!important;
+  width:min(620px,calc(100vw - var(--sidebar-w) - 32px))!important}
+.drawer{width:min(380px,calc(100vw - var(--sidebar-w) - 32px))!important}
+#agentPanel{width:min(var(--agent-w,380px),calc(100vw - var(--sidebar-w) - 32px))!important}
+body.drawerOccupied #linkBar,body.drawerOccupied #serviceLoading,
+body.drawerOccupied .excelMain{
+  right:min(var(--agent-w,380px),calc(100vw - var(--sidebar-w) - 32px))!important}
+body.drawerOccupied #welcome{
+  margin-right:min(var(--agent-w,380px),calc(100vw - var(--sidebar-w) - 32px))!important}
+
+/* --- Sidebar daftar berlabel --- */
+#sidebar{background:var(--chrome)!important;border-right:1px solid var(--border)!important;
+  padding:14px 10px 12px!important;gap:4px!important;align-items:stretch!important;
+  box-shadow:none!important;backdrop-filter:none!important}
+#sidebar::before{display:none!important}
+.dockOrb{width:100%!important;height:36px!important;margin:0 0 10px!important;
+  display:flex!important;align-items:center;gap:10px;padding:0 10px;
+  background:transparent!important;border:0!important;box-shadow:none!important;
+  color:var(--accent)!important}
+.dockLogo{width:24px!important;height:24px!important;flex:none;order:-1}
+.dockWord{font-size:15px;font-weight:700;letter-spacing:.01em;color:var(--text)}
+.dockCore{width:100%!important;background:transparent!important;border:0!important;
+  box-shadow:none!important;padding:0!important}
+.dockSep{height:1px;background:var(--border);margin:8px 4px;flex:none}
+#servicesWrap{width:100%!important;align-items:stretch!important}
+#services{width:100%!important;gap:2px!important;padding:2px 0!important;
+  align-items:stretch!important;scrollbar-width:thin}
+.svc{width:100%!important;height:40px!important;min-height:40px!important;
+  display:flex!important;flex-direction:row!important;align-items:center!important;
+  justify-content:flex-start!important;gap:10px!important;
+  padding:0 10px!important;border-radius:10px!important;
+  background:transparent!important;border:1px solid transparent!important;
+  color:var(--muted)!important;box-shadow:none!important;overflow:visible!important;
+  transition:background-color .09s var(--ease-out),color .09s var(--ease-out)}
+.svc:hover{background:var(--hover)!important;color:var(--text)!important;transform:none!important}
+.svc:active{background:var(--pressed)!important}
+.svc.active,.svc[aria-pressed="true"],
+:root[data-theme="light"] .svc.active,
+:root[data-theme="light"] .svc[aria-pressed="true"]{
+  background:var(--accent-dim)!important;color:#F6C79B!important;
+  border-color:transparent!important;
+  box-shadow:inset 3px 0 0 var(--accent)!important}
+.svcIconChip{width:28px;height:28px;flex:none;border-radius:8px;
+  display:grid;place-items:center;color:#fff;overflow:hidden}
+.svcIconChip svg{width:18px;height:18px;transform:none!important}
+.svcIconChip.txtIcon{font-size:12px;font-weight:800;line-height:1}
+.excelChip{background:#217346}
+.excelChip .msIcon{width:18px;height:18px;fill:#fff}
+.svc .svgIcon,.svc .txtIcon,body.showNames .svc .svgIcon,
+body.showNames .svc .txtIcon{width:28px!important;height:28px!important}
+body.showNames .svcImg,.svcImg{width:28px!important;height:28px!important;
+  border-radius:8px!important;flex:none;object-fit:cover}
+.svcName{flex:1;min-width:0;width:auto!important;max-width:none!important;
+  padding:0!important;font-size:13.5px!important;line-height:1.25!important;
+  font-weight:550!important;text-align:left!important;color:inherit!important;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.svc.active .svcName{font-weight:700!important;color:#F6C79B!important}
+body:not(.showNames) .svcName{display:none}
+.svc .pin{top:50%;left:auto;right:34px;transform:translateY(-50%);
+  width:6px;height:6px;background:var(--accent)}
+.svc .healthDot{position:static!important;flex:none;width:7px!important;height:7px!important;
+  margin-left:auto}
+.svc .badge{position:static!important;flex:none;margin-left:auto;
+  background:var(--badge)!important;color:#fff!important}
+.svc .badge + .healthDot{margin-left:0}
+.svcTag{position:static!important;flex:none;font-size:10px;color:var(--faint)}
+.svcSep.grpHead{display:flex!important;align-items:center;justify-content:flex-start!important;
+  gap:4px;width:100%;padding:16px 10px 6px!important;font-size:11px!important;
+  font-weight:700!important;letter-spacing:.12em!important;text-transform:uppercase;
+  color:var(--faint)!important;background:none!important;cursor:pointer;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.svcSep.grpHead:hover{color:var(--muted)!important}
+.svcSep.grpHead .grpChev{width:16px!important;height:16px!important;flex:none}
+.svcFade{height:16px}
+#svcFadeTop{background:linear-gradient(var(--chrome),transparent)!important}
+#svcFadeBottom{background:linear-gradient(transparent,var(--chrome))!important}
+#addBtn,#parkedBtn,#lockBtn,#settingsBtn{
+  width:100%!important;height:38px!important;flex:none;border-radius:10px!important;
+  display:flex!important;align-items:center;justify-content:flex-start!important;
+  gap:10px;padding:0 10px!important;background:transparent!important;
+  border:1px solid transparent!important;color:var(--muted)!important;
+  font-size:13px;font-weight:550;box-shadow:none!important;
+  transition:background-color .09s var(--ease-out),color .09s var(--ease-out)}
+#addBtn{border:1px dashed var(--border-dash)!important}
+#addBtn:hover,#parkedBtn:hover,#lockBtn:hover,#settingsBtn:hover{
+  background:var(--hover)!important;color:var(--text)!important;transform:none!important}
+#addBtn .msIcon,#parkedBtn .msIcon,#lockBtn .msIcon,#settingsBtn .msIcon{
+  width:20px!important;height:20px!important;flex:none}
+#parkedBtn .parkedCount{position:static;margin-left:auto;
+  background:var(--raised)!important;border:1px solid var(--border-strong)!important;
+  color:var(--text)!important}
+#activePill{display:none!important}
+
+/* --- Topbar ramping menyatu konten gelap --- */
+#topbar{background:var(--chrome)!important;border-bottom:1px solid var(--border)!important;
+  padding:0 12px!important;gap:8px!important;box-shadow:none!important;
+  backdrop-filter:none!important;color:var(--text)!important}
+.topLeft{gap:4px!important}
+.toolBtn{width:32px;height:32px;border-radius:8px;background:transparent!important;
+  border:1px solid transparent!important;color:var(--muted)!important;
+  display:inline-flex;align-items:center;justify-content:center;cursor:pointer;
+  transition:background-color .09s var(--ease-out),color .09s var(--ease-out)}
+.toolBtn:hover:not(:disabled){background:var(--hover)!important;color:var(--text)!important}
+.toolBtn:disabled{opacity:.38;cursor:default}
+.toolBtn .msIcon{width:19px;height:19px}
+#activeName{font-size:13.5px!important;font-weight:650!important;color:var(--text)!important;
+  margin:0 4px;max-width:34vw}
+.topTools{gap:6px!important}
+.zoomCtl{background:var(--raised);border:1px solid var(--border);
+  border-radius:8px;padding:2px;gap:2px!important}
+.zoomCtl button{background:transparent!important;border:0!important;color:var(--muted)!important;
+  min-width:26px!important;height:26px!important;border-radius:6px!important}
+.zoomCtl button:hover{background:var(--hover)!important;color:var(--text)!important}
+#zoomLabel{font-size:12px!important;color:var(--text-2)!important}
+#aiBurgerBtn{width:auto!important;padding:0 10px!important;gap:6px;
+  background:var(--raised)!important;border:1px solid var(--border-strong)!important;
+  color:var(--text)!important;font-size:12.5px;font-weight:650}
+#aiBurgerBtn:hover{background:var(--hover)!important}
+#updateBtn{position:relative;width:auto!important;height:32px!important;
+  padding:0 10px!important;gap:6px;background:transparent!important;
+  border:1px solid var(--border-strong)!important;border-radius:8px!important;
+  color:var(--text-2)!important;font-size:12.5px;font-weight:600;box-shadow:none!important}
+#updateBtn:hover{background:var(--hover)!important;color:var(--text)!important}
+#updateBtn .msIcon{width:17px;height:17px}
+#updateBtn .updateDot{position:absolute;top:-3px;right:-3px;width:9px;height:9px;
+  border-radius:50%;background:#E5484D!important;border:2px solid var(--chrome);
+  box-shadow:none!important}
+.appVersion{font-size:11.5px;color:var(--faint);white-space:nowrap}
+
+/* --- Panel AI: status terlihat di atas webview Muse --- */
+#agentPanel{background:#1A1612!important;border-left:1px solid var(--border)!important;
+  color:var(--text)!important;box-shadow:-18px 0 42px rgba(0,0,0,.35)!important;
+  backdrop-filter:none!important}
+#agentPanel .drawerHead{background:transparent!important;
+  border-bottom:1px solid var(--border)!important;padding:12px 16px!important;gap:8px}
+#agentPanel .drawerHead h2{font-size:15px!important;font-weight:700;color:var(--text)}
+.museHeadSub,#agentPanel .museHeadSub{color:var(--faint)!important;font-size:12px}
+.aiModeSwitch{margin:12px 16px 0;background:var(--raised);border:1px solid var(--border);
+  border-radius:10px;padding:3px;display:flex;gap:3px}
+.aiModeSwitch button{flex:1;height:30px;border:0;border-radius:7px;background:transparent;
+  color:var(--muted);font-size:13px;font-weight:600;cursor:pointer}
+.aiModeSwitch button[aria-selected="true"]{background:var(--hover);color:var(--text)}
+#agentPanel .museLoginCard{margin:12px 16px;background:var(--raised)!important;
+  border:1px solid var(--border)!important;border-radius:12px;padding:12px;
+  color:var(--text)!important}
+#museLoginStatus{color:var(--muted)}
+.museLoginPanelRow{display:flex;align-items:center;gap:8px;margin:0 16px 10px;
+  font-size:12.5px;color:var(--muted)}
+.museLoginPanelRow[hidden]{display:none!important}
+.museSpin{width:14px;height:14px;flex:none;border-radius:50%;
+  border:2px solid var(--border-strong);border-top-color:var(--accent);
+  animation:museSpin .8s linear infinite}
+@keyframes museSpin{to{transform:rotate(360deg)}}
+.museLoginBody{margin:0 16px 16px!important;flex:1;min-height:240px;
+  border:1px solid var(--border)!important;border-radius:12px!important;
+  background:var(--bg)!important;overflow:hidden}
+#agentPanel .agentStatusBar{color:var(--muted)!important;padding:6px 16px!important;
+  font-size:12px}
+#agentPanel .agentChatList{padding:12px 16px}
+#agentPanel .agentBubble{background:var(--raised)!important;color:var(--text)!important;
+  border:1px solid var(--border);border-radius:12px}
+#agentPanel .agentBubble.user{background:var(--accent-dim)!important;color:var(--text)!important}
+#agentPanel .agentEmpty{background:transparent!important;color:var(--muted)!important}
+#agentPanel .agentInputBar{margin:10px 16px 16px!important;background:var(--raised)!important;
+  border:1px solid var(--border-strong)!important;border-radius:12px!important;padding:6px}
+#agentPanel .agentInputBar:focus-within{border-color:var(--accent)!important}
+#agentPanel #agentInput{background:transparent!important;border:0!important;color:var(--text)!important}
+#agentPanel #museLoginBtn,#agentPanel #agentSendBtn,.btnPrimary{
+  background:var(--accent)!important;color:var(--on-accent)!important;border:0!important;
+  border-radius:8px;font-weight:700}
+#agentPanel #museLoginBtn:hover,#agentPanel #agentSendBtn:hover,.btnPrimary:hover{
+  background:var(--accent-hover)!important}
+.btnGhost{background:transparent!important;color:var(--text-2)!important;
+  border:1px solid var(--border-strong)!important;border-radius:8px}
+.btnGhost:hover{background:var(--hover)!important;color:var(--text)!important}
+.agentResize{width:6px;cursor:col-resize}
+.agentResize:hover{background:var(--accent-dim)}
+
+/* --- Welcome, picker, drawer, modal, Excel tab bar --- */
+#welcome{background:radial-gradient(720px 420px at 50% 0%,rgba(224,138,76,.08),transparent 62%),var(--bg)!important;
+  color:var(--text)!important}
+#welcome h1{font-size:28px;letter-spacing:-.01em}
+#welcome .tagline{color:var(--muted)!important;font-size:15px}
+.fCard{background:var(--panel)!important;border:1px solid var(--border)!important;
+  border-radius:16px!important;color:var(--text)!important;box-shadow:none!important}
+.fCard p{color:var(--muted)!important}
+.fIcon{color:var(--accent)!important}
+.drawer,.picker,.popMenu{background:#201B16!important;color:var(--text)!important;
+  border:1px solid var(--border-strong)!important;border-radius:16px;
+  box-shadow:var(--shadow)!important;backdrop-filter:none!important}
+.drawer{border-radius:0}
+.picker input,.picker select,.picker textarea,
+.drawer input,.drawer select,.drawer textarea{
+  background:#171310!important;color:var(--text)!important;
+  border:1px solid var(--border-strong)!important;border-radius:8px}
+.muted{color:var(--muted)!important}
+#scrim{background:rgba(10,8,6,.62)!important}
+#serviceLoading{background:var(--bg)!important;color:var(--text)!important}
+#serviceLoading span{color:var(--muted)}
+.excelMain{background:var(--bg)!important;color:var(--text)!important}
+.xlTabBar{background:var(--chrome)!important;border-bottom:1px solid var(--border)!important;
+  color:var(--text)!important}
+.xlTab{background:transparent!important;color:var(--muted)!important;
+  border:1px solid transparent!important;border-radius:8px 8px 0 0}
+.xlTab:hover{background:var(--hover)!important;color:var(--text)!important}
+.xlTab.active{background:var(--raised)!important;color:var(--text)!important;
+  border-color:var(--border)!important;box-shadow:inset 0 2px 0 var(--accent)}
+.xlFilePopup{background:#201B16!important;color:var(--text)!important;
+  border:1px solid var(--border-strong)!important;border-radius:16px!important}
+#toast{background:#2A231C!important;color:var(--text)!important;
+  border:1px solid var(--border-strong)!important;border-radius:10px}
+::-webkit-scrollbar-thumb{background:#3A322A!important;border:2px solid var(--bg)!important}
+
+@media (max-width:1100px){
+  .appVersion{display:none}
+  #activeName{max-width:22vw}
+}
+@media (max-width:900px){
+  #printBtn,#copyUrlBtn{display:none!important}
+  #updateBtn .btnLabel{display:none}
+  #activeName{max-width:16vw}
+}
+@media (prefers-reduced-motion:reduce){
+  .svc,#addBtn,#parkedBtn,#lockBtn,#settingsBtn,.toolBtn{transition:none!important}
+  .museSpin{animation-duration:2.4s}
+}
+
+/* Redesign poles: hidden tetap hidden, label bawah satu baris. */
+#parkedBtn[hidden],#addBtn[hidden],#lockBtn[hidden],#settingsBtn[hidden]{display:none!important}
+#addBtn .btnLabel,#parkedBtn .btnLabel,#lockBtn .btnLabel,#settingsBtn .btnLabel{
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dockCore .svc .svcName{display:block!important}
+/* Redesign poles 2: sisa glass dock + baris Excel + zoom. */
+#sidebar::before,#sidebar::after{display:none!important;content:none!important}
+.dockCore .svc,body.showNames .dockCore .svc{
+  width:100%!important;height:40px!important;min-height:40px!important;
+  padding:0 8px!important}
+.svc{gap:8px!important;padding:0 8px!important}
+.svcName{font-size:13px!important;flex:1 1 auto!important}
+.zoomCtl{background:var(--raised)!important;border:1px solid var(--border)!important;
+  box-shadow:none!important}
+.zoomCtl button{background:transparent!important;color:var(--muted)!important;
+  box-shadow:none!important}
+#zoomLabel{color:var(--text-2)!important}
+#agentPanel{opacity:1!important;transform:none!important}
+.drawer,#agentPanel{animation:none!important}
+/* Redesign poles 3: panel AI rapi, status tidak kosong. */
+.aiModeSwitch{background:#171310!important;border:1px solid var(--border)!important;
+  box-shadow:none!important}
+.aiModeSwitch button{background:transparent!important;color:var(--muted)!important;
+  box-shadow:none!important}
+.aiModeSwitch button[aria-selected="true"]{background:var(--raised)!important;
+  color:var(--text)!important}
+#agentPanel .museLoginCard{display:flex!important;flex-direction:column;
+  align-items:flex-start;gap:10px}
+#agentPanel .museLoginCard strong{display:block;color:var(--text);font-size:13.5px}
+#museLoginStatus{display:block;color:var(--muted)!important;font-size:12.5px;line-height:1.5}
+.museLoginPanelRow{justify-content:flex-start!important;text-align:left}
+#museLoginDialogStatus{flex:1;min-width:0;text-align:left}
+#agentPanel .agentStatusBar{display:flex!important;align-items:center;gap:8px;
+  white-space:nowrap;overflow:hidden}
+#agentStatusText{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+#aiStopBtn{flex:none}
+.healthDot.idle{background:#6B5D4F!important}
+.healthDot.ok{background:#7FB069!important}
+.healthDot.bad{background:var(--badge)!important}
+#agentPanel .museLoginCard>div{display:block!important}
+#sidebar .healthDot.idle{background:#6B5D4F!important;box-shadow:none!important}
+#sidebar .healthDot.ok{background:#7FB069!important;box-shadow:none!important}

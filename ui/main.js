@@ -261,7 +261,9 @@ function applyIconSize() {
   document.documentElement.style.setProperty("--svc", iconSize + "px");
   document.documentElement.style.setProperty("--svc-sm", Math.round(iconSize * 28 / 48) + "px");
 }
-function svcGlyphPx() { return Math.round(iconSize * 26 / 48); }
+// Sidebar berlabel: glyph 16-22px mengikuti slider ukuran ikon,
+// kotak chip tetap 28px supaya baris tidak bergeser.
+function svcGlyphPx() { return Math.round(16 + (iconSize - 32) * 6 / 24); }
 applyIconSize();
 
 // Tema tampilan (v0.18.1): Obsidian Na (bawaan, opak) atau Glass
@@ -283,6 +285,9 @@ const nav = document.getElementById("services");
 const svcFadeTop = document.getElementById("svcFadeTop");
 const svcFadeBottom = document.getElementById("svcFadeBottom");
 const { invoke } = window.__TAURI__.core;
+// Lebar sidebar daftar berlabel (redesign v0.3.19-7); harus sama
+// dengan SIDEBAR_W di Rust dan --sidebar-w di CSS.
+const SIDEBAR_W = 208;
 const el = (id) => document.getElementById(id);
 // Google Material Symbols Rounded (Apache-2.0), sprite lokal di index.html.
 function msIcon(name, cls) { return '<svg class="' + (cls || "msIcon") + '" aria-hidden="true"><use href="#ms-' + name + '"/></svg>'; }
@@ -865,7 +870,7 @@ function saveSplitPrefs() {
 // mirroring split_pane_widths in lib.rs, so both panes shrink
 // beside a pinned panel instead of the companion parking.
 function splitMainW() {
-  const avail = Math.max(0, window.innerWidth - 76 - drawerWidthPx() - SPLIT_DIVIDER_W);
+  const avail = Math.max(0, window.innerWidth - SIDEBAR_W - drawerWidthPx() - SPLIT_DIVIDER_W);
   if (avail <= 0) return 0;
   const minMain = Math.min(SPLIT_MIN_PANE, avail / 2);
   return Math.min(Math.max(avail * splitRatio, minMain), avail - minMain);
@@ -893,10 +898,10 @@ function layoutSplitChrome() {
   if (!splitOn) { div.hidden = true; picker.hidden = true; bar.hidden = true; el("gridDividerH").hidden = true; el("paneBar2").hidden = true; el("paneBar3").hidden = true; paintLoadBars(); return; }
   const mainW = splitMainW();
   div.hidden = false;
-  div.style.left = (76 + mainW) + "px";
-  const avail = Math.max(1, window.innerWidth - 76 - drawerWidthPx() - SPLIT_DIVIDER_W);
+  div.style.left = (SIDEBAR_W + mainW) + "px";
+  const avail = Math.max(1, window.innerWidth - SIDEBAR_W - drawerWidthPx() - SPLIT_DIVIDER_W);
   div.setAttribute("aria-valuenow", String(Math.round(mainW / avail * 100)));
-  const rightLeft = 76 + mainW + SPLIT_DIVIDER_W;
+  const rightLeft = SIDEBAR_W + mainW + SPLIT_DIVIDER_W;
   // The companion strip and picker end where the drawer strip
   // begins (v0.19.0); their CSS right:0 would otherwise slide
   // the Ganti/Tutup buttons under a pinned panel.
@@ -928,17 +933,17 @@ function layoutSplitChrome() {
   const grid = layoutMode === 4;
   const hd = el("gridDividerH");
   hd.hidden = !grid;
-  const contentW = Math.max(0, window.innerWidth - 76 - drawerWidthPx());
+  const contentW = Math.max(0, window.innerWidth - SIDEBAR_W - drawerWidthPx());
   const contentH = Math.max(0, window.innerHeight - 44);
   const topH = gridTopH(contentH, gridRatioY);
   if (grid) {
-    hd.style.left = "76px"; hd.style.width = contentW + "px"; hd.style.top = (44 + topH) + "px";
+    hd.style.left = SIDEBAR_W + "px"; hd.style.width = contentW + "px"; hd.style.top = (44 + topH) + "px";
     const rightW = Math.max(0, contentW - mainW - SPLIT_DIVIDER_W);
     for (const slot of [2, 3]) {
       const b = el("paneBar" + slot);
       b.hidden = false;
       b.style.top = (44 + topH + SPLIT_DIVIDER_W) + "px";
-      b.style.left = (slot === 2 ? 76 : rightLeft) + "px";
+      b.style.left = (slot === 2 ? SIDEBAR_W : rightLeft) + "px";
       b.style.width = (slot === 2 ? mainW : rightW) + "px";
       const sel = el("paneSelect" + slot);
       const cur = paneIds[slot] || "";
@@ -1767,14 +1772,18 @@ function safeColor(c, fallback) {
   return /^#[0-9a-fA-F]{3,8}$/.test(c || "") ? c : fallback;
 }
 
-function iconVisual(s, px, onLightGlass) {
-  // Kaca krem terang: ikon putih bawaan tak terlihat; jadikan cokelat
-  // hangat. Warna brand pilihan user tetap dihormati, tile aktif
-  // dipaksa putih krem oleh CSS.
-  const onLight = onLightGlass || !s.color;
-  const col = onLight && /^#fff(fff)?$/i.test(s.iconColor || "")
-    ? "#6B4E3A" : safeColor(s.iconColor, onLight ? "#6B4E3A" : "#ffffff");
+function iconVisual(s, px, onDarkChrome) {
+  // Chrome gelap hangat (redesign v0.3.19-7): di sidebar ikon duduk
+  // di chip warna brand 28px dengan glyph putih optik sama; di tile
+  // berwarna lain (picker/parked) glyph putih tetap. Warna ikon
+  // custom non-putih dihormati di luar sidebar.
+  const col = onDarkChrome ? "#ffffff"
+    : safeColor(s.iconColor, "#ffffff");
   const sp = document.createElement("span");
+  if (onDarkChrome) {
+    sp.classList.add("svcIconChip");
+    sp.style.background = safeColor(s.color, "#2A251F");
+  }
   if (s.glyph && GLYPHS[s.glyph]) {
     sp.className = "svgIcon";
     sp.innerHTML = glyphSvg(s.glyph, px, col);
@@ -1964,7 +1973,6 @@ function render() {
       b.appendChild(im);
     } else {
       b.appendChild(iconVisual(s, svcGlyphPx(), true));
-      if (s.color) b.style.background = s.color;
     }
     if (pinned.has(s.id)) {
       const p = document.createElement("span"); p.className = "pin"; b.appendChild(p);
@@ -3367,7 +3375,7 @@ settingsPanel.querySelector(".settingsNav").addEventListener("keydown", (e) => {
 // top layer, Tab cycles inside it. The old trap lived here and
 // only checked the settings panel, so Tab escaped every other
 // dialog (edit, confirm, group prompt, ...) to the sidebar and
-// topbar behind the scrim — the scrim starts at left:76px,
+// topbar behind the scrim — the scrim starts at left:208px,
 // top:44px, so those controls sit outside it and stay
 // reachable. Drawers (inbox/dl, class "drawer") are not modal —
 // the services stay visible beside them — so they are exempt.
@@ -5283,16 +5291,16 @@ function paintLoadBars() {
   const modalOpen = allPanels.some(p => !p.hidden);
   const popupOpen = !el("linkBar").hidden;
   const blocked = modalOpen || appLocked;
-  const contentW = Math.max(0, window.innerWidth - 76 - drawerWidthPx());
+  const contentW = Math.max(0, window.innerWidth - SIDEBAR_W - drawerWidthPx());
   let mainW = contentW;
   let compLeft = 0;
   let compW = 0;
   if (splitOn && splitGateOk) {
     mainW = splitMainW();
-    compLeft = 76 + mainW + SPLIT_DIVIDER_W;
+    compLeft = SIDEBAR_W + mainW + SPLIT_DIVIDER_W;
     compW = Math.max(0, contentW - mainW - SPLIT_DIVIDER_W);
   }
-  paintLoadSegment(el("loadBarMain"), activeId, 76, mainW,
+  paintLoadSegment(el("loadBarMain"), activeId, SIDEBAR_W, mainW,
     !blocked && !popupOpen && !!activeId && !crashedServices.has(activeId));
   paintLoadSegment(el("loadBarCompanion"), companionId, compLeft, compW,
     !blocked && !popupOpen && splitOn && splitGateOk && !!companionId &&
@@ -5346,17 +5354,17 @@ function paintCrashPanel() {
     : name + " berhenti tiba-tiba dan pemulihan otomatisnya tidak berhasil. Sesi login tetap tersimpan, muat ulang untuk melanjutkan.";
   el("crashWait").hidden = kind !== "unresponsive";
   // Geometry mirrors layout_services in Rust: content starts
-  // after the 76px rail and 44px topbar; an occupied drawer
+  // after the 208px labelled sidebar and 44px topbar; an occupied drawer
   // strip pushes the single-mode service (and this panel) by
   // its width, and in split mode both panes share what the
   // drawer leaves (v0.19.0) at splitRatio with a 6px divider.
   const W = window.innerWidth, H = window.innerHeight;
-  let left = 76, top = 44, width = W - 76, height = H - 44;
+  let left = SIDEBAR_W, top = 44, width = W - SIDEBAR_W, height = H - 44;
   if (splitOn && splitGateOk) {
     const avail = width - drawerWidthPx() - 6;
     let mainW = avail * splitRatio;
     mainW = Math.max(400, Math.min(avail - 400, mainW));
-    if (role === "companion") { left = 76 + mainW + 6; width = avail - mainW; top = 44 + 32; height = H - 44 - 32; }
+    if (role === "companion") { left = SIDEBAR_W + mainW + 6; width = avail - mainW; top = 44 + 32; height = H - 44 - 32; }
     else width = mainW;
   } else {
     width -= drawerWidthPx();
@@ -6030,7 +6038,7 @@ splitDivider.addEventListener("dblclick", async () => {
 splitDivider.addEventListener("keydown", async (e) => {
   if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
   e.preventDefault();
-  const avail = Math.max(1, window.innerWidth - 76 - drawerWidthPx() - SPLIT_DIVIDER_W);
+  const avail = Math.max(1, window.innerWidth - SIDEBAR_W - drawerWidthPx() - SPLIT_DIVIDER_W);
   const cur = splitMainW() / avail;
   const next = Math.min(0.95, Math.max(0.05, cur + (e.key === "ArrowRight" ? 0.02 : -0.02)));
   splitRatio = next;
@@ -9990,7 +9998,7 @@ function xlEmbedRect() {
   // bawahnya, ribbon utuh tidak tertutup tab Lokana.
   const tab_h = XL_TAB_H;
   // v0.3.5: Excel rect = WA service pane rect exactly
-  // (Rust service_bounds: x=SIDEBAR_W 76, y=TOPBAR_H 44, to the
+  // (Rust service_bounds: x=SIDEBAR_W 208, y=TOPBAR_H 44, to the
   // drawer/window edge and window bottom; 0 when header/sidebar
   // hidden). Panel Muse open, closed, or drag-resized: Excel
   // always fits the remaining pane, no gap, no offset.
@@ -10594,7 +10602,7 @@ try {
 (function(){
   const panel=el("agentPanel"), handle=el("agentResize"); if(!panel||!handle) return;
   handle.hidden=false;
-  const clampW=w=>Math.max(300,Math.min(560,Math.min(w,Math.max(300,window.innerWidth-76-420))));
+  const clampW=w=>Math.max(300,Math.min(560,Math.min(w,Math.max(300,window.innerWidth-SIDEBAR_W-420))));
   const applyW=(w,save)=>{ agentPanelW=clampW(w); panel.style.width=agentPanelW+"px";
     document.documentElement.style.setProperty("--agent-w",agentPanelW+"px");
     handle.setAttribute("aria-valuenow",String(agentPanelW));

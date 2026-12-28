@@ -287,7 +287,7 @@ assert.ok(js.includes('el("excelSideBtn").addEventListener("click", toggleExcelM
 assert.ok(js.includes("if (excelMainOpen) await hideExcelMain(false)"));
 assert.ok(js.includes("!excelMainOpen) await invoke(\"set_services_parked\""));
 assert.ok(!js.includes("openPanel(excelPanel)"));
-assert.ok(css.includes(".excelMain{position:fixed;left:76px;right:0;top:44px;bottom:0"));
+assert.ok(css.includes(".excelMain{left:var(--sidebar-w)!important")); // redesign 208px
 assert.ok(css.includes(".xlSimpleBody{grid-template-columns:minmax(0,1fr)!important")); // v0.3.1 no left sidebar
 assert.ok(css.includes(".xlFilePopup{")); // v0.3.1 file popup
 assert.ok(css.includes(".excelMain button:focus-visible"));
@@ -467,11 +467,11 @@ assert.ok(glueRs.includes("same_rect") && glueRs.includes("fight_gate") && glueR
 assert.ok(js.includes("return { x: panel.left, y: panel.top + tab_h, w, h"), "Excel rect di bawah tab bar workbook, ribbon utuh di pane");
 assert.ok(js.includes("[200, 600]"), "re-glue after login dialog closes and layout settles");
 assert.ok(!html.includes("Excel asli") && !js.includes("Excel asli"), "no Excel asli text label in chrome");
-assert.ok(!html.includes('<span class="svcName">Excel</span>'), "sidebar Excel is icon only");
+assert.ok(html.includes('<span class="svcName">Excel</span>'), "sidebar Excel berlabel (redesign 208px)");
 assert.ok(js.includes('msIcon("table_chart", "msIcon")'), "header identity is Excel Material icon");
 assert.ok(css.includes(".excelMain.xlSimple .xlExcelHost{background:var(--bg)}"), "host is not a green slab");
 assert.ok(existsSync("docs/REVIEW-v0.3.4.md") && existsSync("docs/RELEASE-NOTES-v0.3.4.md"));
-console.log("v0.3.4 ribbon top-align + icon-only tests OK");
+console.log("v0.3.4 ribbon top-align tests OK");
 
 // v0.3.5 Excel fills the whole pane: no right/bottom dark gap
 assert.ok(js.includes("let w = window.innerWidth - panel.left"), "Excel width to window edge, not drawer-shrunk pane");
@@ -1017,7 +1017,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   const end = js.indexOf("async function xlEmbedOpen");
   assert.ok(start > 0 && end > start, "slice xlEmbedSync ditemukan");
   const slice = js.slice(start, end);
-  let rect = { x: 76, y: 44, w: 1000, h: 800, scale: 1, vw: 1536, vh: 864, drawer_w: 380, hide_sidebar: false, hide_header: false };
+  let rect = { x: 208, y: 44, w: 1000, h: 800, scale: 1, vw: 1536, vh: 864, drawer_w: 380, hide_sidebar: false, hide_header: false };
   let invokeCalls = [];
   let failNext = true;
   const rafQueue = [];
@@ -2189,11 +2189,11 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "floating glass premium: dock inset, blur 22, gradasi aktif");
   // Geometri embed aman: kolom 76px + topbar 44px tetap,
   // termasuk di breakpoint sempit (tile yang mengecil).
-  assert.ok(css.includes("#sidebar{width:76px;background:transparent")
-    && css.includes("#topbar{position:fixed;left:76px;top:0;right:0;height:44px")
-    && css.includes(".excelMain{position:fixed;left:76px;right:0;top:44px;bottom:0")
-    && css.includes("@media (max-width:560px){\n  #sidebar{width:76px"),
-    "geometri embed tetap 76px/44px di semua lebar");
+  assert.ok(css.includes("--sidebar-w:208px")
+    && css.includes("#sidebar{width:var(--sidebar-w)!important}")
+    && css.includes("#topbar{left:var(--sidebar-w)!important;height:44px!important}")
+    && css.includes(".excelMain{left:var(--sidebar-w)!important"),
+    "geometri embed 208px/44px konsisten CSS");
   // Cek update tetap terlihat + titik merah di pill.
   assert.ok(html.includes('<use href="#ms-system_update"/>')
     && html.includes('id="updateDot" class="updateDot"')
@@ -2463,7 +2463,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(!rs2.includes("let _ = wv.navigate(url);\n        set_bounds_logical(&wv, pos, size);"), "buka lagi tanpa navigate reload");
   assert.ok(css2.includes("Glass NON-biru") && css2.includes("saturate(110%)"), "glass non-biru tenang");
   assert.ok(js2.includes("grpHead") || css2.includes("grpHead"), "group list berlabel collapse");
-  assert.ok(css2.includes("Arang Hangat menyeluruh") && js2.includes('lokana.showNames") !== "0"'), "rail 76 berlabel default, token hangat");
+  assert.ok(css2.includes("Arang Hangat menyeluruh") && js2.includes('lokana.showNames") !== "0"'), "sidebar berlabel default, token hangat");
   console.log("glass non-biru burger slider login tests OK");
 }
 
@@ -2500,24 +2500,24 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(css3.includes("Sapu bersih veto") && css3.includes("#agentPanel .agentMeta{color:var(--faint)")
     && css3.includes("backdrop-filter:blur(26px) saturate(118%) brightness(1.05)!important"),
     "blur panel hidup + meta AI tidak slate");
-  assert.ok(js3.includes("function iconVisual(s, px, onLightGlass)")
-    && js3.includes("iconVisual(s, svcGlyphPx(), true)"),
-    "ikon rail cokelat di kaca krem, picker brand tetap putih");
+  assert.ok(js3.includes("function iconVisual(s, px, onDarkChrome)")
+    && js3.includes("iconVisual(s, svcGlyphPx(), true)")
+    && js3.includes("svcIconChip"),
+    "ikon sidebar chip brand di chrome gelap, glyph putih optik sama");
   assert.ok(css3.includes(".msIconSm,.msIconLg{fill:currentColor}")
     && css3.includes(':root[data-theme="light"] .svc.active')
     && js3.includes('msIcon("table_chart", "msIcon")')
     && !js3.includes('class="excelGlyph" aria-hidden="true" title="Excel">X'),
     "ikon kecil currentColor, aktif light oranye, tanpa glyph X");
-  assert.ok(css3.includes("Sidebar rapi (keluhan Papah 25 Des")
-    && css3.includes(".svc{width:100%!important;height:auto;min-height:48px")
-    && css3.includes(".svcName{width:100%;max-width:100%")
-    && css3.includes("width:min(var(--svc-sm),26px)")
-    && css3.includes("#addBtn,#parkedBtn,#lockBtn,#settingsBtn{width:100%!important"),
-    "sidebar pill selebar dock, label ellipsis di dalam, ikon satu ukuran, tombol bawah seragam");
+  assert.ok(css3.includes("Redesign v0.3.19-7")
+    && css3.includes("--sidebar-w:208px")
+    && css3.includes(".svcIconChip{width:28px;height:28px")
+    && css3.includes("#addBtn,#parkedBtn,#lockBtn,#settingsBtn{"),
+    "sidebar daftar berlabel 208px, chip ikon 28px, tombol bawah berlabel");
   console.log("v0.3.19-6 glass oranye material symbols tests OK");
 }
 
-// v0.3.19-7 update + optimasi (tanpa ubah tampilan/geometri)
+// v0.3.19-7 update + optimasi + redesign chrome gelap 208px
 {
   const js7 = readFileSync("ui/main.js", "utf8");
   const cargo7 = readFileSync("src-tauri/Cargo.toml", "utf8");
@@ -2555,5 +2555,30 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && build7.includes("actions/download-artifact@v8")
     && !build7.includes("@v4"),
     "GitHub Actions current major");
+  // Redesign: geometri 208 konsisten Rust/JS/CSS/embed glue,
+  // topbar 44, Cek update ghost + titik merah, panel status
+  // terlihat di atas webview Muse.
+  const css7 = readFileSync("ui/style.css", "utf8");
+  const html7 = readFileSync("ui/index.html", "utf8");
+  const lib7 = readFileSync("src-tauri/src/lib.rs", "utf8");
+  const glue7 = readFileSync("src-tauri/src/embed_glue.rs", "utf8");
+  assert.ok(lib7.includes("const SIDEBAR_W: f64 = 208.0;")
+    && lib7.includes("const TOPBAR_H: f64 = 44.0;")
+    && js7.includes("const SIDEBAR_W = 208;")
+    && css7.includes("--sidebar-w:208px")
+    && glue7.includes("let lx = if rect.hide_sidebar { 0.0 } else { 208.0 };"),
+    "geometri sidebar 208/topbar 44 konsisten semua lapisan");
+  assert.ok(css7.includes("#updateBtn{position:relative")
+    && css7.includes("background:#E5484D!important")
+    && html7.includes('id="updateDot" class="updateDot"'),
+    "Cek update ghost terlihat + titik merah");
+  assert.ok(html7.indexOf('id="museLoginPanelRow"') < html7.indexOf('id="museLoginBody"')
+    && html7.includes('class="museSpin"')
+    && css7.includes(".museLoginBody{margin:0 16px 16px!important"),
+    "status Muse terlihat di atas webview, bukan Warming up kosong");
+  assert.ok(html7.includes('<span class="svcName">Excel</span>')
+    && html7.includes('<span class="btnLabel">Tambah layanan</span>')
+    && html7.includes('<span class="btnLabel">Pengaturan</span>'),
+    "label penuh Excel + tombol bawah");
   console.log("v0.3.19-7 update/optimasi tests OK");
 }

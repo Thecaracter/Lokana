@@ -90,9 +90,9 @@
     </defs></svg>
   <aside id="sidebar" aria-label="Sidebar Lokana">
     <div id="activePill" hidden></div>
-    <div class="dockOrb" title="Lokana" aria-hidden="true"><svg class="dockLogo" viewBox="0 0 512 512" aria-hidden="true"><path d="M188 392V120h76v196h132v76z" fill="currentColor"/><path d="M188 392 150 300l38-62 38 34 42-92 46 54-50 82 132 76z" fill="none" stroke="currentColor" stroke-width="14" stroke-linejoin="round"/><g fill="currentColor"><circle cx="188" cy="392" r="20"/><circle cx="150" cy="300" r="16"/><circle cx="188" cy="238" r="16"/><circle cx="226" cy="272" r="16"/><circle cx="268" cy="180" r="18"/><circle cx="314" cy="234" r="16"/><circle cx="264" cy="316" r="16"/><circle cx="396" cy="392" r="20"/></g></svg></div>
+    <div class="dockOrb" title="Lokana"><span class="dockWord">Lokana</span><svg class="dockLogo" viewBox="0 0 512 512" aria-hidden="true"><path d="M188 392V120h76v196h132v76z" fill="currentColor"/><path d="M188 392 150 300l38-62 38 34 42-92 46 54-50 82 132 76z" fill="none" stroke="currentColor" stroke-width="14" stroke-linejoin="round"/><g fill="currentColor"><circle cx="188" cy="392" r="20"/><circle cx="150" cy="300" r="16"/><circle cx="188" cy="238" r="16"/><circle cx="226" cy="272" r="16"/><circle cx="268" cy="180" r="18"/><circle cx="314" cy="234" r="16"/><circle cx="264" cy="316" r="16"/><circle cx="396" cy="392" r="20"/></g></svg></div>
     <div class="dockCore">
-      <button id="excelSideBtn" class="svc excelSideBtn" title="Excel" aria-label="Buka Excel" aria-pressed="false"><svg class="msIcon msIconLg" aria-hidden="true"><use href="#ms-table_chart"/></svg></button>
+      <button id="excelSideBtn" class="svc excelSideBtn" title="Excel" aria-label="Buka Excel" aria-pressed="false"><span class="svcIconChip excelChip"><svg class="msIcon" aria-hidden="true"><use href="#ms-table_chart"/></svg></span><span class="svcName">Excel</span></button>
     </div>
     <div class="dockSep" aria-hidden="true"></div>
     <div id="servicesWrap">
@@ -100,11 +100,11 @@
       <div id="svcFadeTop" class="svcFade" aria-hidden="true" hidden></div>
       <div id="svcFadeBottom" class="svcFade" aria-hidden="true" hidden></div>
     </div>
-    <button id="addBtn" title="Tambah layanan" aria-label="Tambah layanan"><svg class="msIcon" aria-hidden="true"><use href="#ms-add"/></svg></button>
+    <button id="addBtn" title="Tambah layanan" aria-label="Tambah layanan"><svg class="msIcon" aria-hidden="true"><use href="#ms-add"/></svg><span class="btnLabel">Tambah layanan</span></button>
     <div class="dockSep" aria-hidden="true"></div>
-    <button id="parkedBtn" title="Layanan nonaktif" aria-label="Buka layanan nonaktif" aria-haspopup="dialog" hidden><svg class="msIcon msIconLg" aria-hidden="true"><use href="#ms-inventory_2"/></svg><span id="parkedCount" class="parkedCount" aria-hidden="true"></span></button>
-    <button id="lockBtn" title="Kunci aplikasi" aria-label="Kunci aplikasi"><svg class="msIcon msIconLg" aria-hidden="true"><use href="#ms-lock"/></svg></button>
-    <button id="settingsBtn" title="Pengaturan" aria-label="Pengaturan"><svg class="msIcon msIconLg" aria-hidden="true"><use href="#ms-settings"/></svg></button>
+    <button id="parkedBtn" title="Layanan nonaktif" aria-label="Buka layanan nonaktif" aria-haspopup="dialog" hidden><svg class="msIcon" aria-hidden="true"><use href="#ms-inventory_2"/></svg><span class="btnLabel">Layanan nonaktif</span><span id="parkedCount" class="parkedCount" aria-hidden="true"></span></button>
+    <button id="lockBtn" title="Kunci aplikasi" aria-label="Kunci aplikasi"><svg class="msIcon" aria-hidden="true"><use href="#ms-lock"/></svg><span class="btnLabel">Kunci aplikasi</span></button>
+    <button id="settingsBtn" title="Pengaturan" aria-label="Pengaturan"><svg class="msIcon" aria-hidden="true"><use href="#ms-settings"/></svg><span class="btnLabel">Pengaturan</span></button>
   </aside>
   <header id="topbar">
     <div class="topLeft">
@@ -670,8 +670,8 @@
     </div>
     <section id="apiKeyRow" class="apiKeyRow" hidden><span>Chat agent API key</span><button id="apiKeySettingsBtn" type="button" class="btnGhost redundantHidden" hidden data-redundant="pengaturan via agentOpenSettings" aria-hidden="true" tabindex="-1">Pengaturan</button></section>
     <section class="museLoginCard"><div><strong>Muse</strong><span id="museLoginStatus">Login resmi muse.ai di panel ini — setelah login panel ini jadi chat Muse, sesi tersimpan.</span></div><button id="museLoginBtn" type="button" class="btnPrimary">Login Muse</button></section>
+    <div id="museLoginPanelRow" class="museLoginPanelRow" hidden><span class="museSpin" aria-hidden="true"></span><span id="museLoginDialogStatus" role="status" aria-live="polite">Membuka Muse di panel ini…</span><span><button id="museLoginRetry" type="button" class="btnGhost" hidden>Coba lagi</button></span></div>
     <div id="museLoginBody" class="museLoginBody" hidden></div>
-    <div id="museLoginPanelRow" class="museLoginPanelRow" hidden><span id="museLoginDialogStatus">Membuka Muse di panel ini…</span><span><button id="museLoginRetry" type="button" class="btnGhost" hidden>Coba lagi</button></span></div>
     <div class="agentStatusBar">
       <span id="agentStatusDot" class="agentDot"></span>
       <span id="agentStatusText">Menunggu perintah</span>

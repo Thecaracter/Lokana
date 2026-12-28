@@ -18,7 +18,7 @@ mod updater;
 mod workspace;
 
 /// Width of the sidebar rendered by Sodium's own UI (ui/index.html).
-const SIDEBAR_W: f64 = 76.0;
+const SIDEBAR_W: f64 = 208.0;
 
 /// Height of the top bar rendered by Sodium's own UI (ui/index.html):
 /// active service name, zoom controls and the "Hidup bareng" setting.
@@ -7411,7 +7411,7 @@ mod tests {
     #[test]
     fn grid_rects_tile_without_overlap() {
         let rects = grid_rects(
-            LogicalPosition::new(76.0, 44.0),
+            LogicalPosition::new(SIDEBAR_W, 44.0),
             LogicalSize::new(1600.0, 900.0),
             380.0,
             0.5,
@@ -7421,7 +7421,7 @@ mod tests {
         assert!(rects[0].y + rects[0].h < rects[2].y);
         assert_eq!(rects[1].x, rects[3].x);
         assert_eq!(rects[2].w, rects[0].w);
-        assert!(rects[3].x + rects[3].w <= 76.0 + 1600.0 - 380.0 + 0.01);
+        assert!(rects[3].x + rects[3].w <= SIDEBAR_W + 1600.0 - 380.0 + 0.01);
         assert!(rects.iter().all(|r| r.w > 300.0 && r.h > 300.0));
     }
 
@@ -7487,7 +7487,7 @@ mod tests {
         for (stored, want_top_h) in [(0.05, 240.0), (0.95, 654.0), (0.5, 447.0)] {
             *state.grid_ratio_y.lock().unwrap() = stored;
             let rects = grid_rects(
-                LogicalPosition::new(76.0, 44.0),
+                LogicalPosition::new(SIDEBAR_W, 44.0),
                 LogicalSize::new(1600.0, 900.0),
                 0.0,
                 0.5,
@@ -7515,7 +7515,7 @@ mod tests {
         ] {
             let content = LogicalSize::new(1600.0, 900.0);
             let rects = grid_rects(
-                LogicalPosition::new(76.0, 44.0),
+                LogicalPosition::new(SIDEBAR_W, 44.0),
                 content,
                 drawer_w,
                 ratio_x,
@@ -7533,14 +7533,14 @@ mod tests {
                 }
             }
             // Columns share x/width; rows share the divider line.
-            assert_eq!(rects[0].x, 76.0);
+            assert_eq!(rects[0].x, SIDEBAR_W);
             assert_eq!(rects[2].x, rects[0].x);
             assert_eq!(rects[1].x, rects[3].x);
             assert_eq!(rects[0].w, rects[2].w);
             assert_eq!(rects[1].w, rects[3].w);
             // Right edge ends exactly where the drawer begins.
-            assert!((rects[1].x + rects[1].w - (76.0 + content.width - drawer_w)).abs() < 0.01);
-            assert!((rects[3].x + rects[3].w - (76.0 + content.width - drawer_w)).abs() < 0.01);
+            assert!((rects[1].x + rects[1].w - (SIDEBAR_W + content.width - drawer_w)).abs() < 0.01);
+            assert!((rects[3].x + rects[3].w - (SIDEBAR_W + content.width - drawer_w)).abs() < 0.01);
             // Top row bottoms align (main has no strip, the
             // companion's strip makes up the difference), the
             // horizontal divider sits right below them, bottom
@@ -7557,15 +7557,15 @@ mod tests {
 
     #[test]
     fn split_panes_share_width_left_by_drawer() {
-        // Split gate minimum: 1600px window, 1524px content,
+        // Split gate minimum: 1600px window, 1392px content (208 sidebar),
         // 380px drawer. Both panes keep the 400px minimum
         // against the reduced width, and the parts sum back
         // to the content width.
-        assert_eq!(split_pane_widths(1524.0, 380.0, 0.5), (569.0, 569.0));
-        assert_eq!(split_pane_widths(1524.0, 380.0, 0.95), (738.0, 400.0));
-        assert_eq!(split_pane_widths(1524.0, 380.0, 0.05), (400.0, 738.0));
+        assert_eq!(split_pane_widths(1392.0, 380.0, 0.5), (503.0, 503.0));
+        assert_eq!(split_pane_widths(1392.0, 380.0, 0.95), (606.0, 400.0));
+        assert_eq!(split_pane_widths(1392.0, 380.0, 0.05), (400.0, 606.0));
         // No drawer: geometry is exactly what it was before.
-        assert_eq!(split_pane_widths(1524.0, 0.0, 0.5), (759.0, 759.0));
+        assert_eq!(split_pane_widths(1392.0, 0.0, 0.5), (693.0, 693.0));
         // Too narrow for two minimum panes: halve, never
         // negative; a drawer wider than the content: zeros.
         assert_eq!(split_pane_widths(606.0, 0.0, 0.9), (300.0, 300.0));
@@ -7576,30 +7576,30 @@ mod tests {
     #[test]
     fn parked_size_matches_main_pane() {
         // Single mode, no drawer: full content.
-        let content = LogicalSize::new(1524.0, 800.0);
+        let content = LogicalSize::new(1392.0, 800.0);
         assert_eq!(
             main_pane_size(content, false, 0.0, 0.5),
-            LogicalSize::new(1524.0, 800.0)
+            LogicalSize::new(1392.0, 800.0)
         );
         // Single mode with the pinned drawer: content minus
         // the drawer, exactly where the active service sits.
         assert_eq!(
             main_pane_size(content, false, 380.0, 0.5),
-            LogicalSize::new(1144.0, 800.0)
+            LogicalSize::new(1012.0, 800.0)
         );
         // Split with drawer: the main pane of
         // split_pane_widths, so a parked service switched
         // into the main pane never resizes.
         assert_eq!(
             main_pane_size(content, true, 380.0, 0.5),
-            LogicalSize::new(569.0, 800.0)
+            LogicalSize::new(503.0, 800.0)
         );
         // Companion rect: right of main + divider, below
         // the 32px header strip.
-        let rect = companion_rect(LogicalPosition::new(76.0, 44.0), content, 380.0, 0.5);
+        let rect = companion_rect(LogicalPosition::new(SIDEBAR_W, 44.0), content, 380.0, 0.5);
         assert_eq!(
             rect,
-            PaneRect { x: 651.0, y: 76.0, w: 569.0, h: 768.0 }
+            PaneRect { x: 717.0, y: 76.0, w: 503.0, h: 768.0 }
         );
     }
 
@@ -7608,12 +7608,12 @@ mod tests {
         let rect = |x: f64, w: f64| PaneRect { x, y: 44.0, w, h: 800.0 };
         // Switch A -> B with C already parked: C resizes
         // off-screen first, B lands final, only then A parks.
-        let desired = vec![("service-b".to_string(), rect(76.0, 1144.0))];
+        let desired = vec![("service-b".to_string(), rect(SIDEBAR_W, 1012.0))];
         let parked = vec!["service-a".to_string(), "service-c".to_string()];
         let was: HashSet<String> = ["service-a".to_string()].into_iter().collect();
         let last: HashMap<String, PaneRect> = [
-            ("service-a".to_string(), rect(76.0, 1144.0)),
-            ("service-c".to_string(), rect(-32000.0, 1524.0)),
+            ("service-a".to_string(), rect(SIDEBAR_W, 1012.0)),
+            ("service-c".to_string(), rect(-32000.0, 1392.0)),
         ]
         .into_iter()
         .collect();
@@ -7626,14 +7626,14 @@ mod tests {
         // shrinking into the companion slot moves before
         // the pane widening into the main slot.
         let desired = vec![
-            ("service-a".to_string(), rect(651.0, 569.0)),
-            ("service-b".to_string(), rect(76.0, 569.0)),
+            ("service-a".to_string(), rect(717.0, 503.0)),
+            ("service-b".to_string(), rect(SIDEBAR_W, 503.0)),
         ];
         let was: HashSet<String> = ["service-a".to_string(), "service-b".to_string()]
             .into_iter()
             .collect();
         let last: HashMap<String, PaneRect> = [
-            ("service-a".to_string(), rect(76.0, 738.0)),
+            ("service-a".to_string(), rect(SIDEBAR_W, 606.0)),
             ("service-b".to_string(), rect(820.0, 400.0)),
         ]
         .into_iter()
@@ -7660,10 +7660,10 @@ mod tests {
         // Companion pane under a modal: off-screen, own
         // final size untouched, so the return is a pure
         // move and the page never reflows.
-        let companion = PaneRect { x: 651.0, y: 76.0, w: 569.0, h: 768.0 };
+        let companion = PaneRect { x: 717.0, y: 76.0, w: 503.0, h: 768.0 };
         assert_eq!(
             pane_rect_for(companion, true),
-            PaneRect { x: PARK_POS, y: PARK_POS, w: 569.0, h: 768.0 }
+            PaneRect { x: PARK_POS, y: PARK_POS, w: 503.0, h: 768.0 }
         );
         // Outside the modal the rect passes through.
         assert_eq!(pane_rect_for(companion, false), companion);
