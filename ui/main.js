@@ -87,6 +87,30 @@ const store = {
 // let it propagate (or swallow it). One helper for all of
 // them: false on failure, plus a throttled toast so a full
 // disk says so instead of losing changes quietly.
+
+// ---- Reusable helpers (satu sumber kebenaran, v0.3.19-13) ----
+const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
+function prefersReducedMotion() {
+  return window.matchMedia(REDUCED_MOTION_QUERY).matches
+    || document.body.classList.contains("saveMotion");
+}
+function storageGet(key, fallback = null) {
+  try { const v = localStorage.getItem(key); return v === null ? fallback : v; }
+  catch { return fallback; }
+}
+function invokeSafe(command, args) {
+  return invoke(command, args).catch(() => undefined);
+}
+// Coalesce banyak event resize jadi satu kerja per frame.
+const rafJobs = new Map();
+function rafCoalesce(key, job) {
+  if (rafJobs.has(key)) return;
+  rafJobs.set(key, requestAnimationFrame(() => { rafJobs.delete(key); job(); }));
+}
+function onResizeCoalesced(key, job) {
+  window.addEventListener("resize", () => rafCoalesce(key, job));
+}
+
 let storageFullWarnedAt = 0;
 function storageSet(key, value) {
   try { localStorage.setItem(key, value); return true; }
@@ -333,10 +357,10 @@ async function setSidebarHidden(hidden, opts) {
     el("sidebarToggleBtn")?.focus();
   }
   if (sidebarHidden && typeof hideGroupMenu === "function") hideGroupMenu();
-  applySidebarChrome();
   // Rust dulu (pane WA/split/popup refit satu pass layout),
   // baru chrome HTML menyusul geometri yang sama.
   try { await invoke("set_sidebar_hidden", { hidden: sidebarHidden }); } catch (_) {}
+  applySidebarChrome();
   if (typeof layoutSplitChrome === "function") layoutSplitChrome();
   if (typeof paintCrashPanel === "function") paintCrashPanel();
   if (typeof paintLoadBars === "function") paintLoadBars();
@@ -379,7 +403,7 @@ let batterySaverHint = false;
 function pushPowerHints() {
   const focused = document.hasFocus();
   const visible = !document.hidden;
-  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reduced = window.matchMedia(REDUCED_MOTION_QUERY).matches;
   document.body.classList.toggle("saveMotion", !focused || !visible || batterySaverHint || reduced);
   invoke("set_power_hints", { focused, visible, batterySaver: batterySaverHint }).catch(() => {});
 }
@@ -1488,7 +1512,7 @@ async function closePanels() {
   const seq = ++panelSeq;
   if (open.length) {
     for (const p of open) p.classList.add("closing");
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduced = prefersReducedMotion();
     await new Promise(r => setTimeout(r, reduced ? 0 : 115));
     if (seq !== panelSeq) return; // a newer open/close took over
     for (const p of open) { p.hidden = true; p.classList.remove("closing"); }
@@ -1637,7 +1661,7 @@ async function closeDrawer() {
   if (panel) {
     drawerClosing = true;
     panel.classList.add("closing");
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduced = prefersReducedMotion();
     await new Promise(r => setTimeout(r, reduced ? 0 : 115));
     if (seq !== drawerSeq) return; // reopened mid-beat
     panel.hidden = true;
@@ -2240,6 +2264,7 @@ el("parkedDone").addEventListener("click", closePanels);
 const pillEl = el("activePill");
 let pillShown = false;
 function positionPill(instant) {
+  const _pill = el("activePill"); if (!_pill || _pill.offsetParent === null) return;
   const active = nav.querySelector(".svc.active");
   if (!active) { pillEl.hidden = true; pillShown = false; return; }
   const sb = el("sidebar").getBoundingClientRect();
@@ -2266,7 +2291,7 @@ function updateSvcFades() {
   svcFadeBottom.hidden = !canScroll || nav.scrollTop + nav.clientHeight >= nav.scrollHeight - 1;
 }
 nav.addEventListener("scroll", () => { positionPill(true); updateSvcFades(); });
-window.addEventListener("resize", () => { positionPill(true); updateSvcFades(); });
+onResizeCoalesced("rail", () => { positionPill(true); updateSvcFades(); });
 
 // Session usage order for the command palette's "Terakhir
 // dipakai" (v0.16.0): service ids, most recent first, kept
@@ -5285,7 +5310,7 @@ function paintLoadSegment(seg, id, left, width, visible) {
   const st = id ? loadState.get(id) : null;
   const v = id ? loadVisualFor(id) : null;
   const now = Date.now();
-  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reduced = prefersReducedMotion();
   const active = !!(st && (st.phase === "starting" || st.phase === "content" || st.phase === "dom"));
   const terminal = !!(st && (st.phase === "done" || st.phase === "failed"));
   if (!visible || !id || !st || (!active && !terminal) || width <= 0) {
@@ -5475,7 +5500,7 @@ el("crashWait").addEventListener("click", () => {
   render();
   invoke("service_wait_recovery", { id }).catch(() => {});
 });
-window.addEventListener("resize", () => { paintCrashPanel(); paintLoadBars(); });
+onResizeCoalesced("crash", () => { paintCrashPanel(); paintLoadBars(); });
 // Pin suspension at narrow widths (v0.19.0): crossing 1100px
 // either way repaints the drawer and re-syncs the strip, so
 // the panel hides when the window gets narrow and returns by
@@ -6154,7 +6179,7 @@ window.__TAURI__.event.listen("split-gate", (e) => {
   }
   refreshSplitBtn();
 });
-window.addEventListener("resize", () => layoutSplitChrome());
+onResizeCoalesced("split", () => layoutSplitChrome());
 
 // ------------------------------------------------------------------
 // First-open permission dialog (v0.8.8). WebView2 has no native
@@ -10648,7 +10673,7 @@ el("xlMuseAnalyzeBtn")?.addEventListener("click", async () => {
   el("agentInput").value = "Analisis file Excel yang sedang terbuka dan beri ringkasan.";
   el("agentInput").focus();
 });
-window.addEventListener("resize", () => xlEmbedSync(false));
+onResizeCoalesced("excel", () => xlEmbedSync(false));
 if (window.ResizeObserver) {
   new ResizeObserver(() => xlEmbedSync(false)).observe(el("xlExcelHost"));
 }

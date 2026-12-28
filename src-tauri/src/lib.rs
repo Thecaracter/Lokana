@@ -1789,10 +1789,12 @@ fn layout_services(app: &tauri::AppHandle, state: &AppState, window: &tauri::Win
                 // parked size on screen.
                 let _ = wv.set_position(LogicalPosition::new(PARK_POS, PARK_POS));
             }
-            set_bounds_logical(wv, park_rect.pos(), park_rect.size());
+            if last_rects.get(label) != Some(&park_rect) || move_first {
+                set_bounds_logical(wv, park_rect.pos(), park_rect.size());
+            }
             if blocked {
                 let _ = wv.hide();
-            } else {
+            } else if last_rects.get(label) != Some(&park_rect) {
                 let _ = wv.show();
             }
             applied.insert(label.to_string(), park_rect);
@@ -1807,10 +1809,12 @@ fn layout_services(app: &tauri::AppHandle, state: &AppState, window: &tauri::Win
             // final size (v0.19.2); the move back on close
             // changes position only.
             let rect = pane_rect_for(*rect, park_blocked);
-            set_bounds_logical(wv, rect.pos(), rect.size());
+            if last_rects.get(label) != Some(&rect) {
+                set_bounds_logical(wv, rect.pos(), rect.size());
+            }
             if blocked {
                 let _ = wv.hide();
-            } else {
+            } else if last_rects.get(label) != Some(&rect) || !was_visible.contains(label) {
                 let _ = wv.show();
             }
             applied.insert(label.clone(), rect);
@@ -2209,6 +2213,7 @@ fn create_service_webview(
     let mut load_incarnation_slot =
         std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
     let mut builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed.clone()))
+        .background_color(tauri::webview::Color(11, 16, 32, 255))
         .data_directory(data_dir)
         // Tauri's own drop handler replaces WebView2's on Windows,
         // so dropped files would never reach the page (no attaching
