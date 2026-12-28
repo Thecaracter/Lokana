@@ -33,6 +33,17 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Tag harus sama dengan versi kode
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: powershell
+        run: |
+          $tag = "${{ github.ref_name }}".TrimStart('v')
+          $conf = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $pkg = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $cargo = (Select-String -Path src-tauri/Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          Write-Host "tag=$tag tauri.conf=$conf package=$pkg cargo=$cargo"
+          if ($tag -ne $conf -or $tag -ne $pkg -or $tag -ne $cargo) { throw "versi tag tidak sama dengan versi kode: loop update" }
+          Write-Host "RUN_EXIT=0"
       - uses: actions/setup-node@v7
         with: { node-version: 24 }
       - uses: dtolnay/rust-toolchain@stable

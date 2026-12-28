@@ -117,9 +117,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.19-17");
-assert.equal(tauriConf.version, "0.3.19-17");
-assert.ok(cargoToml.includes('version = "0.3.19-17"'));
+assert.equal(pkg.version, "0.3.19-18");
+assert.equal(tauriConf.version, "0.3.19-18");
+assert.ok(cargoToml.includes('version = "0.3.19-18"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -284,8 +284,8 @@ assert.ok(html.includes('id="xlWelcome"') && html.includes('id="xlEmptyOpen"') &
 assert.ok(!html.includes('File Anda')); // v0.3.0 panel kiri lama dihapus
 assert.ok(js.includes("async function showExcelMain") && js.includes("async function hideExcelMain"));
 assert.ok(js.includes('el("excelSideBtn").addEventListener("click", toggleExcelMain)'));
-assert.ok(js.includes("if (excelMainOpen) await hideExcelMain(false)"));
-assert.ok(js.includes("!excelMainOpen) await invoke(\"set_services_parked\""));
+assert.ok(js.includes("if (excelMainOpen && !waSplitKeep) await hideExcelMain(false)"));
+assert.ok(js.includes("(!excelMainOpen || waExcelSplitOn())) await invoke(\"set_services_parked\""));
 assert.ok(!js.includes("openPanel(excelPanel)"));
 assert.ok(css.includes(".excelMain{left:var(--sidebar-w)!important")); // redesign 208px
 assert.ok(css.includes(".xlSimpleBody{grid-template-columns:minmax(0,1fr)!important")); // v0.3.1 no left sidebar
@@ -2209,7 +2209,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // fail-fast dialog modal. Tanpa bump versi.
 {
   const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkg.version, "0.3.19-17", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkg.version, "0.3.19-18", "penomoran kecil, tengah tetap 3");
   // 1 Stage marker LOKANA_COM_STAGE + label operasi di
   // Detail teknis timeout, stderr tail tidak dibuang.
   assert.ok(wsRs.includes('"LOKANA_COM_STAGE"')
@@ -2318,7 +2318,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // Tanpa bump versi.
 {
   const pkgJ = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkgJ.version, "0.3.19-17", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkgJ.version, "0.3.19-18", "penomoran kecil, tengah tetap 3");
   // 1 Judul: subjek Excel eksplisit, bukan "Belum muncul" saja.
   assert.ok(html.includes("<strong>Excel belum muncul di dalam Lokana.</strong>"),
     "judul banner Excel belum muncul");
@@ -2696,7 +2696,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "const popupLeft = sidebarW() + 24;",                                  // popup loadbar
     "window.innerWidth-sidebarW()-420",                                    // agent clamp
     'invoke("set_sidebar_hidden", { hidden: sidebarHidden })',
-    "hide_sidebar: sidebarHidden || document.body.classList.contains(\"xlHideSidebar\")",
+    "hide_sidebar: sidebarHidden || (!waExcelSplitOn() && document.body.classList.contains(\"xlHideSidebar\"))",
   ]) assert.ok(jsS.includes(frag), `geometri dinamis: ${frag}`);
   // Menu clamp tetap dari rect tombol + lebar popMenu 208
   // (bukan lebar sidebar): tidak ikut bergeser salah.
@@ -2735,8 +2735,8 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && glueS.includes("let base_lx = if rect.hide_sidebar { 0.0 } else { SIDEBAR_W };"),
     "embed glue Excel lx 0/208, ribbon utuh di bawah tab bar");
   // Versi tidak berubah (tugas tanpa rilis/bump).
-  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.19-17"'),
-    "versi 0.3.19-17");
+  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.19-18"'),
+    "versi 0.3.19-18");
   console.log("sidebar sembunyi total tests OK");
 }
 
@@ -2893,4 +2893,71 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.equal(svcById(null), undefined, "id null tidak error");
   assert.ok(js.includes("sidebarToggleChain = run.catch"), "toggle cepat diantrekan");
   console.log("v0.3.19-17 veto sidebar tests OK");
+}
+
+// v0.3.19-18 audit kesalahan sendiri: split WA+Excel bocor state,
+// render parsial permanen, update bridge, config rusak, Ctrl+K.
+{
+  // panelChanged hanya membaca; commit sesudah build tuntas.
+  assert.ok(js.includes("function panelSigCommit(name, sig)"), "panelSigCommit ada");
+  assert.ok(!/function panelChanged\(name, sig\) \{[^}]*panelSigs\.set/.test(js),
+    "panelChanged tidak mencatat signature sebelum build");
+  assert.ok(js.includes('panelSigCommit("rail", railSig)'), "rail commit sesudah build");
+  assert.ok(js.includes('panelSigCommit("inbox", inboxSig)'), "inbox commit sesudah build");
+  // Model perilaku: render throw di tengah tidak mengunci rebuild.
+  const sigs = new Map();
+  const panelChanged = (n, s) => sigs.get(n) !== s;
+  const panelSigCommit = (n, s) => sigs.set(n, s);
+  let children = 0;
+  const renderModel = (boom) => {
+    if (!panelChanged("rail", "sig") && children) return "skip";
+    children = 1;
+    if (boom) throw new Error("tile gagal");
+    children = 5;
+    panelSigCommit("rail", "sig");
+    return "built";
+  };
+  assert.throws(() => renderModel(true));
+  assert.equal(renderModel(false), "built", "render berikut membangun ulang, bukan parsial permanen");
+  assert.equal(children, 5);
+  // Split WA+Excel satu sumber kebenaran + unpark sesudah modal.
+  assert.ok(js.includes("function waExcelSplitOn()"), "waExcelSplitOn ada");
+  assert.ok(js.includes("async function clearWaExcelSplit()"), "clearWaExcelSplit ada");
+  assert.ok(js.includes("(!excelMainOpen || waExcelSplitOn())"), "closePanels/closeCmd unpark di split");
+  assert.ok(js.includes("waSplitKeep"), "switch ke WA mempertahankan split");
+  assert.ok(js.includes("if (!waExcelSplitOn()) await invoke(\"set_services_parked\", { parked: true })"),
+    "showExcelMain tidak memarkir WA di split");
+  assert.ok(css.includes("body.waExcelSplit.excelOpen.xlHideSidebar .excelMain"),
+    "split menang atas focus-hide sidebar Excel");
+  // Update bridge: Rust available tidak bergantung GitHub API,
+  // available=false tidak menutupi tag, arch persis saja.
+  assert.ok(js.includes("rustInfo.available ? String(rustInfo.version"), "rustLatest hanya bila available");
+  assert.ok(!js.includes('setups.find(a => a.name.toLowerCase().includes("_x64-setup"))'),
+    "tidak ada fallback installer x64 untuk arch lain");
+  assert.ok(!js.includes("|| setups[0]"), "tidak ada fallback setup pertama");
+  // Config rusak tidak membunuh script.
+  assert.ok(js.includes("if (!Array.isArray(v)) return structuredClone(DEFAULT_SERVICES);"),
+    "services bukan array jatuh ke default");
+  assert.ok(js.includes("Array.isArray(v) ? v.filter(x => typeof x === \"string\") : []"),
+    "pinned/disabled/collapsedGroups tervalidasi");
+  // Ctrl+K tidak dicuri saat terkunci/mengetik; lock menutup palet.
+  assert.ok(js.includes("if (appLocked) return;\n    const t = e.target;"), "Ctrl+K guard terkunci");
+  assert.ok(js.includes('const cmdPal = el("cmdPalette"); if (cmdPal) cmdPal.hidden = true;'),
+    "lock menutup palet Ctrl+K");
+  // Tutup tab companion/pane dibersihkan; tab scroll dipertahankan.
+  assert.ok(js.includes("if (splitOn && companionId === s.id) await clearCompanion();"),
+    "tutup tab companion membersihkan slot");
+  assert.ok(js.includes("box.scrollLeft = savedScrollLeft;"), "scroll tab dipertahankan");
+  assert.ok(js.includes("box.dataset.sig = sig;") && js.indexOf("box.dataset.sig = sig;") > js.indexOf("box.appendChild(xb);"),
+    "signature tab sesudah build");
+  // Rust updater race + workflow tag=versi.
+  const updRs = readFileSync("src-tauri/src/updater.rs", "utf8");
+  assert.ok(updRs.includes("generation: u64"), "updater generation counter");
+  assert.ok(updRs.includes("Unduhan update sedang berjalan."), "update_check ditolak saat download");
+  assert.ok(updRs.includes("backup {name} gagal"), "backup update jujur soal error");
+  const buildYml = readFileSync(".github/workflows/build.yml", "utf8");
+  assert.ok(buildYml.includes("Tag harus sama dengan versi kode"), "workflow assert tag=versi");
+  assert.ok(glueRs.includes("(prev.pane_left - next.pane_left).abs() > 1.0"),
+    "embed_rect_changed membandingkan pane_left");
+  console.log("v0.3.19-18 audit kesalahan sendiri tests OK");
 }

@@ -43,6 +43,9 @@ struct Pending {
 struct Inner {
     pending: Option<Pending>,
     downloading: bool,
+    // Naik tiap download mulai / cancel: completion task lama
+    // tidak boleh menimpa state sesudah cancel/check baru.
+    generation: u64,
     paused: bool,
     abort: Option<tauri::async_runtime::JoinHandle<()>>,
     last_error: String,
@@ -55,6 +58,7 @@ fn inner() -> &'static Mutex<Inner> {
         Mutex::new(Inner {
             pending: None,
             downloading: false,
+            generation: 0,
             paused: false,
             abort: None,
             last_error: String::new(),
@@ -129,6 +133,12 @@ pub fn arch_matches(asset_name: &str, arch: &str) -> bool {
 
 #[tauri::command]
 pub async fn update_check(app: AppHandle) -> Result<UpdateInfo, String> {
+    // Cek baru saat download berjalan dulu menimpa pending
+    // (bytes=None) lalu completion menimpa balik: state akhir
+    // tergantung balapan. Tolak; UI memakai hasil cek terakhir.
+    if inner().lock().unwrap().downloading {
+        return Err("Unduhan update sedang berjalan.".into());
+    }
     let current = app.package_info().version.to_string();
     log_line(&app, &format!("check from v{current}"));
     let updater = app
@@ -200,8 +210,10 @@ pub fn update_download(app: AppHandle) -> Result<(), String> {
         };
         g.downloading = true;
         g.paused = false;
-        update
+        g.generation += 1;
+        (update, g.generation)
     };
+    let (pending, generation) = pending;
     let update = pending;
     let version = update.version.clone();
     log_line(&app, &format!("download v{version} started"));
@@ -239,6 +251,11 @@ pub fn update_download(app: AppHandle) -> Result<(), String> {
                 let size = bytes.len() as u64;
                 log_line(&app2, &format!("download v{version} verified {size} bytes"));
                 let mut g = inner().lock().unwrap();
+                if g.generation != generation {
+                    // Sudah di-cancel / diganti download baru:
+                    // hasil lama tidak boleh menghidupkan ready.
+                    return;
+                }
                 g.downloading = false;
                 g.abort = None;
                 g.pending = Some(Pending { update, bytes: Some(bytes) });
@@ -247,6 +264,12 @@ pub fn update_download(app: AppHandle) -> Result<(), String> {
                      "Update terunduh dan tanda tangannya terverifikasi. Siap dipasang.");
             }
             Err(e) => {
+                {
+                    let g = inner().lock().unwrap();
+                    if g.generation != generation {
+                        return;
+                    }
+                }
                 let paused = inner().lock().unwrap().paused;
                 let msg = if paused {
                     "Unduhan dijeda. Lanjutkan untuk mengunduh ulang dari awal.".to_string()
@@ -277,6 +300,7 @@ pub fn update_cancel(app: AppHandle, pause: bool) -> Result<(), String> {
     }
     g.paused = pause;
     g.downloading = false;
+    g.generation += 1;
     if let Some(p) = g.pending.as_mut() {
         p.bytes = None;
     }
@@ -301,7 +325,10 @@ fn backup_user_data(app: &AppHandle) -> Result<String, String> {
     for name in ["config.json", "workspaces.json", "notifications.json"] {
         let src = dir.join(name);
         if src.is_file() {
-            let _ = std::fs::copy(&src, dest.join(name));
+            // Error copy tidak boleh ditelan lalu log mengklaim
+            // backup sukses.
+            std::fs::copy(&src, dest.join(name))
+                .map_err(|e| format!("backup {name} gagal: {e}"))?;
         }
     }
     Ok(dest.to_string_lossy().into_owned())
@@ -316,17 +343,29 @@ pub fn update_install(app: AppHandle) -> Result<(), String> {
         }
         g.pending.take()
     };
-    let Some(Pending { update, bytes: Some(bytes) }) = pending else {
-        // Put nothing back: install without a verified
-        // download is refused, old version keeps running.
-        return Err("Update belum terunduh/terverifikasi. Unduh dulu.".into());
+    let (update, bytes) = match pending {
+        Some(Pending { update, bytes: Some(bytes) }) => (update, bytes),
+        other => {
+            // Install tanpa download terverifikasi ditolak, tapi
+            // pending dikembalikan supaya tombol Unduh tetap bisa
+            // memakai hasil cek yang sama.
+            if let Some(p) = other {
+                inner().lock().unwrap().pending = Some(p);
+            }
+            return Err("Update belum terunduh/terverifikasi. Unduh dulu.".into());
+        }
     };
     // Re-verify immediately before install (bytes could only
     // come from the plugin, but the check is cheap).
     if let Err(e) = update.verify(&bytes) {
         let msg = format!("Verifikasi tanda tangan gagal: {e}. Update tidak dipasang.");
         log_line(&app, &msg);
-        inner().lock().unwrap().last_error = msg.clone();
+        let mut g = inner().lock().unwrap();
+        g.last_error = msg.clone();
+        // Kembalikan pending: dulu take() membuangnya sehingga
+        // satu verify gagal memaksa unduh ulang dari nol.
+        g.pending = Some(Pending { update, bytes: Some(bytes) });
+        drop(g);
         emit(&app, "error", 0, 0, 0, &msg);
         return Err(msg);
     }

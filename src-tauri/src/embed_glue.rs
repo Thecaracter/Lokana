@@ -479,6 +479,7 @@ pub fn embed_rect_changed(prev: &EmbedRect, next: &EmbedRect) -> bool {
         || (prev.vw - next.vw).abs() > 1.0
         || (prev.vh - next.vh).abs() > 1.0
         || (prev.drawer_w - next.drawer_w).abs() > 1.0
+        || (prev.pane_left - next.pane_left).abs() > 1.0
 }
 
 /// Interval monitor adaptif (murni, veto ronde 2): 120ms saat

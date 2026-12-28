@@ -65,17 +65,24 @@ const DEFAULT_SERVICES = [
 
 const store = {
   load() {
-    try { return JSON.parse(localStorage.getItem("lokana.services")) || structuredClone(DEFAULT_SERVICES); }
-    catch { return structuredClone(DEFAULT_SERVICES); }
+    try {
+      const v = JSON.parse(localStorage.getItem("lokana.services"));
+      // Config/impor rusak (bukan array / entri bukan objek) tidak
+      // boleh membunuh script di healDuplicateIds/render: sidebar
+      // kosong total. Entri sehat dipertahankan apa adanya.
+      if (!Array.isArray(v)) return structuredClone(DEFAULT_SERVICES);
+      const clean = v.filter(x => x && typeof x === "object" && typeof x.id === "string" && x.id && typeof x.name === "string" && typeof x.url === "string");
+      return clean.length ? clean : structuredClone(DEFAULT_SERVICES);
+    } catch { return structuredClone(DEFAULT_SERVICES); }
   },
   save(list) { storageSet("lokana.services", JSON.stringify(list)); scheduleConfigSave(); if (typeof pushAgentConfig === "function") pushAgentConfig(); },
   pinned() {
-    try { return new Set(JSON.parse(localStorage.getItem("lokana.pinned") || "[]")); }
+    try { const v = JSON.parse(localStorage.getItem("lokana.pinned") || "[]"); return new Set(Array.isArray(v) ? v.filter(x => typeof x === "string") : []); }
     catch { return new Set(); }
   },
   savePinned(set) { storageSet("lokana.pinned", JSON.stringify([...set])); scheduleConfigSave(); },
   disabled() {
-    try { return new Set(JSON.parse(localStorage.getItem("lokana.disabled") || "[]")); }
+    try { const v = JSON.parse(localStorage.getItem("lokana.disabled") || "[]"); return new Set(Array.isArray(v) ? v.filter(x => typeof x === "string") : []); }
     catch { return new Set(); }
   },
   saveDisabled(set) { storageSet("lokana.disabled", JSON.stringify([...set])); scheduleConfigSave(); },
@@ -336,6 +343,11 @@ const el = (id) => document.getElementById(id);
 const SIDEBAR_W_OPEN = 208;
 let sidebarHidden = localStorage.getItem("lokana.sidebarHidden") === "1";
 function sidebarW() { return sidebarHidden ? 0 : SIDEBAR_W_OPEN; }
+// Split WA+Excel: body class adalah sumber kebenaran yang bisa
+// dibaca fungsi awal file (let waExcelSplit dideklarasikan di
+// akhir file; membacanya dari showExcelMain/closePanels sebelum
+// deklarasi dieksekusi = TDZ). Semua jalur wajib lewat sini.
+function waExcelSplitOn() { return document.body.classList.contains("waExcelSplit"); }
 function applySidebarChrome() {
   document.body.classList.toggle("sidebarHidden", sidebarHidden);
   document.documentElement.style.setProperty("--sidebar-w", sidebarW() + "px");
@@ -412,10 +424,13 @@ function renderSig(parts) {
 }
 const panelSigs = new Map();
 function panelChanged(name, sig) {
-  if (panelSigs.get(name) === sig) return false;
-  panelSigs.set(name, sig);
-  return true;
+  // Hanya MEMBACA: signature dicatat panelSigCommit() sesudah
+  // build selesai. Lama dicatat di sini, jadi render yang throw
+  // di tengah (satu tile sempat masuk) membuat render berikut
+  // melewati rebuild selamanya = sidebar parsial permanen.
+  return panelSigs.get(name) !== sig;
 }
+function panelSigCommit(name, sig) { panelSigs.set(name, sig); }
 // Power hints for Rust adaptive polling + idle reaper, and the
 // animation-saving body class (unfocused / hidden / battery
 // saver / reduced motion). Battery API is best-effort.
@@ -710,7 +725,7 @@ function endManualMute() {
 // there. Names compare case-insensitively everywhere here: the
 // list never holds two names that differ only by case.
 let groups = [];
-let collapsedGroups = new Set((() => { try { return JSON.parse(localStorage.getItem("lokana.collapsedGroups") || "[]"); } catch { return []; } })());
+let collapsedGroups = new Set((() => { try { const v = JSON.parse(localStorage.getItem("lokana.collapsedGroups") || "[]"); return Array.isArray(v) ? v.filter(x => typeof x === "string") : []; } catch { return []; } })());
 function sameGroupName(a, b) {
   return String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
 }
@@ -1241,7 +1256,13 @@ async function setCompanion(s) {
       await invoke("set_service_zoom", { id: s.id, scale: zoomFor(s.id) });
     }
     await invoke("split_set_companion", { id: s.id, url: s.url });
-  } catch { /* pane stays empty; the picker remains available */ }
+  } catch {
+    // Gagal: jangan tinggalkan pane kosong berheader nama
+    // layanan dengan picker tersembunyi.
+    companionId = null;
+    saveSplitPrefs();
+    showToast(s.name + " belum berhasil dibuka sebagai pendamping. Pilih lagi dari daftar.");
+  }
   layoutSplitChrome();
   if (!s.permAsked) openPermDialog(s);
 }
@@ -1507,7 +1528,7 @@ async function openPanel(panel) {
   // Park the panes shown off-screen at their final size
   // (v0.19.2), never hide: the old hide/show cycle painted
   // a black first frame and reflowed the page on close.
-  await invoke("set_services_parked", { parked: true });
+  await invoke("set_services_parked", { parked: true }).catch(() => {});
   panel.hidden = false;
   paintLoadBars();
   const f = panel.querySelector("input:not([type='file']), button:not([disabled])");
@@ -1559,7 +1580,8 @@ async function closePanels() {
   // no matter which close path ran — the lock screen owns the
   // window until unlockApp restores them, and locking clears
   // the modal park in Rust, so there is nothing to restore.
-  if (!appLocked && !excelMainOpen) await invoke("set_services_parked", { parked: false });
+  if (!appLocked && (!excelMainOpen || waExcelSplitOn())) await invoke("set_services_parked", { parked: false }).catch(() => {});
+  if (waExcelSplitOn() && typeof xlEmbedSync === "function") xlEmbedSync(false);
   paintLoadBars();
   if (lastFocus && document.contains(lastFocus) && !lastFocus.closest("[hidden]")) lastFocus.focus();
 }
@@ -2003,7 +2025,7 @@ function render() {
     [...unread.entries()].map(([k, v]) => k + ":" + v).join(","),
     [...crashedServices.keys()].sort().join(","),
     [...collapsedGroups].sort().join(","),
-    services.map(x => [x.id, x.name, x.img || "", x.color || "", groupOf(x) || ""].join("|")).join(";"),
+    services.map(x => [x.id, x.name, x.img || "", x.color || "", groupOf(x) || "", x.glyph || "", x.icon || "", x.hue || 0, x.url || "", x.brand || "", x.iconColor || ""].join("|")).join(";"),
   ]);
   if (!panelChanged("rail", railSig) && nav.children.length) {
     positionPill(false);
@@ -2150,6 +2172,7 @@ function render() {
   paintParkedBtn();
   if (!parkedPanel.hidden) renderParkedGrid();
   paintLoadBars();
+  panelSigCommit("rail", railSig);
 }
 
 // Parked disabled services (v0.19.0): one button at the foot
@@ -2357,7 +2380,15 @@ function scrollActiveTileIntoView() {
   if (active) active.scrollIntoView({ block: "nearest", behavior: "auto" });
 }
 
-async function switchTo(s) {
+let switchChain = Promise.resolve();
+function switchTo(s) {
+  // Serial: klik cepat WA->Gmail tidak boleh selesai terbalik
+  // (pane terlihat Gmail, tab aktif WA, atau sebaliknya).
+  const run = switchChain.then(() => switchToInner(s));
+  switchChain = run.catch(() => {});
+  return run;
+}
+async function switchToInner(s) {
   closedTabs.delete(s.id);
   const mySwitch = ++switchSeq;
   if (disabled.has(s.id)) return;
@@ -2366,7 +2397,13 @@ async function switchTo(s) {
   // asks first instead of being discarded silently.
   if (editIsDirty()) { confirmDiscardEdit(() => switchTo(s)); return; }
   if (allPanels.some(p => !p.hidden)) await closePanels();
-  if (excelMainOpen) await hideExcelMain(false);
+  // Split WA+Excel: pindah ke WA sendiri mempertahankan split
+  // (Excel tetap separuh kanan); pindah ke layanan lain keluar
+  // split dulu, kalau tidak pane layanan tinggal separuh lebar
+  // dan flag Rust WA_EXCEL_SPLIT bocor selamanya.
+  const waSplitKeep = waExcelSplitOn() && excelMainOpen && (/whatsapp/i.test(s.name) || /whatsapp/i.test(s.url || ""));
+  if (waExcelSplitOn() && !waSplitKeep && typeof clearWaExcelSplit === "function") await clearWaExcelSplit();
+  if (excelMainOpen && !waSplitKeep) await hideExcelMain(false);
   // Drawer on a switch (v0.19.0): a temporary drawer closes
   // as it always did; downloads over the pin collapse back to
   // the pinned notifications; the pinned panel itself stays
@@ -2445,6 +2482,11 @@ async function switchTo(s) {
     el("ramNote").classList.remove("error");
     openedOk = true;
     hideServiceLoading();
+    if (waSplitKeep) {
+      await invoke("set_services_parked", { parked: false }).catch(() => {});
+      if (typeof xlEmbedSync === "function") xlEmbedSync(false);
+      renderTabs();
+    }
   } catch (err) {
     hideServiceLoading();
     if (mySwitch === switchSeq) {
@@ -4427,7 +4469,7 @@ function showToast(text, title) {
 // "lokana-update") never enter this drawer: they keep
 // their own updater flow, exactly as before.
 let downloads = [];
-try { downloads = JSON.parse(localStorage.getItem("lokana.downloads") || "[]"); } catch { downloads = []; }
+try { const dv = JSON.parse(localStorage.getItem("lokana.downloads") || "[]"); downloads = Array.isArray(dv) ? dv.filter(x => x && typeof x === "object") : []; } catch { downloads = []; }
 let activeDownloads = 0;
 let installerPath = ""; // set when an update installer finishes downloading
 // Paths downloaded in THIS session only (T8): the history
@@ -5044,10 +5086,8 @@ function inboxDayLabel(ms) {
 
 function renderInbox() {
   const inboxSig = renderSig([
-    inboxItems.length,
-    inboxItems[0] ? inboxItems[0].at_ms + inboxItems[0].title : "",
-    inboxItems[inboxItems.length - 1] ? inboxItems[inboxItems.length - 1].at_ms : "",
-    inboxUnreadSnapshot.size,
+    inboxItems.map(x => [x.at_ms, x.service_id || "", x.title || "", x.body || ""].join("|")).join(";"),
+    [...inboxUnreadSnapshot].sort().join(","),
     services.map(x => x.id + x.name).join(","),
   ]);
   if (!panelChanged("inbox", inboxSig) && el("inboxList").children.length) return;
@@ -5067,6 +5107,7 @@ function renderInbox() {
     sub.textContent = "Notifikasi dari semua layanan akan terkumpul di sini.";
     wrap.append(ic, t, sub);
     list.appendChild(wrap);
+    panelSigCommit("inbox", inboxSig);
     return;
   }
   let lastDay = null;
@@ -5141,6 +5182,7 @@ function renderInbox() {
     }
     list.appendChild(row);
   }
+  panelSigCommit("inbox", inboxSig);
 }
 
 async function openInbox() {
@@ -5809,6 +5851,11 @@ async function lockApp() {
   el("lockPin").disabled = false;
   el("lockUnlockBtn").disabled = false;
   await closePanels().catch(() => {});
+  // Palet Ctrl+K dan popup Buka file bukan anggota allPanels:
+  // tanpa ini mereka tetap terbuka di belakang layar kunci dan
+  // muncul lagi sesudah unlock dengan layanan ter-unpark.
+  const cmdPal = el("cmdPalette"); if (cmdPal) cmdPal.hidden = true;
+  const xlPop = el("xlFilePopup"); if (xlPop) xlPop.hidden = true;
   lockMuteHold = true;
   evaluateMute();
   el("lockPin").value = "";
@@ -6449,19 +6496,31 @@ async function checkUpdate(manual) {
   // GitHub API below only enriches size/notes/fallback.
   let rustInfo = null;
   try { rustInfo = await invoke("update_check"); } catch (e) { rustInfo = null; }
+  // GitHub API hanya pengaya (ukuran/catatan/fallback legacy).
+  // Dulu kegagalannya (rate-limit/offline) membatalkan seluruh
+  // cek walau Rust sudah tahu ada update: titik merah tidak
+  // menyala. Sebaliknya rustInfo available=false mengembalikan
+  // version=current dan menutupi tag GitHub yang lebih baru.
+  let rel = null;
   try {
     const res = await fetch(updateSourceUrl(), {
       headers: { "Accept": "application/vnd.github+json" },
     });
-    if (!res.ok) throw new Error("http " + res.status);
-    const payload = await res.json();
-    let rel = payload;
-    // The fetch succeeded: only now is the check schedule consumed.
-    // A failed check (offline at startup, say) must not burn the
-    // day's slot the way the pre-v0.8.0 code did.
-    localStorage.setItem("lokana.lastUpdateCheck", new Date().toDateString()); scheduleConfigSave();
-    const latest = String((rustInfo && rustInfo.version) || rel.tag_name || "").replace(/^v/, "");
-    if (!latest || !appVer) throw new Error("no version");
+    if (res.ok) rel = await res.json();
+  } catch { rel = null; }
+  try {
+    if (!rustInfo && !rel) throw new Error("no source");
+    if (rel) {
+      localStorage.setItem("lokana.lastUpdateCheck", new Date().toDateString()); scheduleConfigSave();
+    }
+    const current = appVer || (rustInfo && rustInfo.current_version) || "";
+    const rustLatest = rustInfo && rustInfo.available ? String(rustInfo.version || "").replace(/^v/, "") : "";
+    const ghLatest = rel ? String(rel.tag_name || "").replace(/^v/, "") : "";
+    const latest = rustLatest && ghLatest
+      ? (versionNewer(ghLatest, rustLatest) ? ghLatest : rustLatest)
+      : (rustLatest || ghLatest);
+    if (!latest || !current) throw new Error("no version");
+    if (!appVer) appVer = current;
     if (!versionNewer(latest, appVer)) {
       pendingLatest = "";
       refreshUpdateDot();
@@ -6469,18 +6528,18 @@ async function checkUpdate(manual) {
       return;
     }
     // Pick the setup.exe matching this build's architecture
-    // (x64 / x86 / arm64); unknown arch falls back to x64, and a
-    // release without the exact arch falls back to x64 then any setup.
+    // EXACTLY. Dulu fallback ke x64/setup pertama: digest asset
+    // salah-arch itu lulus verifikasi SHA-256 dan installer
+    // arch salah terpasang. Tanpa asset persis, jalur plugin
+    // Rust tetap jalan; legacy download tidak ditawarkan.
     let archToken = "x64";
     try {
       const arch = String(await invoke("app_arch")).toLowerCase();
       archToken = arch === "aarch64" || arch === "arm64" ? "arm64"
         : arch === "x86" || arch === "i686" || arch === "i386" ? "x86" : "x64";
     } catch {}
-    const setups = (rel.assets || []).filter(a => /setup\.exe$/i.test(a.name));
-    const asset = setups.find(a => a.name.toLowerCase().includes("_" + archToken + "-setup"))
-      || setups.find(a => a.name.toLowerCase().includes("_x64-setup"))
-      || setups[0];
+    const setups = ((rel && rel.assets) || []).filter(a => /setup\.exe$/i.test(a.name));
+    const asset = setups.find(a => a.name.toLowerCase().includes("_" + archToken + "-setup"));
     // S7 (v0.17.2): no "first asset" fallback — only a setup
     // installer is accepted. The digest GitHub publishes for
     // the asset is the trust anchor for the Install button.
@@ -6489,7 +6548,7 @@ async function checkUpdate(manual) {
     // stays reachable through "Buka di browser" (updateReleaseUrl).
     updateAssetUrl = asset ? asset.browser_download_url : "";
     updateAssetSize = asset ? Number(asset.size) || 0 : 0;
-    updateReleaseUrl = rel.html_url || "";
+    updateReleaseUrl = (rel && rel.html_url) || "";
     updateAssetSha256 = asset && typeof asset.digest === "string"
       ? String(asset.digest).replace(/^sha256:/i, "").toLowerCase() : "";
     pendingLatest = latest;
@@ -6503,14 +6562,14 @@ async function checkUpdate(manual) {
     if (installerReady()) verifyInstaller();
     // S26: say plainly when the release carries no setup.exe —
     // the Download button is hidden, the browser link is the way.
-    if (!asset) updateNote("Rilis ini tidak membawa installer setup.exe — unduh dari halaman rilis lewat \"Buka di browser\".");
+    if (!asset && !rustLatest) updateNote("Rilis ini tidak membawa installer setup.exe untuk arsitektur " + archToken + " — unduh dari halaman rilis lewat \"Buka di browser\".");
     refreshUpdateDot();
     el("updateTitle").textContent = "Lokana v" + latest + " tersedia";
     el("updateCurrent").textContent = "v" + appVer;
     el("updateNew").textContent = "v" + latest;
     el("updateSize").textContent = updateAssetSize ? fmtBytes(updateAssetSize) : "-";
     el("updateArch").textContent = archToken;
-    el("updateBody").textContent = ((rustInfo && rustInfo.body) || rel.body || "").trim() || "Catatan rilis tidak tersedia.";
+    el("updateBody").textContent = ((rustInfo && rustInfo.body) || (rel && rel.body) || "").trim() || "Catatan rilis tidak tersedia.";
     refreshUpdateLog();
     // Automatic checks only light the dot; the panel opens from the
     // button (or a manual check), never by popping up on its own.
@@ -7747,8 +7806,8 @@ async function reloadImportedState(oldUrls, oldPinned) {
   applyTheme();
   batik = localStorage.getItem("lokana.batik") === "mati" ? "mati" : "halus";
   applyBatik();
-  try { zoomByService = JSON.parse(localStorage.getItem("lokana.zoomByService") || "{}"); } catch { zoomByService = {}; }
-  try { downloads = JSON.parse(localStorage.getItem("lokana.downloads") || "[]"); } catch { downloads = []; }
+  try { const zv = JSON.parse(localStorage.getItem("lokana.zoomByService") || "{}"); zoomByService = zv && typeof zv === "object" && !Array.isArray(zv) ? zv : {}; } catch { zoomByService = {}; }
+  try { const dv = JSON.parse(localStorage.getItem("lokana.downloads") || "[]"); downloads = Array.isArray(dv) ? dv.filter(x => x && typeof x === "object") : []; } catch { downloads = []; }
   renderDlBtn();
   el("showNamesToggle").checked = showNames;
   el("themeSel").value = theme;
@@ -7911,7 +7970,7 @@ window.addEventListener("keydown", async (e) => {
 const ZOOM_STEPS = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
 function getDefaultZoom() { return parseFloat(localStorage.getItem("lokana.zoom") || "1") || 1; }
 let zoomByService = {};
-try { zoomByService = JSON.parse(localStorage.getItem("lokana.zoomByService") || "{}"); } catch { zoomByService = {}; }
+try { const zv = JSON.parse(localStorage.getItem("lokana.zoomByService") || "{}"); zoomByService = zv && typeof zv === "object" && !Array.isArray(zv) ? zv : {}; } catch { zoomByService = {}; }
 function zoomFor(id) { return (id && zoomByService[id]) || getDefaultZoom(); }
 function zoomIdxFor(id) {
   const i = ZOOM_STEPS.indexOf(zoomFor(id));
@@ -9130,7 +9189,7 @@ async function applyConfigFromRust() {
     applyTheme();
     batik = localStorage.getItem("lokana.batik") === "mati" ? "mati" : "halus";
     applyBatik();
-    try { zoomByService = JSON.parse(localStorage.getItem("lokana.zoomByService") || "{}"); } catch { zoomByService = {}; }
+    try { const zv = JSON.parse(localStorage.getItem("lokana.zoomByService") || "{}"); zoomByService = zv && typeof zv === "object" && !Array.isArray(zv) ? zv : {}; } catch { zoomByService = {}; }
     el("showNamesToggle").checked = showNames;
     el("themeSel").value = theme;
     el("batikSel").value = batik;
@@ -9230,13 +9289,18 @@ async function xlRefreshWorkspaces(autoScan) {
     for (const op of ["create", "read", "edit", "delete"]) {
       const label = document.createElement("label");
       const box = document.createElement("input"); box.type = "checkbox"; box.checked = !!ws.permissions[op];
-      box.addEventListener("change", async () => {
-        const next = { ...ws.permissions, [op]: box.checked };
+      box.addEventListener("change", () => {
+        // Serial per workspace: dua checkbox cepat tidak boleh
+        // saling menimpa dari snapshot izin basi.
+        const checkedNow = box.checked;
+        ws._permChain = (ws._permChain || Promise.resolve()).then(async () => {
+        const next = { ...ws.permissions, [op]: checkedNow };
         try {
           await invoke("ws_set_permissions", { id: ws.id, create: next.create, read: next.read, edit: next.edit, delete: next.delete });
           ws.permissions = next;
-          showToast("Izin " + op + " " + (box.checked ? "dinyalakan" : "dimatikan") + " untuk " + ws.name);
-        } catch (e) { box.checked = !box.checked; xlErr(e); }
+          showToast("Izin " + op + " " + (checkedNow ? "dinyalakan" : "dimatikan") + " untuk " + ws.name);
+        } catch (e) { box.checked = !checkedNow; xlErr(e); }
+        }).catch(() => {});
       });
       label.append(box, document.createTextNode({ create: "Buat", read: "Baca", edit: "Edit", delete: "Hapus" }[op] || op));
       perms.appendChild(label);
@@ -9436,10 +9500,21 @@ el("xlChromeRestore").addEventListener("click", () => { xlView.header = true; xl
 for (const [edgeId, peekClass] of [["xlEdgeTop", "xlPeekHeader"], ["xlEdgeLeft", "xlPeekSidebar"]]) {
   const edge = el(edgeId); if (!edge) continue;
   edge.addEventListener("mouseenter", () => document.body.classList.add(peekClass));
-  edge.addEventListener("mouseleave", () => document.body.classList.remove(peekClass));
+  edge.addEventListener("mouseleave", (e) => {
+    const to = e.relatedTarget;
+    if (to && to.closest && (to.closest("#topbar") || to.closest("#sidebar"))) return;
+    document.body.classList.remove(peekClass);
+  });
 }
 for (const [chromeId, peekClass] of [["topbar", "xlPeekHeader"], ["sidebar", "xlPeekSidebar"]]) {
   const chrome = el(chromeId); if (!chrome) continue;
+  // Masuk chrome menahan peek (dulu hanya mouseleave: gerak dari
+  // strip tepi ke tombol = peek mati sebelum bisa diklik).
+  chrome.addEventListener("mouseenter", () => {
+    if (document.body.classList.contains("xlHideHeader") || document.body.classList.contains("xlHideSidebar")) {
+      document.body.classList.add(peekClass);
+    }
+  });
   chrome.addEventListener("mouseleave", () => document.body.classList.remove(peekClass));
 }
 el("xlZoom")?.addEventListener("input", () => { xlView.zoom = Number(el("xlZoom").value); xlViewSave(); xlApplyView(); });
@@ -9628,7 +9703,11 @@ async function showExcelMain() {
   el("activeName").innerHTML = msIcon("table_chart", "msIcon");
   paintExcelMainState(); xlApplyView();
   if (typeof xlEmbedSync === "function") xlEmbedSync(false);
-  await invoke("set_services_parked", { parked: true }).catch(() => {});
+  // Di split WA+Excel, WA separuh kiri TIDAK diparkir; klik tab
+  // Excel saat split dulu memarkir WA = separuh kiri kosong.
+  if (!waExcelSplitOn()) await invoke("set_services_parked", { parked: true }).catch(() => {});
+  else await invoke("set_services_parked", { parked: false }).catch(() => {});
+  renderTabs(); render();
   xlRecentRender();
   xlRefreshWorkspaces(true);
   xlTabsRestore();
@@ -9638,6 +9717,9 @@ async function showExcelMain() {
 async function hideExcelMain(restoreService = true) {
   if (!excelMainOpen) return;
   excelMainOpen = false;
+  // Keluar Excel = keluar split WA+Excel juga: flag Rust dan
+  // body class tidak boleh bocor membuat layanan separuh lebar.
+  if (typeof clearWaExcelSplit === "function") await clearWaExcelSplit();
   // v0.3.3: Excel owned window wajib hide dan DITUNGGU sebelum
   // layanan lain (WA/YouTube/dll) tampil, agar tidak tembus.
   if (typeof xlEmbedHideNow === "function") await xlEmbedHideNow();
@@ -9652,6 +9734,7 @@ async function hideExcelMain(restoreService = true) {
     await invoke("set_services_parked", { parked: false }).catch(() => {});
   }
   paintLoadBars();
+  renderTabs(); render();
 }
 async function toggleExcelMain() {
   if (excelMainOpen) await hideExcelMain(true);
@@ -10042,6 +10125,10 @@ async function aiPollOnce() {
         mcpConsentCurrent = pending[0];
         el("mcpConsentBody").textContent = mcpConsentCurrent.summary || mcpConsentCurrent.tool;
         el("mcpConsentPanel").hidden = false;
+        // Panel izin bukan anggota allPanels: parkir layanan +
+        // sembunyikan Excel supaya tidak tembus di atasnya.
+        invoke("set_services_parked", { parked: true }).catch(() => {});
+        if (typeof xlEmbedSync === "function") xlEmbedSync(false);
         el("mcpConsentDeny").focus();
       }
     } else {
@@ -10096,6 +10183,8 @@ async function mcpConsentDecide(approve) {
   const id = mcpConsentCurrent.id;
   mcpConsentCurrent = null;
   el("mcpConsentPanel").hidden = true;
+  if (!appLocked && (!excelMainOpen || waExcelSplitOn())) invoke("set_services_parked", { parked: false }).catch(() => {});
+  if (typeof xlEmbedSync === "function") xlEmbedSync(false);
   try {
     await invoke("mcp_consent_decide", { id, approve });
     showToast(approve ? "Diizinkan sekali." : "Ditolak. Tidak dieksekusi.");
@@ -10228,14 +10317,15 @@ function xlEmbedRect() {
   if (drawer_w > 0) w = Math.max(320, window.innerWidth - drawer_w - panel.left);
   return { x: panel.left, y: panel.top + tab_h, w, h, scale: window.devicePixelRatio || 1, vw: window.innerWidth, vh: window.innerHeight,
     drawer_w, pane_left: document.body.classList.contains("waExcelSplit") ? panel.left : 0,
-    hide_sidebar: sidebarHidden || document.body.classList.contains("xlHideSidebar"),
+    hide_sidebar: sidebarHidden || (!waExcelSplitOn() && document.body.classList.contains("xlHideSidebar")),
     hide_header: document.body.classList.contains("xlHideHeader"), tab_h };
 }
 function xlEmbedModalOpen() {
   return [...document.querySelectorAll(".picker")].some(n => !n.hidden)
     || !el("scrim").hidden
     || !(el("xlFilePopup")?.hidden ?? true)
-    || !(el("cmdPalette")?.hidden ?? true);
+    || !(el("cmdPalette")?.hidden ?? true)
+    || !(el("mcpConsentPanel")?.hidden ?? true);
 }
 // Iterasi 2 B1/B2: ONE serialized queue for hide + resize.
 // xlEmbedHideNow used to invoke the backend directly, outside
@@ -10828,9 +10918,24 @@ const closedTabs = new Set();
 async function closeTabService(s) {
   closedTabs.add(s.id);
   try { await invoke("close_webview", { id: s.id }); } catch {}
+  // Tutup tab yang sedang jadi companion/pane grid/WA split:
+  // slotnya wajib dibersihkan, kalau tidak pane kosong dengan
+  // header nama layanan yang sudah berhenti total.
+  if (splitOn && companionId === s.id) await clearCompanion();
+  for (const slot of [2, 3]) {
+    if (paneIds[slot] === s.id) await setGridPane(slot, null);
+  }
+  if (waExcelSplitOn() && (activeId === s.id || /whatsapp/i.test(s.name) || /whatsapp/i.test(s.url || ""))) {
+    await clearWaExcelSplit();
+    if (excelMainOpen) {
+      await invoke("set_services_parked", { parked: true }).catch(() => {});
+      xlEmbedSync(false);
+    }
+  }
   if (activeId === s.id) {
     activeId = null;
-    el("activeName").textContent = "Lokana";
+    el("activeName").textContent = excelMainOpen ? "" : "Lokana";
+    if (excelMainOpen) el("activeName").innerHTML = msIcon("table_chart", "msIcon");
     syncWelcome();
   }
   renderTabs(); render();
@@ -10839,8 +10944,8 @@ function renderTabs() {
   const box = el("tabList"); if (!box) return;
   const sig = services.map(s => s.id + s.name + (unread.get(s.id) || 0)).join(";")
     + "|" + activeId + "|" + excelMainOpen + "|" + muteOnNow() + "|" + [...disabled].join(",") + "|" + [...closedTabs].join(",");
-  if (box.dataset.sig === sig) return;
-  box.dataset.sig = sig;
+  if (box.dataset.sig === sig && box.children.length) return;
+  const savedScrollLeft = box.scrollLeft;
   box.innerHTML = "";
   for (const s of services) {
     if (disabled.has(s.id) || closedTabs.has(s.id)) continue;
@@ -10870,11 +10975,37 @@ function renderTabs() {
   const xn = document.createElement("span"); xn.textContent = "Excel"; xb.appendChild(xn);
   xb.addEventListener("click", () => showExcelMain());
   box.appendChild(xb);
+  box.scrollLeft = savedScrollLeft;
+  // Signature sesudah build tuntas (lihat panelChanged).
+  box.dataset.sig = sig;
 }
 // Split WA + Excel berdampingan
 let waExcelSplit = false;
-async function setWaExcelSplit(on) {
-  waExcelSplit = !!on;
+async function clearWaExcelSplit() {
+  if (!waExcelSplitOn()) { waExcelSplit = false; return; }
+  waExcelSplit = false;
+  document.body.classList.remove("waExcelSplit");
+  el("waExcelSplitBtn")?.setAttribute("aria-pressed", "false");
+  try { await invoke("set_wa_excel_split", { on: false }); } catch {}
+}
+let waExcelSplitChain = Promise.resolve();
+function setWaExcelSplit(on) {
+  const run = waExcelSplitChain.then(() => setWaExcelSplitInner(on));
+  waExcelSplitChain = run.catch(() => {});
+  return run;
+}
+async function setWaExcelSplitInner(on) {
+  if (!on) {
+    await clearWaExcelSplit();
+    // Matikan split saat Excel terbuka: WA wajib parkir lagi,
+    // kalau tidak WA native melebar menimpa panel Excel.
+    if (excelMainOpen) await invoke("set_services_parked", { parked: true }).catch(() => {});
+    else if (!appLocked) await invoke("set_services_parked", { parked: false }).catch(() => {});
+    if (typeof xlEmbedSync === "function") xlEmbedSync(false);
+    renderTabs(); render();
+    return;
+  }
+  waExcelSplit = true;
   document.body.classList.toggle("waExcelSplit", waExcelSplit);
   el("waExcelSplitBtn").setAttribute("aria-pressed", waExcelSplit ? "true" : "false");
   try { await invoke("set_wa_excel_split", { on: waExcelSplit }); } catch {}
@@ -10944,7 +11075,7 @@ async function openCmd() {
 }
 async function closeCmd() {
   el("cmdPalette").hidden = true;
-  if (!appLocked && !excelMainOpen) { try { await invoke("set_services_parked", { parked: false }); } catch {} }
+  if (!appLocked && (!excelMainOpen || waExcelSplitOn())) { try { await invoke("set_services_parked", { parked: false }); } catch {} }
   if (excelMainOpen && typeof xlEmbedSync === "function") xlEmbedSync(false);
 }
 async function runCmd(i) {
@@ -10962,6 +11093,14 @@ el("cmdInput").addEventListener("keydown", (e) => {
 });
 document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === "k" || e.key === "K")) {
+    // Terkunci / sedang mengetik di field chrome: jangan curi
+    // Ctrl+K (sama seperti Ctrl+B). Di pane WA/Excel handler ini
+    // memang tidak sampai; tombol cari di tab strip jalurnya.
+    if (appLocked) return;
+    const t = e.target;
+    const editable = t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" ||
+      t.tagName === "SELECT" || t.isContentEditable);
+    if (editable && el("cmdPalette").hidden) return;
     e.preventDefault();
     if (el("cmdPalette").hidden) openCmd(); else closeCmd();
   }

@@ -2583,6 +2583,9 @@ body.excelOpen.xlHideHeader .excelMain{top:0!important}
   border:1px solid var(--border-strong);background:var(--raised);color:var(--muted)}
 body.waExcelSplit .excelMain{left:calc(var(--sidebar-w) + (100vw - var(--sidebar-w))/2)!important}
 body.waExcelSplit.drawerOccupied .excelMain{left:calc(var(--sidebar-w) + (100vw - var(--sidebar-w) - min(var(--agent-w,380px),calc(100vw - var(--sidebar-w) - 32px)))/2)!important}
+/* Split WA+Excel menang atas focus-hide sidebar Excel: Excel tidak boleh melebar menimpa WA separuh kiri. */
+body.waExcelSplit.excelOpen.xlHideSidebar .excelMain{left:calc(var(--sidebar-w) + (100vw - var(--sidebar-w))/2)!important}
+body.waExcelSplit.drawerOccupied.excelOpen.xlHideSidebar .excelMain{left:calc(var(--sidebar-w) + (100vw - var(--sidebar-w) - min(var(--agent-w,380px),calc(100vw - var(--sidebar-w) - 32px)))/2)!important}
 .cmdPalette{position:fixed;inset:0;z-index:60;background:rgba(5,8,16,.55);
   display:flex;align-items:flex-start;justify-content:center;padding-top:12vh}
 .cmdPalette[hidden]{display:none!important}
