@@ -8184,6 +8184,17 @@ async function museLoginShow() {
         invoke("muse_login_resize", { rect: museLoginRect() }).catch(() => {});
       }
     }, 1200);
+    // Batas waktu Warming up: bila 15 detik belum login/chat,
+    // status Bahasa Indonesia + Coba lagi muncul lagi.
+    setTimeout(() => {
+      if (gen === museLoginGen && museLoginOpen && !museLoggedIn && !agentPanel.hidden) {
+        const dst2 = el("museLoginDialogStatus");
+        if (dst2) dst2.textContent = "Muse masih membuka… bila lama, klik Coba lagi.";
+        el("museLoginPanelRow").hidden = false;
+        el("museLoginRetry").hidden = false;
+        invoke("muse_login_resize", { rect: museLoginRect() }).catch(() => {});
+      }
+    }, 15000);
     if (st) st.textContent = museLoggedIn ? "Chat Muse terbuka di panel kanan." : "Login Muse terbuka di panel kanan.";
     xlEmbedSync(false);
   } catch (e) {
