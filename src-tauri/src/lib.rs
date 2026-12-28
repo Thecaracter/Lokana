@@ -7569,12 +7569,12 @@ mod tests {
         let size = LogicalSize::new(1600.0, 900.0);
         let (pos, pane) = service_bounds_for(size, sidebar_w_for(false));
         assert_eq!((pos.x, pos.y), (208.0, 80.0));
-        assert_eq!((pane.width, pane.height), (1392.0, 856.0));
+        assert_eq!((pane.width, pane.height), (1392.0, 820.0));
         // Hidden: pane starts at x=0 and gains exactly 208px;
         // topbar height and one-taskbar geometry unchanged.
         let (pos, pane) = service_bounds_for(size, sidebar_w_for(true));
         assert_eq!((pos.x, pos.y), (0.0, 80.0));
-        assert_eq!((pane.width, pane.height), (1600.0, 856.0));
+        assert_eq!((pane.width, pane.height), (1600.0, 820.0));
         // Split/grid rects derive from this origin: hidden origin
         // tiles to the drawer edge with no sidebar gap.
         let rects = grid_rects(pos, pane, 380.0, 0.5, 0.5);
@@ -7839,7 +7839,7 @@ mod tests {
         let rect = companion_rect(LogicalPosition::new(SIDEBAR_W, 80.0), content, 380.0, 0.5);
         assert_eq!(
             rect,
-            PaneRect { x: 717.0, y: 76.0, w: 503.0, h: 768.0 }
+            PaneRect { x: 717.0, y: 112.0, w: 503.0, h: 768.0 }
         );
     }
 
@@ -7900,7 +7900,7 @@ mod tests {
         // Companion pane under a modal: off-screen, own
         // final size untouched, so the return is a pure
         // move and the page never reflows.
-        let companion = PaneRect { x: 717.0, y: 76.0, w: 503.0, h: 768.0 };
+        let companion = PaneRect { x: 717.0, y: 112.0, w: 503.0, h: 768.0 };
         assert_eq!(
             pane_rect_for(companion, true),
             PaneRect { x: PARK_POS, y: PARK_POS, w: 503.0, h: 768.0 }
