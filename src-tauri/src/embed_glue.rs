@@ -4013,6 +4013,7 @@ mod tests {
             hide_sidebar: false,
             hide_header: false,
             tab_h: 0.0,
+            pane_left: 0.0,
         }
     }
 
@@ -5059,6 +5060,7 @@ mod tests {
             hide_sidebar: false,
             hide_header: false,
             tab_h: 0.0,
+            pane_left: 0.0,
         };
         let j = serde_json::to_string(&r).unwrap();
         let back: EmbedRect = serde_json::from_str(&j).unwrap();
