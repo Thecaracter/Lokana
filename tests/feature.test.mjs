@@ -117,9 +117,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.19-7");
-assert.equal(tauriConf.version, "0.3.19-7");
-assert.ok(cargoToml.includes('version = "0.3.19-7"'));
+assert.equal(pkg.version, "0.3.19-8");
+assert.equal(tauriConf.version, "0.3.19-8");
+assert.ok(cargoToml.includes('version = "0.3.19-8"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -2208,7 +2208,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // fail-fast dialog modal. Tanpa bump versi.
 {
   const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkg.version, "0.3.19-7", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkg.version, "0.3.19-8", "penomoran kecil, tengah tetap 3");
   // 1 Stage marker LOKANA_COM_STAGE + label operasi di
   // Detail teknis timeout, stderr tail tidak dibuang.
   assert.ok(wsRs.includes('"LOKANA_COM_STAGE"')
@@ -2317,7 +2317,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // Tanpa bump versi.
 {
   const pkgJ = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkgJ.version, "0.3.19-7", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkgJ.version, "0.3.19-8", "penomoran kecil, tengah tetap 3");
   // 1 Judul: subjek Excel eksplisit, bukan "Belum muncul" saja.
   assert.ok(html.includes("<strong>Excel belum muncul di dalam Lokana.</strong>"),
     "judul banner Excel belum muncul");
@@ -2581,4 +2581,32 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && html7.includes('<span class="btnLabel">Pengaturan</span>'),
     "label penuh Excel + tombol bawah");
   console.log("v0.3.19-7 update/optimasi tests OK");
+}
+
+// v0.3.19-8 palette kita: navy/ink/cloud + oranye terbakar,
+// tanpa sky/teal neon; geometri 208/44 dan titik merah tetap.
+{
+  const css8 = readFileSync("ui/style.css", "utf8");
+  const tail8 = css8.slice(css8.indexOf("Redesign v0.3.19-7"));
+  assert.ok(tail8.includes("Palette v0.3.19-8")
+    && tail8.includes("--bg:#0B1020") && tail8.includes("--chrome:#0E1A2B")
+    && tail8.includes("--raised:#16324F") && tail8.includes("--text:#F8FAFC")
+    && tail8.includes("--accent:#C46A35") && tail8.includes("--accent-press:#A85527")
+    && tail8.includes("--accent-text:#E8A06E"),
+    "token palette resmi navy/ink/cloud/oranye terbakar");
+  for (const brown of ["#14110E", "#171310", "#E08A4C", "#201B16",
+      "#2A231C", "#3A322A", "#1A1612", "#F6C79B", "#6B5D4F"]) {
+    assert.ok(!tail8.toUpperCase().includes(brown),
+      `sisa cokelat ${brown} hilang dari chrome/panel/toast/scrollbar`);
+  }
+  assert.ok(!tail8.includes("#38BDF8") && !tail8.includes("#2DD4BF"),
+    "sky/teal neon tidak dipakai di palette v8");
+  assert.ok(tail8.includes("--sidebar-w:208px")
+    && tail8.includes("#topbar{left:var(--sidebar-w)!important;height:44px!important}")
+    && tail8.includes("background:#E5484D!important")
+    && tail8.includes(".healthDot.idle{background:#64748B!important}"),
+    "sidebar 208/topbar 44/titik merah update/healthDot slate tetap");
+  assert.ok(existsSync("docs/RELEASE-NOTES-v0.3.19-8.md"),
+    "release notes v0.3.19-8 ada");
+  console.log("v0.3.19-8 palette tests OK");
 }

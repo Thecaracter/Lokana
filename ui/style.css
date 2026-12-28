@@ -2179,27 +2179,42 @@ body.showNames .svcImg,.svcImg{width:min(var(--svc-sm),26px);
   background:linear-gradient(150deg,rgba(168,90,48,.95),rgba(154,78,36,.95))!important}
 
 /* ============================================================
-   Redesign v0.3.19-7 — chrome gelap hangat menyatu konten.
-   Design read: ruang kerja admin desktop premium tenang;
-   satu aksen oranye terbakar hanya untuk aktif/fokus/titik
-   update; glass hanya chrome, bukan semua permukaan.
-   Sidebar daftar berlabel 208px (nama penuh, ikon chip 28px
-   optik sama), topbar 44px tetap. Geometri: --sidebar-w
-   208px = SIDEBAR_W Rust = SIDEBAR_W JS. Kontras teks
-   utama 15,9:1, muted 8,2:1, faint 5,6:1 di #171310.
+   Redesign v0.3.19-7 — sidebar daftar berlabel 208px (nama
+   penuh, ikon chip 28px optik sama), topbar 44px tetap.
+   Geometri: --sidebar-w 208px = SIDEBAR_W Rust = SIDEBAR_W JS.
+   Palette v0.3.19-8 — palette kita: Lokana navy #16324F,
+   ink #0B1020, cloud #F8FAFC, mist #E2E8F0 (assets/brand/
+   palette.json) + coding.in oranye terbakar #C46A35, aksen
+   gelap #A85527, krem #FFF8EE. Sky/teal neon tidak dipakai.
+   Chrome/panel turunan campuran ink<->navy; raised = navy
+   resmi. Teks aksen di gelap = turunan terang #E8A06E.
+   Kontras di chrome #0E1A2B: cloud 16,7:1, mist 14,2:1,
+   muted #A9BED4 9,2:1, faint #94A9BE 7,2:1, aksen teks
+   #E8A06E 8,1:1 (6,6:1 di latar aktif accent-dim), aksen
+   #C46A35 4,6:1; ink di atas aksen 4,9:1, krem di atas
+   aksen gelap #A85527 5,0:1.
    ============================================================ */
 :root,:root[data-theme="glass"],:root[data-theme="light"],
 :root[data-theme="obsidian"]{
   color-scheme:dark;
   --sidebar-w:208px;
-  --bg:#14110E; --chrome:#171310; --panel:#1D1915;
-  --raised:#26201A; --hover:#2E2720; --pressed:#211B16;
-  --border:rgba(237,230,218,.09);
-  --border-strong:rgba(237,230,218,.17);
-  --border-dash:rgba(237,230,218,.28);
-  --text:#F3EDE3; --text-2:#E3D9C8; --muted:#B8AB98; --faint:#9A8B76;
-  --accent:#E08A4C; --accent-hover:#EE9C5F; --accent-press:#C9743A;
-  --accent-dim:rgba(224,138,76,.16); --on-accent:#241407;
+  --bg:#0B1020; --chrome:#0E1A2B; --panel:#13263D;
+  --raised:#16324F; --hover:#1B3D5E; --pressed:#102740;
+  --border:rgba(248,250,252,.09);
+  --border-strong:rgba(248,250,252,.17);
+  --border-dash:rgba(248,250,252,.28);
+  --text:#F8FAFC; --text-2:#E2E8F0; --muted:#A9BED4; --faint:#94A9BE;
+  --accent:#C46A35; --accent-hover:#D67F4A; --accent-press:#A85527;
+  --accent-dim:rgba(196,106,53,.18); --accent-text:#E8A06E;
+  --on-accent:#0B1020;
+  /* Token lama dipetakan ke palette kita (tanpa sky/teal neon). */
+  --navy:#16324F; --ink:#0B1020; --sky:#C46A35; --teal:#A85527;
+  --cloud:#F8FAFC; --navy-2:#1B3D5E; --navy-3:#0E1A2B;
+  --sky-soft:#E8A06E; --teal-soft:#D67F4A; --dock-ink:#E2E8F0;
+  --warm-bg:#0B1020; --warm-glass:#0E1A2B;
+  --warm-wash:rgba(248,250,252,.06); --warm-ink:#F8FAFC;
+  --warm-mut:#A9BED4; --warm-acc:#C46A35;
+  --warm-line:rgba(248,250,252,.09);
   --danger-bg:rgba(229,72,77,.14); --danger-bg-hover:rgba(229,72,77,.22);
   --danger-text:#FF9D9A; --badge:#E5484D;
   --shadow:0 18px 48px rgba(0,0,0,.48);
@@ -2235,7 +2250,7 @@ body.drawerOccupied #welcome{
 .dockOrb{width:100%!important;height:36px!important;margin:0 0 10px!important;
   display:flex!important;align-items:center;gap:10px;padding:0 10px;
   background:transparent!important;border:0!important;box-shadow:none!important;
-  color:var(--accent)!important}
+  color:var(--accent-text)!important}
 .dockLogo{width:24px!important;height:24px!important;flex:none;order:-1}
 .dockWord{font-size:15px;font-weight:700;letter-spacing:.01em;color:var(--text)}
 .dockCore{width:100%!important;background:transparent!important;border:0!important;
@@ -2256,7 +2271,7 @@ body.drawerOccupied #welcome{
 .svc.active,.svc[aria-pressed="true"],
 :root[data-theme="light"] .svc.active,
 :root[data-theme="light"] .svc[aria-pressed="true"]{
-  background:var(--accent-dim)!important;color:#F6C79B!important;
+  background:var(--accent-dim)!important;color:var(--accent-text)!important;
   border-color:transparent!important;
   box-shadow:inset 3px 0 0 var(--accent)!important}
 .svcIconChip{width:28px;height:28px;flex:none;border-radius:8px;
@@ -2273,7 +2288,7 @@ body.showNames .svcImg,.svcImg{width:28px!important;height:28px!important;
   padding:0!important;font-size:13.5px!important;line-height:1.25!important;
   font-weight:550!important;text-align:left!important;color:inherit!important;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.svc.active .svcName{font-weight:700!important;color:#F6C79B!important}
+.svc.active .svcName{font-weight:700!important;color:var(--accent-text)!important}
 body:not(.showNames) .svcName{display:none}
 .svc .pin{top:50%;left:auto;right:34px;transform:translateY(-50%);
   width:6px;height:6px;background:var(--accent)}
@@ -2347,7 +2362,7 @@ body:not(.showNames) .svcName{display:none}
 .appVersion{font-size:11.5px;color:var(--faint);white-space:nowrap}
 
 /* --- Panel AI: status terlihat di atas webview Muse --- */
-#agentPanel{background:#1A1612!important;border-left:1px solid var(--border)!important;
+#agentPanel{background:var(--chrome)!important;border-left:1px solid var(--border)!important;
   color:var(--text)!important;box-shadow:-18px 0 42px rgba(0,0,0,.35)!important;
   backdrop-filter:none!important}
 #agentPanel .drawerHead{background:transparent!important;
@@ -2396,24 +2411,25 @@ body:not(.showNames) .svcName{display:none}
 .agentResize:hover{background:var(--accent-dim)}
 
 /* --- Welcome, picker, drawer, modal, Excel tab bar --- */
-#welcome{background:radial-gradient(720px 420px at 50% 0%,rgba(224,138,76,.08),transparent 62%),var(--bg)!important;
+#welcome{background:radial-gradient(720px 420px at 50% 0%,rgba(196,106,53,.10),transparent 62%),var(--bg)!important;
   color:var(--text)!important}
 #welcome h1{font-size:28px;letter-spacing:-.01em}
 #welcome .tagline{color:var(--muted)!important;font-size:15px}
 .fCard{background:var(--panel)!important;border:1px solid var(--border)!important;
   border-radius:16px!important;color:var(--text)!important;box-shadow:none!important}
 .fCard p{color:var(--muted)!important}
-.fIcon{color:var(--accent)!important}
-.drawer,.picker,.popMenu{background:#201B16!important;color:var(--text)!important;
+.fIcon{background:var(--raised)!important;color:var(--accent-text)!important;
+  border:1px solid var(--border)!important;box-shadow:none!important}
+.drawer,.picker,.popMenu{background:var(--panel)!important;color:var(--text)!important;
   border:1px solid var(--border-strong)!important;border-radius:16px;
   box-shadow:var(--shadow)!important;backdrop-filter:none!important}
 .drawer{border-radius:0}
 .picker input,.picker select,.picker textarea,
 .drawer input,.drawer select,.drawer textarea{
-  background:#171310!important;color:var(--text)!important;
+  background:var(--bg)!important;color:var(--text)!important;
   border:1px solid var(--border-strong)!important;border-radius:8px}
 .muted{color:var(--muted)!important}
-#scrim{background:rgba(10,8,6,.62)!important}
+#scrim{background:rgba(5,8,16,.66)!important}
 #serviceLoading{background:var(--bg)!important;color:var(--text)!important}
 #serviceLoading span{color:var(--muted)}
 .excelMain{background:var(--bg)!important;color:var(--text)!important}
@@ -2424,11 +2440,11 @@ body:not(.showNames) .svcName{display:none}
 .xlTab:hover{background:var(--hover)!important;color:var(--text)!important}
 .xlTab.active{background:var(--raised)!important;color:var(--text)!important;
   border-color:var(--border)!important;box-shadow:inset 0 2px 0 var(--accent)}
-.xlFilePopup{background:#201B16!important;color:var(--text)!important;
+.xlFilePopup{background:var(--panel)!important;color:var(--text)!important;
   border:1px solid var(--border-strong)!important;border-radius:16px!important}
-#toast{background:#2A231C!important;color:var(--text)!important;
+#toast{background:var(--raised)!important;color:var(--text)!important;
   border:1px solid var(--border-strong)!important;border-radius:10px}
-::-webkit-scrollbar-thumb{background:#3A322A!important;border:2px solid var(--bg)!important}
+::-webkit-scrollbar-thumb{background:#2A4A73!important;border:2px solid var(--bg)!important}
 
 @media (max-width:1100px){
   .appVersion{display:none}
@@ -2464,7 +2480,7 @@ body:not(.showNames) .svcName{display:none}
 #agentPanel{opacity:1!important;transform:none!important}
 .drawer,#agentPanel{animation:none!important}
 /* Redesign poles 3: panel AI rapi, status tidak kosong. */
-.aiModeSwitch{background:#171310!important;border:1px solid var(--border)!important;
+.aiModeSwitch{background:var(--bg)!important;border:1px solid var(--border)!important;
   box-shadow:none!important}
 .aiModeSwitch button{background:transparent!important;color:var(--muted)!important;
   box-shadow:none!important}
@@ -2480,16 +2496,16 @@ body:not(.showNames) .svcName{display:none}
   white-space:nowrap;overflow:hidden}
 #agentStatusText{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
 #aiStopBtn{flex:none}
-.healthDot.idle{background:#6B5D4F!important}
+.healthDot.idle{background:#64748B!important}
 .healthDot.ok{background:#7FB069!important}
 .healthDot.bad{background:var(--badge)!important}
 #agentPanel .museLoginCard>div{display:block!important}
-#sidebar .healthDot.idle{background:#6B5D4F!important;box-shadow:none!important}
+#sidebar .healthDot.idle{background:#64748B!important;box-shadow:none!important}
 #sidebar .healthDot.ok{background:#7FB069!important;box-shadow:none!important}
 /* Veto Jessica: kontras sekunder naik, titik idle sembunyi,
    status bar agent tidak menimpa mode Muse, topbar lega. */
 :root,:root[data-theme="glass"],:root[data-theme="light"],
-:root[data-theme="obsidian"]{--faint:#B0A08A}
+:root[data-theme="obsidian"]{--faint:#94A9BE}
 .toolBtn{color:var(--text-2)!important}
 .svcSep.grpHead{color:var(--muted)!important}
 #sidebar .healthDot.idle{display:none!important}
@@ -2498,3 +2514,44 @@ body:not(.showNames) .svcName{display:none}
 @media (max-width:1200px){#printBtn,#copyUrlBtn{display:none!important}}
 /* Veto Ima/Jessica: versi tidak mepet tepi topbar. */
 .appVersion{display:none!important}
+
+/* Palette v0.3.19-8 sapu sisa: permukaan cokelat/krem kaca
+   lama di luar blok redesign diganti navy/ink; warna saja,
+   geometri dan fungsi tidak berubah. */
+#linkBar,#companionBar,.paneBar{background:var(--chrome)!important;
+  color:var(--text)!important;backdrop-filter:none!important;
+  -webkit-backdrop-filter:none!important}
+.lockCard,.xlWelcome{background:var(--panel)!important;
+  color:var(--text)!important;border-color:var(--border-strong)!important}
+#lockScreen{background:radial-gradient(640px 420px at 85% 10%,var(--accent-dim),transparent 62%),var(--bg)!important}
+.museChip,.apiKeyRow .btnGhost,.xlTabAddBtn,.xlFilesToggle,
+.xlCopilotToggle,.xlFocusToggle,
+.xlMuseSidebar .museLoginCard,
+.xlSimple[data-sidebar-style="dribbble"] .xlSimpleFiles .btnGhost,
+.xlSimple[data-sidebar-style="dribbble"] .xlRecentBtn,
+.xlSimple[data-sidebar-style="dribbble"] .wsFile{
+  background:var(--raised)!important;color:var(--text)!important;
+  border-color:var(--border)!important;box-shadow:none!important}
+.museChip:hover,.xlTabAddBtn:hover{color:var(--accent-text)!important;
+  background:var(--hover)!important}
+.xlMuseSidebar,.xlSimple[data-sidebar-style="dark"] .xlMuseSidebar,
+.xlSimple[data-sidebar-style="dribbble"] .xlSimpleFiles{
+  background:var(--chrome)!important;color:var(--text)!important;
+  border-color:var(--border)!important;backdrop-filter:none!important;
+  -webkit-backdrop-filter:none!important}
+#agentPanel #agentAttachBtn,.excelSideBtn,.museSideBtn{
+  color:var(--muted)!important}
+#agentPanel #agentAttachBtn:hover{color:var(--text)!important;
+  background:var(--hover)!important}
+.setGroupHead:hover,.xlTabClose:hover{background:var(--hover)!important;
+  color:var(--text)!important}
+.setNavItem.sel{color:var(--accent-text)!important}
+#dlPill{color:var(--accent-text)!important}
+.wsFileOpen,.wsFileIcon{color:var(--accent-text)!important}
+.healthDot{background:#64748B!important}
+.healthDot.idle{background:#64748B!important}
+.svc .healthDot{border-color:var(--chrome)!important}
+#agentPanel #museLoginBtn:active,#agentPanel #agentSendBtn:active,
+.btnPrimary:active{background:var(--accent-press)!important;
+  color:#FFF8EE!important}
+::selection{background:rgba(196,106,53,.38);color:#FFF8EE}
