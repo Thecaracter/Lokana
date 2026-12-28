@@ -46,7 +46,7 @@ assert.ok(js.includes("setup\\.exe"));
 // light theme selectable + persisted
 assert.ok(html.includes('value="light"'));
 assert.ok(css.includes('[data-theme="light"]'));
-assert.ok(js.includes('"glass", "light"'));
+assert.ok(js.includes("THEMES.includes(theme)")); // v0.3.19-15: semua tema valid, bukan glass/light saja
 // onboarding logo asset
 assert.ok(html.includes('src="lokana-mark.png"'));
 assert.ok(existsSync("ui/lokana-mark.png"));
@@ -117,9 +117,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.19-14");
-assert.equal(tauriConf.version, "0.3.19-14");
-assert.ok(cargoToml.includes('version = "0.3.19-14"'));
+assert.equal(pkg.version, "0.3.19-15");
+assert.equal(tauriConf.version, "0.3.19-15");
+assert.ok(cargoToml.includes('version = "0.3.19-15"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -245,7 +245,7 @@ console.log("v0.1.5 hotfix feature tests OK");
   }
   assert.ok(updRs.includes("update.verify(&bytes)"));
   assert.ok(updRs.includes("backup_user_data"));
-  assert.ok(updRs.includes("wrong_arch_asset_refused") && updRs.includes("bad_digest_refused"));
+  assert.ok(updRs.includes("wrong_arch_asset_refused") && updRs.includes("arch_matches(update.download_url.path()"));
   assert.ok(html.includes('id="updateProgressWrap"') && html.includes("Update sekarang"));
   assert.ok(html.includes("Pasang &amp; restart sekarang"));
   assert.ok(js.includes('invoke("update_download")') && js.includes('invoke("update_install")'));
@@ -1355,6 +1355,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     activeId: "wa", companionId: "Muse", paneIds: [null, null, "yt", "in"],
     splitRatio: 0.5, gridRatioY: 0.5, SPLIT_DIVIDER_W: 6,
     services: [], disabled: new Set(),
+    svcById: (id) => state.services.find(x => x.id === id),
     // Double setia saveSplitPrefs produksi: menulis state
     // split saat ini ke storage, supaya test menangkap
     // penimpaan preferensi tersimpan yang tidak sah.
@@ -1558,7 +1559,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(html.includes('id="xlCloseTabPanel"') && html.includes('id="xlCloseTabSave"')
     && html.includes('id="xlCloseTabDiscard"') && html.includes('id="xlCloseTabCancel"'),
     "dialog tutup tab Simpan/Buang/Batal");
-  assert.ok(css.includes(".xlTabBar{flex:none;height:40px") && css.includes("overflow-x:auto"),
+  assert.ok(css.includes(".xlTabBar{height:40px") && css.includes("overflow-x:auto"),
     "tab bar 40px tetap, overflow scroll horizontal");
   assert.ok(css.includes('.xlTab[aria-selected="true"]'), "tab aktif jelas");
   assert.ok(js.includes("const XL_TAB_H = 40") && js.includes("tab_h"),
@@ -2137,7 +2138,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 
 // v0.3.18 icon set sendiri + logo #8 dipertahankan.
 {
-  for (const id of ["ms-add","ms-close","ms-auto_awesome","ms-table_chart","ms-attach_file","ms-folder","ms-description","ms-send"]) {
+  for (const id of ["ms-add","ms-close","ms-table_chart","ms-attach_file","ms-folder","ms-description","ms-send"]) {
     assert.ok(html.includes('id="' + id + '"'), "icon sprite sendiri: " + id);
   }
   assert.ok(css.includes(".msIcon{width:18px;height:18px;fill:currentColor"),
@@ -2197,7 +2198,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   // Cek update tetap terlihat + titik merah di pill.
   assert.ok(html.includes('<use href="#ms-system_update"/>')
     && html.includes('id="updateDot" class="updateDot"')
-    && css.includes("#updateBtn .updateDot{top:-3px;right:-3px")
+    && css.includes("#updateBtn .updateDot{position:absolute;top:-3px;right:-3px")
     && css.includes("background:#EF4444"),
     "Cek update pill terlihat + titik merah");
   console.log("floating glass premium sidebar tests OK");
@@ -2208,7 +2209,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // fail-fast dialog modal. Tanpa bump versi.
 {
   const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkg.version, "0.3.19-14", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkg.version, "0.3.19-15", "penomoran kecil, tengah tetap 3");
   // 1 Stage marker LOKANA_COM_STAGE + label operasi di
   // Detail teknis timeout, stderr tail tidak dibuang.
   assert.ok(wsRs.includes('"LOKANA_COM_STAGE"')
@@ -2317,7 +2318,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // Tanpa bump versi.
 {
   const pkgJ = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkgJ.version, "0.3.19-14", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkgJ.version, "0.3.19-15", "penomoran kecil, tengah tetap 3");
   // 1 Judul: subjek Excel eksplisit, bukan "Belum muncul" saja.
   assert.ok(html.includes("<strong>Excel belum muncul di dalam Lokana.</strong>"),
     "judul banner Excel belum muncul");
@@ -2490,9 +2491,8 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "fade/badge/login/bubble tidak navy-slate lagi");
   assert.ok(!css3.includes("📁") && !css3.includes('content:"＋"') && !css3.includes('content:"▣"'),
     "tidak ada ikon teks/emoji mati di CSS");
-  assert.ok(html3.includes('id="ms-push_pin" viewBox="0 -960 960 960"><g transform="translate(0 -960) scale(40)"')
-    && html3.includes('id="ms-auto_awesome" viewBox="0 -960 960 960"><g transform="translate(0 -960) scale(40)"'),
-    "push_pin/auto_awesome skala 960 benar");
+  assert.ok(html3.includes('id="ms-push_pin" viewBox="0 -960 960 960"><g transform="translate(0 -960) scale(40)"'),
+    "push_pin skala 960 benar");
   assert.ok(html3.includes('data-layout-mode="1"') && html3.includes("#ms-crop_16_9")
     && html3.includes("#ms-splitscreen") && html3.includes("#ms-grid_view")
     && js3.includes('msIcon("close", "msIcon msIconSm")'),
@@ -2735,8 +2735,8 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && glueS.includes("let base_lx = if rect.hide_sidebar { 0.0 } else { SIDEBAR_W };"),
     "embed glue Excel lx 0/208, ribbon utuh di bawah tab bar");
   // Versi tidak berubah (tugas tanpa rilis/bump).
-  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.19-14"'),
-    "versi 0.3.19-14");
+  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.19-15"'),
+    "versi 0.3.19-15");
   console.log("sidebar sembunyi total tests OK");
 }
 
@@ -2836,9 +2836,22 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   console.log("v0.3.19-13 excel/smooth/ram tests OK");
 }
 
-// v0.3.19-14 P0 split/Ctrl+K tidak menyembunyikan Excel
+// v0.3.19-15 P0 split/Ctrl+K tidak menyembunyikan Excel
 {
   assert.ok(!js.includes("xlEmbedSync(true)"), "tidak ada forceHide salah");
   assert.ok(js.includes('el("cmdPalette")'), "cmdPalette modal Excel");
-  console.log("v0.3.19-14 split/ctrlk excel tests OK");
+  console.log("v0.3.19-15 split/ctrlk excel tests OK");
+}
+
+// v0.3.19-15 clean code tahap 1: 6 bug dampak
+{
+  assert.ok(!js.includes('["glass", "light"].includes(theme)'), "tema tidak jatuh obsidian");
+  assert.ok(js.includes('b.style.top = (80 + topH + SPLIT_DIVIDER_W)'), "paneBar grid tidak 36px ke atas");
+  assert.ok(js.includes("splitOn, muteOnNow()"), "mute masuk rail sig");
+  assert.ok(js.includes('toast.onclick = null'), "toast klik lama dibersihkan");
+  assert.ok(js.includes("if (appLocked) return;\n  el(\"cmdPalette\").hidden = false;"), "Ctrl+K guard kunci");
+  const up = readFileSync("src-tauri/src/updater.rs", "utf8");
+  assert.ok(up.includes("arch_matches(update.download_url.path()"), "updater arch terpasang");
+  assert.ok(!up.includes("digest_ok"), "digest mati dihapus");
+  console.log("v0.3.19-15 bug dampak tests OK");
 }

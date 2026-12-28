@@ -80,7 +80,6 @@ pub struct AgentState {
     /// since the last read (token saving). `full=true` on the
     /// tool forces a complete re-read and refreshes this.
     pub scrape_snapshots: HashMap<String, Vec<String>>,
-    pub last_poll_status: Option<String>,
     pub history_loaded: bool,
     pub secrets_loaded: bool,
 }
@@ -1688,424 +1687,78 @@ fn build_system_prompt(app: &AppHandle, services: &[AgentServiceInfo]) -> String
 }
 
 fn agent_tools_schema() -> serde_json::Value {
-    let mut tools = serde_json::json!([
-        {
+    // Tabel (nama, deskripsi, properties, required);
+    // bentuk JSON keluar persis sama seperti sebelumnya.
+    const TOOLS: &[(&str, &str, &str, &[&str])] = &[
+        ("get_current_url", "Ambil URL dan judul halaman yang sedang terbuka di webview layanan.",
+         "{\"service_id\":{\"type\":\"string\",\"description\":\"ID layanan Sodium\"}}", &["service_id"]),
+        ("scrape_text", "Ambil teks yang terlihat di halaman webview layanan (DOM scraper). Bacaan pertama penuh; bacaan berikutnya diff-only sejak terakhir dibaca (hemat token). Pakai full=true untuk baca ulang penuh. Screenshot hanya cadangan bila scrape gagal.",
+         "{\"service_id\":{\"type\":\"string\",\"description\":\"ID layanan Sodium\"},\"selector\":{\"type\":\"string\",\"description\":\"CSS selector opsional; kosong = seluruh body\"},\"full\":{\"type\":\"boolean\",\"description\":\"true = baca penuh, abaikan cache diff\"}}", &["service_id"]),
+        ("scrape_structured", "Jalankan scraper terstruktur khusus Shopee Seller atau Tokopedia Seller. Bacaan berikutnya diff-only sejak terakhir dibaca; full=true untuk baca ulang penuh.",
+         "{\"service_id\":{\"type\":\"string\",\"description\":\"ID layanan Sodium\"},\"scraper\":{\"type\":\"string\",\"enum\":[\"shopee_orders\",\"shopee_chat\",\"shopee_products\",\"tokopedia_orders\",\"tokopedia_chat\",\"tokopedia_products\",\"generic\"],\"description\":\"Nama scraper terstruktur\"},\"full\":{\"type\":\"boolean\",\"description\":\"true = baca penuh, abaikan cache diff\"}}", &["service_id", "scraper"]),
+        ("navigate", "Arahkan webview layanan ke URL tertentu (harus satu domain dengan layanan).",
+         "{\"service_id\":{\"type\":\"string\"},\"url\":{\"type\":\"string\"}}", &["service_id", "url"]),
+        ("wait_for_element", "Tunggu CSS selector muncul di halaman (maks 10 detik).",
+         "{\"service_id\":{\"type\":\"string\"},\"selector\":{\"type\":\"string\"}}", &["service_id", "selector"]),
+        ("click", "Klik elemen berdasarkan CSS selector (meminta konfirmasi user terlebih dahulu).",
+         "{\"service_id\":{\"type\":\"string\"},\"selector\":{\"type\":\"string\"},\"description\":{\"type\":\"string\",\"description\":\"Penjelasan singkat apa yang diklik\"}}", &["service_id", "selector", "description"]),
+        ("type_text", "Isi teks ke elemen input/textarea (meminta konfirmasi user terlebih dahulu).",
+         "{\"service_id\":{\"type\":\"string\"},\"selector\":{\"type\":\"string\"},\"text\":{\"type\":\"string\"},\"description\":{\"type\":\"string\",\"description\":\"Penjelasan singkat teks apa yang diisi\"}}", &["service_id", "selector", "text", "description"]),
+        ("list_skills", "Lihat daftar skill yang tersedia: 6 skill bawaan Lokana yang ikut terinstal (excel-master-kongsi, active-context-reader, data-audit, it-scripting-helper, whatsapp-quick-draft, report-formatter) plus file SOP/template tambahan pengguna.",
+         "{}", &[]),
+        ("read_skill", "Baca isi lengkap skill (maks 16 KB). Untuk skill bawaan pakai namanya, mis. filename=\"excel-master-kongsi\"; untuk file pengguna pakai nama file dari list_skills.",
+         "{\"filename\":{\"type\":\"string\",\"description\":\"Nama file dari list_skills\"}}", &["filename"]),
+        ("write_file", "Buat file laporan/CSV/teks di folder Unduhan (Downloads). Pengiriman ke Telegram opsional (default false, butuh konfirmasi user).",
+         "{\"filename\":{\"type\":\"string\",\"description\":\"Nama file (mis. pesanan_hari_ini.csv)\"},\"content\":{\"type\":\"string\",\"description\":\"Isi file teks/CSV/JSON/MD\"},\"send_to_telegram\":{\"type\":\"boolean\",\"description\":\"Kirim file ke Telegram juga (default false; meminta konfirmasi user)\"}}", &["filename", "content"]),
+        ("capture_screenshot", "CADANGAN SAJA: ambil screenshot PNG bila scrape_text/scrape_structured gagal membaca halaman. Simpan ke Downloads; kirim ke Telegram opsional (default false, butuh konfirmasi user).",
+         "{\"service_id\":{\"type\":\"string\"},\"caption\":{\"type\":\"string\",\"description\":\"Keterangan gambar opsional\"},\"send_to_telegram\":{\"type\":\"boolean\",\"description\":\"Kirim gambar ke Telegram (default false; meminta konfirmasi user)\"}}", &["service_id"]),
+        ("print_page", "Buka dialog cetak (print) untuk halaman layanan yang sedang aktif (meminta konfirmasi user).",
+         "{\"service_id\":{\"type\":\"string\"},\"description\":{\"type\":\"string\",\"description\":\"Apa yang ingin dicetak (mis. Cetak resi pesanan)\"}}", &["service_id"]),
+        ("remember", "Simpan fakta pendek tentang pengguna/toko (maks 200 karakter). Jangan simpan secret.",
+         "{\"text\":{\"type\":\"string\",\"description\":\"Fakta singkat\"},\"tags\":{\"type\":\"string\",\"description\":\"Kata kunci, pisah koma (opsional)\"},\"importance\":{\"type\":\"integer\",\"description\":\"1-3, default 2 (opsional)\"}}", &["text"]),
+        ("recall_memories", "Cari memori tersimpan berdasarkan kata kunci dan kemiripan makna (maks 5).",
+         "{\"query\":{\"type\":\"string\",\"description\":\"Kata kunci pencarian\"}}", &["query"]),
+        ("forget_memory", "Hapus satu memori berdasarkan id dari recall_memories.",
+         "{\"id\":{\"type\":\"string\",\"description\":\"ID memori\"}}", &["id"]),
+        ("read_csv", "Baca file CSV lokal per halaman (maks 50 baris) atau ringkasannya.",
+         "{\"path\":{\"type\":\"string\",\"description\":\"Path file atau nama file di folder Unduhan\"},\"columns\":{\"type\":\"string\",\"description\":\"Nama kolom, pisah koma (opsional)\"},\"filter\":{\"type\":\"string\",\"description\":\"Teks yang harus ada di baris (opsional)\"},\"limit\":{\"type\":\"integer\",\"description\":\"Maks baris, default 50 (opsional)\"},\"offset\":{\"type\":\"integer\",\"description\":\"Mulai dari baris ke-n (opsional)\"},\"summary\":{\"type\":\"boolean\",\"description\":\"true = ringkasan saja (opsional)\"}}", &["path"]),
+        ("read_sheet", "Baca Google Sheets lewat ekspor CSV, per halaman atau ringkasannya.",
+         "{\"url\":{\"type\":\"string\",\"description\":\"URL atau ID Google Sheets\"},\"gid\":{\"type\":\"integer\",\"description\":\"ID tab (gid), default 0 (opsional)\"},\"columns\":{\"type\":\"string\",\"description\":\"Nama kolom, pisah koma (opsional)\"},\"filter\":{\"type\":\"string\",\"description\":\"Teks yang harus ada di baris (opsional)\"},\"limit\":{\"type\":\"integer\",\"description\":\"Maks baris, default 50 (opsional)\"},\"offset\":{\"type\":\"integer\",\"description\":\"Mulai dari baris ke-n (opsional)\"},\"summary\":{\"type\":\"boolean\",\"description\":\"true = ringkasan saja (opsional)\"}}", &["url"]),
+        ("workspace_list", "Lihat daftar workspace/folder berizin beserta izin create/read/edit/delete-nya.",
+         "{}", &[]),
+        ("workspace_list_files", "Daftar file di workspace berizin (butuh izin read).",
+         "{\"workspace_id\":{\"type\":\"string\"},\"subdir\":{\"type\":\"string\",\"description\":\"Subfolder relatif, opsional\"}}", &["workspace_id"]),
+        ("excel_read_range", "Baca range Excel .xlsx lokal di workspace berizin, termasuk formula. Ambil range relevan saja (irit token).",
+         "{\"workspace_id\":{\"type\":\"string\"},\"path\":{\"type\":\"string\",\"description\":\"Path relatif file .xlsx di workspace\"},\"sheet\":{\"type\":\"string\",\"description\":\"Nama sheet, opsional\"},\"range\":{\"type\":\"string\",\"description\":\"Range mis. A1:F50, opsional\"}}", &["workspace_id", "path"]),
+        ("excel_audit", "Audit Excel lokal overpower: hitung ulang formula SUM/AVERAGE/COUNT/COUNTIF/SUMIF/SUMIFS/COUNTIFS/AVERAGEIF(S)/TEXT/DATE/teks/VLOOKUP/XLOOKUP/INDEX/MATCH, deteksi formula basi/error/dobel/kosong/anomali, pivot, rekonsiliasi antar-sheet, cleaning preview/apply terpilih, chart batang/garis/pie, laporan admin kongsi. Proses lokal irit token.",
+         "{\"workspace_id\":{\"type\":\"string\"},\"path\":{\"type\":\"string\"}}", &["workspace_id", "path"]),
+        ("excel_summarize", "Ringkasan lokal Excel .xlsx (sheet, header, total kolom, formula, analisis piutang/stok/SUMIF admin kongsi) tanpa mengirim seluruh file.",
+         "{\"workspace_id\":{\"type\":\"string\"},\"path\":{\"type\":\"string\"}}", &["workspace_id", "path"]),
+        ("excel_propose_edit", "Preview diff edit cell Excel tanpa menyimpan. Selalu panggil ini sebelum excel_apply_edit.",
+         "{\"workspace_id\":{\"type\":\"string\"},\"path\":{\"type\":\"string\"},\"sheet\":{\"type\":\"string\"},\"edits\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"cell\":{\"type\":\"string\",\"description\":\"Mis. B2\"},\"value\":{\"type\":\"string\",\"description\":\"Nilai baru; awali = untuk formula\"}},\"required\":[\"cell\",\"value\"]}}}", &["workspace_id", "path", "sheet", "edits"]),
+        ("excel_apply_edit", "Terapkan edit cell Excel setelah konfirmasi user. Backup otomatis dibuat sebelum simpan. Butuh izin edit.",
+         "{\"workspace_id\":{\"type\":\"string\"},\"path\":{\"type\":\"string\"},\"sheet\":{\"type\":\"string\"},\"edits\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"cell\":{\"type\":\"string\"},\"value\":{\"type\":\"string\"}},\"required\":[\"cell\",\"value\"]}}}", &["workspace_id", "path", "sheet", "edits"]),
+        ("workspace_delete_file", "Hapus file di workspace berizin ke trash Lokana (bisa dipulihkan). Selalu konfirmasi user. Butuh izin delete.",
+         "{\"workspace_id\":{\"type\":\"string\"},\"path\":{\"type\":\"string\"}}", &["workspace_id", "path"]),
+        ("request_confirm", "Minta konfirmasi pengguna sebelum melanjutkan aksi penting.",
+         "{\"action_description\":{\"type\":\"string\"},\"details\":{\"type\":\"string\"}}", &["action_description"]),
+    ];
+    let mut tools: Vec<serde_json::Value> = TOOLS.iter().map(|(name, desc, props, req)| {
+        serde_json::json!({
             "type": "function",
             "function": {
-                "name": "get_current_url",
-                "description": "Ambil URL dan judul halaman yang sedang terbuka di webview layanan.",
+                "name": name,
+                "description": desc,
                 "parameters": {
                     "type": "object",
-                    "properties": {
-                        "service_id": { "type": "string", "description": "ID layanan Sodium" }
-                    },
-                    "required": ["service_id"]
+                    "properties": serde_json::from_str::<serde_json::Value>(props).unwrap_or_else(|_| serde_json::json!({})),
+                    "required": req,
                 }
             }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "scrape_text",
-                "description": "Ambil teks yang terlihat di halaman webview layanan (DOM scraper). Bacaan pertama penuh; bacaan berikutnya diff-only sejak terakhir dibaca (hemat token). Pakai full=true untuk baca ulang penuh. Screenshot hanya cadangan bila scrape gagal.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "service_id": { "type": "string", "description": "ID layanan Sodium" },
-                        "selector": { "type": "string", "description": "CSS selector opsional; kosong = seluruh body" },
-                        "full": { "type": "boolean", "description": "true = baca penuh, abaikan cache diff" }
-                    },
-                    "required": ["service_id"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "scrape_structured",
-                "description": "Jalankan scraper terstruktur khusus Shopee Seller atau Tokopedia Seller. Bacaan berikutnya diff-only sejak terakhir dibaca; full=true untuk baca ulang penuh.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "service_id": { "type": "string", "description": "ID layanan Sodium" },
-                        "scraper": {
-                            "type": "string",
-                            "enum": ["shopee_orders", "shopee_chat", "shopee_products", "tokopedia_orders", "tokopedia_chat", "tokopedia_products", "generic"],
-                            "description": "Nama scraper terstruktur"
-                        },
-                        "full": { "type": "boolean", "description": "true = baca penuh, abaikan cache diff" }
-                    },
-                    "required": ["service_id", "scraper"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "navigate",
-                "description": "Arahkan webview layanan ke URL tertentu (harus satu domain dengan layanan).",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "service_id": { "type": "string" },
-                        "url": { "type": "string" }
-                    },
-                    "required": ["service_id", "url"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "wait_for_element",
-                "description": "Tunggu CSS selector muncul di halaman (maks 10 detik).",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "service_id": { "type": "string" },
-                        "selector": { "type": "string" }
-                    },
-                    "required": ["service_id", "selector"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "click",
-                "description": "Klik elemen berdasarkan CSS selector (meminta konfirmasi user terlebih dahulu).",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "service_id": { "type": "string" },
-                        "selector": { "type": "string" },
-                        "description": { "type": "string", "description": "Penjelasan singkat apa yang diklik" }
-                    },
-                    "required": ["service_id", "selector", "description"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "type_text",
-                "description": "Isi teks ke elemen input/textarea (meminta konfirmasi user terlebih dahulu).",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "service_id": { "type": "string" },
-                        "selector": { "type": "string" },
-                        "text": { "type": "string" },
-                        "description": { "type": "string", "description": "Penjelasan singkat teks apa yang diisi" }
-                    },
-                    "required": ["service_id", "selector", "text", "description"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "list_skills",
-                "description": "Lihat daftar skill yang tersedia: 6 skill bawaan Lokana yang ikut terinstal (excel-master-kongsi, active-context-reader, data-audit, it-scripting-helper, whatsapp-quick-draft, report-formatter) plus file SOP/template tambahan pengguna.",
-                "parameters": { "type": "object", "properties": {} }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "read_skill",
-                "description": "Baca isi lengkap skill (maks 16 KB). Untuk skill bawaan pakai namanya, mis. filename=\"excel-master-kongsi\"; untuk file pengguna pakai nama file dari list_skills.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "filename": { "type": "string", "description": "Nama file dari list_skills" }
-                    },
-                    "required": ["filename"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "write_file",
-                "description": "Buat file laporan/CSV/teks di folder Unduhan (Downloads). Pengiriman ke Telegram opsional (default false, butuh konfirmasi user).",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "filename": { "type": "string", "description": "Nama file (mis. pesanan_hari_ini.csv)" },
-                        "content": { "type": "string", "description": "Isi file teks/CSV/JSON/MD" },
-                        "send_to_telegram": { "type": "boolean", "description": "Kirim file ke Telegram juga (default false; meminta konfirmasi user)" }
-                    },
-                    "required": ["filename", "content"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "capture_screenshot",
-                "description": "CADANGAN SAJA: ambil screenshot PNG bila scrape_text/scrape_structured gagal membaca halaman. Simpan ke Downloads; kirim ke Telegram opsional (default false, butuh konfirmasi user).",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "service_id": { "type": "string" },
-                        "caption": { "type": "string", "description": "Keterangan gambar opsional" },
-                        "send_to_telegram": { "type": "boolean", "description": "Kirim gambar ke Telegram (default false; meminta konfirmasi user)" }
-                    },
-                    "required": ["service_id"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "print_page",
-                "description": "Buka dialog cetak (print) untuk halaman layanan yang sedang aktif (meminta konfirmasi user).",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "service_id": { "type": "string" },
-                        "description": { "type": "string", "description": "Apa yang ingin dicetak (mis. Cetak resi pesanan)" }
-                    },
-                    "required": ["service_id"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "remember",
-                "description": "Simpan fakta pendek tentang pengguna/toko (maks 200 karakter). Jangan simpan secret.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "text": { "type": "string", "description": "Fakta singkat" },
-                        "tags": { "type": "string", "description": "Kata kunci, pisah koma (opsional)" },
-                        "importance": { "type": "integer", "description": "1-3, default 2 (opsional)" }
-                    },
-                    "required": ["text"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "recall_memories",
-                "description": "Cari memori tersimpan berdasarkan kata kunci dan kemiripan makna (maks 5).",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "query": { "type": "string", "description": "Kata kunci pencarian" }
-                    },
-                    "required": ["query"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "forget_memory",
-                "description": "Hapus satu memori berdasarkan id dari recall_memories.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "id": { "type": "string", "description": "ID memori" }
-                    },
-                    "required": ["id"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "read_csv",
-                "description": "Baca file CSV lokal per halaman (maks 50 baris) atau ringkasannya.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "path": { "type": "string", "description": "Path file atau nama file di folder Unduhan" },
-                        "columns": { "type": "string", "description": "Nama kolom, pisah koma (opsional)" },
-                        "filter": { "type": "string", "description": "Teks yang harus ada di baris (opsional)" },
-                        "limit": { "type": "integer", "description": "Maks baris, default 50 (opsional)" },
-                        "offset": { "type": "integer", "description": "Mulai dari baris ke-n (opsional)" },
-                        "summary": { "type": "boolean", "description": "true = ringkasan saja (opsional)" }
-                    },
-                    "required": ["path"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "read_sheet",
-                "description": "Baca Google Sheets lewat ekspor CSV, per halaman atau ringkasannya.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "url": { "type": "string", "description": "URL atau ID Google Sheets" },
-                        "gid": { "type": "integer", "description": "ID tab (gid), default 0 (opsional)" },
-                        "columns": { "type": "string", "description": "Nama kolom, pisah koma (opsional)" },
-                        "filter": { "type": "string", "description": "Teks yang harus ada di baris (opsional)" },
-                        "limit": { "type": "integer", "description": "Maks baris, default 50 (opsional)" },
-                        "offset": { "type": "integer", "description": "Mulai dari baris ke-n (opsional)" },
-                        "summary": { "type": "boolean", "description": "true = ringkasan saja (opsional)" }
-                    },
-                    "required": ["url"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "workspace_list",
-                "description": "Lihat daftar workspace/folder berizin beserta izin create/read/edit/delete-nya.",
-                "parameters": { "type": "object", "properties": {} }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "workspace_list_files",
-                "description": "Daftar file di workspace berizin (butuh izin read).",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "workspace_id": { "type": "string" },
-                        "subdir": { "type": "string", "description": "Subfolder relatif, opsional" }
-                    },
-                    "required": ["workspace_id"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "excel_read_range",
-                "description": "Baca range Excel .xlsx lokal di workspace berizin, termasuk formula. Ambil range relevan saja (irit token).",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "workspace_id": { "type": "string" },
-                        "path": { "type": "string", "description": "Path relatif file .xlsx di workspace" },
-                        "sheet": { "type": "string", "description": "Nama sheet, opsional" },
-                        "range": { "type": "string", "description": "Range mis. A1:F50, opsional" }
-                    },
-                    "required": ["workspace_id", "path"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "excel_audit",
-                "description": "Audit Excel lokal overpower: hitung ulang formula SUM/AVERAGE/COUNT/COUNTIF/SUMIF/SUMIFS/COUNTIFS/AVERAGEIF(S)/TEXT/DATE/teks/VLOOKUP/XLOOKUP/INDEX/MATCH, deteksi formula basi/error/dobel/kosong/anomali, pivot, rekonsiliasi antar-sheet, cleaning preview/apply terpilih, chart batang/garis/pie, laporan admin kongsi. Proses lokal irit token.",
-                "parameters": {"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"}},"required":["workspace_id","path"]}
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "excel_summarize",
-                "description": "Ringkasan lokal Excel .xlsx (sheet, header, total kolom, formula, analisis piutang/stok/SUMIF admin kongsi) tanpa mengirim seluruh file.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "workspace_id": { "type": "string" },
-                        "path": { "type": "string" }
-                    },
-                    "required": ["workspace_id", "path"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "excel_propose_edit",
-                "description": "Preview diff edit cell Excel tanpa menyimpan. Selalu panggil ini sebelum excel_apply_edit.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "workspace_id": { "type": "string" },
-                        "path": { "type": "string" },
-                        "sheet": { "type": "string" },
-                        "edits": {
-                            "type": "array",
-                            "items": {
-                                "type": "object",
-                                "properties": {
-                                    "cell": { "type": "string", "description": "Mis. B2" },
-                                    "value": { "type": "string", "description": "Nilai baru; awali = untuk formula" }
-                                },
-                                "required": ["cell", "value"]
-                            }
-                        }
-                    },
-                    "required": ["workspace_id", "path", "sheet", "edits"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "excel_apply_edit",
-                "description": "Terapkan edit cell Excel setelah konfirmasi user. Backup otomatis dibuat sebelum simpan. Butuh izin edit.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "workspace_id": { "type": "string" },
-                        "path": { "type": "string" },
-                        "sheet": { "type": "string" },
-                        "edits": {
-                            "type": "array",
-                            "items": {
-                                "type": "object",
-                                "properties": {
-                                    "cell": { "type": "string" },
-                                    "value": { "type": "string" }
-                                },
-                                "required": ["cell", "value"]
-                            }
-                        }
-                    },
-                    "required": ["workspace_id", "path", "sheet", "edits"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "workspace_delete_file",
-                "description": "Hapus file di workspace berizin ke trash Lokana (bisa dipulihkan). Selalu konfirmasi user. Butuh izin delete.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "workspace_id": { "type": "string" },
-                        "path": { "type": "string" }
-                    },
-                    "required": ["workspace_id", "path"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "request_confirm",
-                "description": "Minta konfirmasi pengguna sebelum melanjutkan aksi penting.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "action_description": { "type": "string" },
-                        "details": { "type": "string" }
-                    },
-                    "required": ["action_description"]
-                }
-            }
-        }
-    ]);
-    if let Some(arr) = tools.as_array_mut() {
-        arr.extend(crate::ai_control::agent_tools());
-    }
-    tools
+        })
+    }).collect();
+    tools.extend(crate::ai_control::agent_tools());
+    serde_json::Value::Array(tools)
 }
 
 /// Aksi halaman untuk executor GUI AI parity (Muse MCP
@@ -3736,10 +3389,6 @@ fn spawn_order_poller(app: AppHandle) {
                 }
             }
             let status_text = format!("Polling terakhir: baru saja · {total_new} pesanan baru");
-            {
-                let state = app.state::<AppState>();
-                state.agent.lock().unwrap().last_poll_status = Some(status_text.clone());
-            }
             failures = 0;
             let _ = app.emit_to(crate::UI_LABEL, "agent-poll-status", status_text);
         }
@@ -4186,6 +3835,21 @@ pub fn path_inside_workspace(root: &std::path::Path, target: &std::path::Path) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agent_tools_schema_snapshot() {
+        let v = agent_tools_schema();
+        let arr = v.as_array().expect("array");
+        let names: Vec<&str> = arr.iter()
+            .filter_map(|t| t["function"]["name"].as_str()).collect();
+        assert_eq!(&names[..26], &["get_current_url", "scrape_text", "scrape_structured", "navigate", "wait_for_element", "click", "type_text", "list_skills", "read_skill", "write_file", "capture_screenshot", "print_page", "remember", "recall_memories", "forget_memory", "read_csv", "read_sheet", "workspace_list", "workspace_list_files", "excel_read_range", "excel_audit", "excel_summarize", "excel_propose_edit", "excel_apply_edit", "workspace_delete_file", "request_confirm"]);
+        for t in arr {
+            assert_eq!(t["type"], "function");
+            assert_eq!(t["function"]["parameters"]["type"], "object");
+            assert!(t["function"]["parameters"]["properties"].is_object());
+            assert!(t["function"]["parameters"]["required"].is_array());
+        }
+    }
 
     // ---------- CSV / tabel ----------
 

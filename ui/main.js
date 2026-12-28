@@ -98,6 +98,8 @@ function storageGet(key, fallback = null) {
   try { const v = localStorage.getItem(key); return v === null ? fallback : v; }
   catch { return fallback; }
 }
+function svcById(id) { return svcById(id); }
+function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
 function invokeSafe(command, args) {
   return invoke(command, args).catch(() => undefined);
 }
@@ -998,7 +1000,7 @@ function layoutSplitChrome() {
     picker.hidden = true;
     bar.hidden = false;
     bar.style.left = rightLeft + "px";
-    const s = services.find(x => x.id === companionId);
+    const s = svcById(companionId);
     const key = companionId + "|" + (s ? s.name : "");
     if (barRenderedKey !== key) { barRenderedKey = key; renderCompanionBar(); }
   } else {
@@ -1026,7 +1028,7 @@ function layoutSplitChrome() {
     for (const slot of [2, 3]) {
       const b = el("paneBar" + slot);
       b.hidden = false;
-      b.style.top = (44 + topH + SPLIT_DIVIDER_W) + "px";
+      b.style.top = (80 + topH + SPLIT_DIVIDER_W) + "px";
       b.style.left = (slot === 2 ? sidebarW() : rightLeft) + "px";
       b.style.width = (slot === 2 ? mainW : rightW) + "px";
       const sel = el("paneSelect" + slot);
@@ -1051,7 +1053,7 @@ function layoutSplitChrome() {
 // picker tiles). Called by layoutSplitChrome only when the
 // companion or its name changed.
 function renderCompanionBar() {
-  const s = services.find(x => x.id === companionId);
+  const s = svcById(companionId);
   const ic = el("companionIcon");
   ic.innerHTML = "";
   ic.style.background = "";
@@ -1121,7 +1123,7 @@ async function enterSplit(restoreCompanion = true) {
   refreshSplitBtn();
   try { await invoke("split_enter", { ratio: splitRatio }); } catch { /* gate still rules in Rust */ }
   if (restoreCompanion && companionId) {
-    const comp = services.find(s => s.id === companionId);
+    const comp = svcById(companionId);
     if (comp && comp.id !== activeId && !disabled.has(comp.id)) {
       await setCompanion(comp);
     } else {
@@ -1138,7 +1140,7 @@ async function enterSplit(restoreCompanion = true) {
   if (layoutMode === 4) {
     try { await invoke("layout_set_mode", { mode: 4, ratioX: splitRatio, ratioY: gridRatioY }); } catch {}
     for (const slot of [2, 3]) {
-      const svc = services.find(x => x.id === paneIds[slot]);
+      const svc = svcById(paneIds[slot]);
       if (svc && !disabled.has(svc.id)) await setGridPane(slot, svc, false);
       else if (paneIds[slot]) { paneIds[slot] = null; saveSplitPrefs(); }
     }
@@ -1174,7 +1176,7 @@ async function setLayoutMode(mode) {
   try { await invoke("layout_set_mode", { mode, ratioX: splitRatio, ratioY: gridRatioY }); } catch {}
   if (mode === 4 && wasSplitOn) {
     for (const slot of [2, 3]) {
-      const svc = services.find(x => x.id === paneIds[slot]);
+      const svc = svcById(paneIds[slot]);
       if (svc && !disabled.has(svc.id)) await setGridPane(slot, svc, false);
       else if (paneIds[slot]) { paneIds[slot] = null; saveSplitPrefs(); }
     }
@@ -1251,7 +1253,7 @@ async function reconcileImportedSplit() {
   // disabled are dropped from memory + storage first, so the
   // pushes below can only target live services.
   pruneStaleGridPanes();
-  let comp = companionId ? services.find(s => s.id === companionId) : null;
+  let comp = companionId ? svcById(companionId) : null;
   if (companionId && (!comp || disabled.has(comp.id) || comp.id === activeId)) {
     companionId = null;
     comp = null;
@@ -1292,7 +1294,7 @@ async function reconcileImportedSplit() {
     // Both bottom slots, including a null choice: the old
     // Rust slot must not outlive an imported empty pane.
     for (const slot of [2, 3]) {
-      const svc = services.find(x => x.id === paneIds[slot]);
+      const svc = svcById(paneIds[slot]);
       await setGridPane(slot, svc && !disabled.has(svc.id) ? svc : null, false);
     }
   } else {
@@ -1346,7 +1348,7 @@ function bellSvg(mode) {
 }
 function refreshNotifBtn() {
   const btn = el("notifBtn");
-  const s = services.find(x => x.id === activeId);
+  const s = svcById(activeId);
   if (!s) { btn.hidden = true; return; }
   const mode = notifModeOf(s);
   btn.hidden = false;
@@ -1977,7 +1979,7 @@ function render() {
   // Render-on-change (v0.1.3): skip the rail rebuild when
   // nothing it paints has changed; tail painters still run.
   const railSig = renderSig([
-    showNames, iconSize, activeId, companionId, splitOn,
+    showNames, iconSize, activeId, companionId, splitOn, muteOnNow(),
     [...pinned].sort().join(","), [...disabled].sort().join(","),
     [...unread.entries()].map(([k, v]) => k + ":" + v).join(","),
     [...crashedServices.keys()].sort().join(","),
@@ -2905,7 +2907,7 @@ async function openEditDialog(s, opts) {
 }
 
 function paintEditWarn() {
-  const s = services.find(x => x.id === editId);
+  const s = svcById(editId);
   const warn = el("editWarn");
   if (!s) { warn.hidden = true; return; }
   const oldHost = hostOf(s.url);
@@ -2958,7 +2960,7 @@ function paintGlyphGrid(container, selected, onPick) {
 
 // The service object the draft would produce, for the live preview.
 function draftVisual() {
-  const s = services.find(x => x.id === editId);
+  const s = svcById(editId);
   const cat = s ? catalogFor(s) : null;
   return {
     brand: editDraft.mode === "brand" ? ((s && s.brand) || (cat && cat.slug) || null) : null,
@@ -2986,7 +2988,7 @@ function paintEditPreview() {
 }
 
 function paintEditIcon() {
-  const s = services.find(x => x.id === editId);
+  const s = svcById(editId);
   if (!s || !editDraft) return;
   const cat = catalogFor(s);
   el("modeBrand").hidden = !(s.brand || (cat && cat.slug));
@@ -3052,7 +3054,7 @@ el("editRemoveImg").addEventListener("click", () => {
   editDraft.favicon = false;
   editDraft.hue = 0;
   if (editDraft.mode === "image") {
-    const s = services.find(x => x.id === editId);
+    const s = svcById(editId);
     const cat = s ? catalogFor(s) : null;
     editDraft.mode = (s && s.brand) || (cat && cat.slug) ? "brand" : "glyph";
   }
@@ -3074,7 +3076,7 @@ el("editAdblockBtn").addEventListener("click", async () => {
   if (editId) await openSettings("adblock", { returnEditId: editId });
 });
 el("editDuplicate").addEventListener("click", async () => {
-  const s = services.find(x => x.id === editId);
+  const s = svcById(editId);
   if (!s) return;
   // S24: duplicating throws the draft away, like Batal — ask
   // first when there is one (confirmDiscardEdit names the
@@ -3098,7 +3100,7 @@ el("editCancel").addEventListener("click", async () => {
 el("editName").addEventListener("input", () => { el("editErr").hidden = true; });
 el("editUrl").addEventListener("input", () => { el("editErr").hidden = true; });
 el("editSave").addEventListener("click", async () => {
-  const s = services.find(x => x.id === editId);
+  const s = svcById(editId);
   if (!s || !editDraft) return;
   const name = el("editName").value.trim();
   const rawUrl = el("editUrl").value.trim();
@@ -3565,7 +3567,7 @@ async function closeSettingsOrReturn() {
   const back = settingsReturnEditId;
   settingsReturnEditId = null;
   if (back) {
-    const s = services.find(x => x.id === back);
+    const s = svcById(back);
     if (s) { await openEditDialog(s, { keepDraft: true }); return; }
     editId = null; editDraft = null; editSnapshot = null;
   }
@@ -4338,6 +4340,7 @@ el("linkCopy").addEventListener("click", async () => {
 let toastTimer = null;
 function showToast(text, title) {
   const toast = el("toast");
+  toast.onclick = null; toast.classList.remove("clickable");
   toast.textContent = text;
   toast.title = title || text;
   toast.classList.remove("closing");
@@ -4434,7 +4437,7 @@ function saveDownloads() {
 function sourceName(sourceId) {
   if (sourceId === "link-popup") return "Popup link";
   if (sourceId === "lokana-update") return "Update Lokana";
-  const s = services.find(x => x.id === sourceId);
+  const s = svcById(sourceId);
   return s ? s.name : sourceId;
 }
 
@@ -5029,7 +5032,7 @@ function renderInbox() {
       h.textContent = inboxDayLabel(n.at_ms);
       list.appendChild(h);
     }
-    const s = services.find(x => x.id === n.service_id);
+    const s = svcById(n.service_id);
     const unread = inboxUnreadSnapshot.has(n);
     const row = document.createElement("div");
     row.className = "inboxRow" + (unread ? " unread" : "");
@@ -5201,7 +5204,7 @@ window.__TAURI__.event.listen("notif-added", (e) => {
   renderInboxBadge(true);
   // Pesan masuk walau lagi di Excel/layanan lain: toast bisa
   // diklik lompat ke chat-nya. Tidak auto-reply, tidak blast.
-  const svc = services.find(x => x.id === n.service_id);
+  const svc = svcById(n.service_id);
   if (svc && !disabled.has(svc.id) && (excelMainOpen || activeId !== svc.id) && !muteOnNow()) {
     showToast(svc.name + ": " + (n.title || "Pesan baru") + " — klik untuk membuka");
     const t = el("toast");
@@ -5451,7 +5454,7 @@ function paintCrashPanel() {
   crashPanelId = id;
   crashPanelRole = role;
   if (!id) { panel.hidden = true; return; }
-  const svc = services.find(s => s.id === id);
+  const svc = svcById(id);
   const name = svc ? svc.name : "Layanan ini";
   const kind = crashedServices.get(id);
   el("crashTitle").textContent = kind === "unresponsive" ? "Layanan tidak merespons" : "Layanan berhenti";
@@ -5531,7 +5534,7 @@ window.__TAURI__.event.listen("service-recovered", (e) => {
 // service switches close it via the shared panel machinery.
 el("notifBtn").addEventListener("click", async () => {
   if (!notifMenu.hidden) { await closePanels(); return; }
-  const s = services.find(x => x.id === activeId);
+  const s = svcById(activeId);
   if (!s) return;
   const mode = notifModeOf(s);
   for (const b of notifMenu.querySelectorAll(".popItem")) {
@@ -5556,7 +5559,7 @@ el("notifBtn").addEventListener("click", async () => {
 });
 for (const b of notifMenu.querySelectorAll(".popItem")) {
   b.addEventListener("click", async () => {
-    const s = services.find(x => x.id === activeId);
+    const s = svcById(activeId);
     if (s) {
       // Same storage semantics as the edit dialog: "allow" is
       // the absence of the field.
@@ -6097,7 +6100,7 @@ el("splitBtn").addEventListener("click", async () => {
 // returns to the companion that is already open.
 document.querySelectorAll("[data-layout-mode]").forEach(b => b.addEventListener("click", () => setLayoutMode(Number(b.dataset.layoutMode))));
 for (const slot of [2, 3]) {
-  el("paneSelect" + slot).addEventListener("change", (e) => setGridPane(slot, services.find(x => x.id === e.target.value) || null));
+  el("paneSelect" + slot).addEventListener("change", (e) => setGridPane(slot, svcById(e.target.value) || null));
   el("paneClear" + slot).addEventListener("click", () => setGridPane(slot, null));
 }
 el("gridDividerH").addEventListener("keydown", async (e) => {
@@ -7098,7 +7101,7 @@ function renderQuickList(q, keepId) {
     }
     const shown = new Set();
     for (const id of recentIds.slice(0, 5)) {
-      const s = services.find(x => x.id === id);
+      const s = svcById(id);
       if (s) { addRow(quickServiceEntry(s, null, null)); shown.add(s.id); }
     }
     for (const s of services) {
@@ -7693,7 +7696,7 @@ async function reloadImportedState(oldUrls, oldPinned) {
   iconSize = Math.max(32, Math.min(56, parseInt(localStorage.getItem("lokana.iconSize") || "40", 10) || 40));
   applyIconSize();
   theme = localStorage.getItem("lokana.theme") || "obsidian";
-  if (!["glass", "light"].includes(theme)) theme = "obsidian";
+  if (!THEMES.includes(theme)) theme = "obsidian";
   applyTheme();
   batik = localStorage.getItem("lokana.batik") === "mati" ? "mati" : "halus";
   applyBatik();
@@ -7724,7 +7727,7 @@ async function reloadImportedState(oldUrls, oldPinned) {
   // close_webview keeps their profile folders (sessions survive).
   let activeGone = false;
   for (const [id, url] of oldUrls) {
-    const now = services.find(s => s.id === id);
+    const now = svcById(id);
     if (!now || now.url !== url) {
       await invoke("close_webview", { id });
       if (activeId === id) activeGone = true;
@@ -8975,7 +8978,7 @@ async function init() {
   // boot; the visible restore below reuses the webview if the
   // restored service is the pinned one.
   for (const id of pinned) {
-    const s = services.find(x => x.id === id);
+    const s = svcById(id);
     if (s && !disabled.has(id)) {
       try { await invoke("start_service_hidden", { id: s.id, url: s.url }); } catch {}
     }
@@ -8992,7 +8995,7 @@ async function init() {
       openPicker();
     } else {
       const lastId = localStorage.getItem("lokana.lastActive");
-      const last = services.find(s => s.id === lastId);
+      const last = svcById(lastId);
       let mainRestored = false;
       if (last && !disabled.has(last.id)) { await switchTo(last); mainRestored = true; }
       else if (lastId) {
@@ -9076,7 +9079,7 @@ async function applyConfigFromRust() {
     iconSize = Math.max(32, Math.min(56, parseInt(localStorage.getItem("lokana.iconSize") || "40", 10) || 40));
     applyIconSize();
     theme = localStorage.getItem("lokana.theme") || "obsidian";
-    if (!["glass", "light"].includes(theme)) theme = "obsidian";
+    if (!THEMES.includes(theme)) theme = "obsidian";
     applyTheme();
     batik = localStorage.getItem("lokana.batik") === "mati" ? "mati" : "halus";
     applyBatik();
@@ -9405,12 +9408,6 @@ document.addEventListener("keydown", (e) => {
   }
 });
 function xlRefParts(ref) { const m = /^([A-Z]+)(\d+)$/.exec(ref || ""); return m ? { col: m[1].split("").reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0), row: Number(m[2]) } : null; }
-function xlInRange(col, row) {
-  if (!xlState.range) return false;
-  const a = xlRefParts(xlState.range.anchor), b = xlRefParts(xlState.range.focus);
-  if (!a || !b) return false;
-  return col >= Math.min(a.col, b.col) && col <= Math.max(a.col, b.col) && row >= Math.min(a.row, b.row) && row <= Math.max(a.row, b.row);
-}
 function xlStatusUpdate() {
   const sel = el("xlStatusSel"), file = el("xlStatusFile"), ready = el("xlStatusReady");
   if (ready) ready.textContent = xlState.edits.size ? xlState.edits.size + " perubahan belum disimpan" : "Siap";
@@ -9601,7 +9598,7 @@ async function hideExcelMain(restoreService = true) {
   document.body.classList.remove("xlHideHeader", "xlHideSidebar", "xlPeekHeader", "xlPeekSidebar");
   const _r = el("xlChromeRestore"); if (_r) _r.hidden = true;
   paintExcelMainState();
-  const svc = services.find(x => x.id === activeId);
+  const svc = svcById(activeId);
   el("activeName").textContent = svc ? svc.name : "Lokana";
   if (!svc) el("welcome").style.display = "";
   if (restoreService && !appLocked && !allPanels.some(p => !p.hidden)) {
@@ -9761,7 +9758,7 @@ function aiContextSnapshot() {
   };
 }
 function aiService(id) {
-  const svc = services.find(x => x.id === id);
+  const svc = svcById(id);
   if (!svc) throw new Error("Layanan tidak ditemukan: " + id);
   return svc;
 }
@@ -10047,7 +10044,6 @@ function aiPollSchedule(enabled) {
   };
   aiPollTimer = setTimeout(tick, 30000);
 }
-async function mcpConsentPoll() { return aiPollOnce(); }
 async function mcpConsentDecide(approve) {
   if (!mcpConsentCurrent) return;
   const id = mcpConsentCurrent.id;
@@ -10795,7 +10791,7 @@ async function closeTabService(s) {
 function renderTabs() {
   const box = el("tabList"); if (!box) return;
   const sig = services.map(s => s.id + s.name + (unread.get(s.id) || 0)).join(";")
-    + "|" + activeId + "|" + excelMainOpen + "|" + [...disabled].join(",") + "|" + [...closedTabs].join(",");
+    + "|" + activeId + "|" + excelMainOpen + "|" + muteOnNow() + "|" + [...disabled].join(",") + "|" + [...closedTabs].join(",");
   if (box.dataset.sig === sig) return;
   box.dataset.sig = sig;
   box.innerHTML = "";
@@ -10864,7 +10860,7 @@ function cmdData(q) {
   for (const n of inboxItems) {
     const key = n.service_id + "|" + n.title;
     if (seenChat.has(key)) continue; seenChat.add(key);
-    const s = services.find(x => x.id === n.service_id);
+    const s = svcById(n.service_id);
     if (s) out.push({ label: n.title || s.name, kind: "Chat · " + s.name, run: () => switchTo(s) });
   }
   out.push({ label: "WA + Excel berdampingan", kind: "Perintah", run: () => setWaExcelSplit(!waExcelSplit) });
@@ -10892,6 +10888,7 @@ function renderCmd() {
   if (!cmdItems.length) box.innerHTML = '<div class="cmdItem">Tidak ditemukan</div>';
 }
 async function openCmd() {
+  if (appLocked) return;
   el("cmdPalette").hidden = false;
   try { await invoke("set_services_parked", { parked: true }); } catch {}
   if (excelMainOpen && typeof xlEmbedHideNow === "function") xlEmbedHideNow();

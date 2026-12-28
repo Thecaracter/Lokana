@@ -1786,7 +1786,6 @@ pub mod embed_win {
         style_changes: u32,
         ex_changes: u32,
         owner_changes: u32,
-        corner_applied: bool,
         // Counter churn (veto): total + laju per menit di diag.
         swp_count: u32,
         frame_count: u32,
@@ -1820,7 +1819,7 @@ pub mod embed_win {
                 target, win, show, verified: false, fails: 0,
                 next_retry: std::time::Instant::now(),
                 style_changes: 0, ex_changes: 0, owner_changes: 0,
-                corner_applied: false, swp_count: 0, frame_count: 0,
+                swp_count: 0, frame_count: 0,
                 show_count: 0, hide_count: 0,
                 created: std::time::Instant::now(),
                 reverts: 0, last_observed_ok: false, circuit_until: None,
@@ -1857,11 +1856,6 @@ pub mod embed_win {
         super::lock_recover(glue_serializer())
     }
     const CLAMP_RECHECK_MS: u64 = 5000;
-    fn backoff_ms(fails: u32) -> u64 {
-        // Token bucket 1/2dtk, circuit 30dtk sesudah 3 gagal
-        // (super::glue_retry_wait_ms, unit-tested).
-        super::glue_retry_wait_ms(fails)
-    }
     /// Free-native DEFAULT; env lama kompatibel:
     /// LOKANA_EXCEL_NO_OWNER unset/=1 = free-native,
     /// =0 = fallback legacy owned+strip (dibaca sekali,
@@ -2255,12 +2249,6 @@ pub mod embed_win {
                     .map(|t| t.elapsed().as_millis() >= 1000)
                     .unwrap_or(true))
             .unwrap_or(false)
-    }
-    pub fn fight_counts(raw: isize) -> (u32, u32, u32, bool) {
-        glue_memory().lock().unwrap_or_else(|e| e.into_inner())
-            .get(&raw)
-            .map(|m| (m.style_changes, m.ex_changes, m.owner_changes, m.corner_applied))
-            .unwrap_or((0, 0, 0, false))
     }
 
     fn dpi_diag(owner: isize, excel: isize, sx: f64) -> String {
@@ -3309,10 +3297,6 @@ pub mod embed_win {
             }
         }
         ribbon_health_of(raw)
-    }
-    pub fn is_detached(raw: isize) -> bool {
-        super::lock_recover(glue_memory())
-            .get(&raw).map(|m| m.detached).unwrap_or(false)
     }
     /// Excel di atas Lokana dalam z-order? Baca saja
     /// (rantai GW_HWNDNEXT dari puncak, yang pertama

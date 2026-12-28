@@ -118,19 +118,14 @@ fn emit(app: &AppHandle, phase: &str, downloaded: u64, total: u64, speed: u64, m
     );
 }
 
-/// Pure helpers kept testable: asset arch must match this
-/// build (wrong-arch installers are refused), and a digest
-/// mismatch is always a hard refusal.
+/// Asset arch must match this build; wrong-arch installers
+/// are refused in update_check. Byte integrity is the
+/// plugin's minisign signature verification (download/install).
 pub fn arch_matches(asset_name: &str, arch: &str) -> bool {
     let n = asset_name.to_lowercase();
     n.contains(&format!("_{arch}-setup"))
 }
 
-pub fn digest_ok(expected: &str, actual: &str) -> bool {
-    !expected.is_empty()
-        && expected.len() == 64
-        && expected.eq_ignore_ascii_case(actual)
-}
 
 #[tauri::command]
 pub async fn update_check(app: AppHandle) -> Result<UpdateInfo, String> {
@@ -143,6 +138,12 @@ pub async fn update_check(app: AppHandle) -> Result<UpdateInfo, String> {
         .map_err(|e| e.to_string())?;
     match updater.check().await {
         Ok(Some(update)) => {
+            if !arch_matches(update.download_url.path(), arch_token()) {
+                let msg = format!("Update ditolak: installer bukan untuk arsitektur {}.", arch_token());
+                log_line(&app, &msg);
+                inner().lock().unwrap().last_error = msg.clone();
+                return Err(msg);
+            }
             let info = UpdateInfo {
                 available: true,
                 current_version: current,
@@ -374,7 +375,7 @@ pub fn update_status() -> serde_json::Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{arch_matches, digest_ok};
+    use super::arch_matches;
 
     #[test]
     fn wrong_arch_asset_refused() {
@@ -383,12 +384,4 @@ mod tests {
         assert!(!arch_matches("Lokana_0.1.6_x86-setup.exe", "arm64"));
     }
 
-    #[test]
-    fn bad_digest_refused() {
-        let good = "a".repeat(64);
-        assert!(digest_ok(&good, &good.to_uppercase()));
-        assert!(!digest_ok(&good, &"b".repeat(64)));
-        assert!(!digest_ok("", &good));
-        assert!(!digest_ok("short", "short"));
-    }
 }

@@ -460,7 +460,6 @@ const BRIDGE_SCRIPT: &str = include_str!("../../bridge/bridge.js");
 #[derive(Clone, Default)]
 struct BridgeContact {
     count: u64,
-    last_ms: u64,
 }
 
 /// Per-service crash bookkeeping (v0.18.3). The budget is one
@@ -1010,7 +1009,6 @@ struct DlOp {
     op: DlOperation,
     source: String,
     last_emit_ms: u64,
-    last_received: i64,
 }
 
 /// One progress report for the downloads drawer (v0.14.0),
@@ -2497,7 +2495,6 @@ fn attach_bridge(app: &tauri::AppHandle, wv: &tauri::Webview, id: &str) {
                 let mut contacts = state.bridge_contacts.lock().unwrap();
                 let contact = contacts.entry(handler_id.clone()).or_default();
                 contact.count += 1;
-                contact.last_ms = unix_ms();
             }
             let Some(args) = args else {
                 return Ok(());
@@ -3511,7 +3508,6 @@ fn register_download(
                 op: DlOperation(op.clone()),
                 source: source.to_string(),
                 last_emit_ms: 0,
-                last_received: -1,
             },
         );
         id
@@ -3728,7 +3724,6 @@ fn emit_download_progress(app: &tauri::AppHandle, id: &str, force: bool) {
             return; // throttled: nothing the bar would show has changed enough
         }
         entry.last_emit_ms = now;
-        entry.last_received = received;
     }
     let name = std::path::Path::new(&path)
         .file_name()
