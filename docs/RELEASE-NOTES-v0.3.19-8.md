@@ -9,3 +9,10 @@ Palette kita menggantikan chrome cokelat hangat v0.3.19-7. Warna resmi dari repo
 - Tidak berubah: sidebar 208px nama penuh, topbar 44px, panel AI, Cek update terlihat dengan titik merah, geometri/fungsi Excel asli di dalam Lokana, WhatsApp, dan login persisten.
 
 Belum diklaim bagus/fixed sebelum veto korektor dan tes PC: nilai tampilan sendiri; Excel di dalam Lokana satu taskbar, ribbon File–View terlihat+klik sesudah WA↔Excel 10x, banyak workbook tab pilihan, fit/refit resize+panel slider+modal, login Muse persisten sesudah restart, switch tanpa reload, Cek update titik merah, skala 100/125/150%.
+
+## Adblock mesin Brave
+
+- Engine `adblock-rust` (mesin adblock native Brave, MPL-2.0) + daftar filter EasyList & EasyPrivacy (© The EasyList authors, easylist.to; atribusi di `adblock/NOTICES.md`), snapshot dibundel agar jalan offline.
+- Blokir jaringan di WebView2 (`WebResourceRequested`, respons kosong 403) untuk layanan web umum dan YouTube, plus cosmetic hide-selectors per host dan skrip YouTube yang sudah ada.
+- Allowlist keras: WhatsApp, Muse/Anthropic, login Google/Microsoft, dan payment tidak pernah disentuh — layanan WhatsApp/Muse bahkan tidak dipasangi handler. Navigasi dokumen utama tidak diblokir agar rantai login aman.
+- Saklar di Pengaturan → Adblock berlaku langsung ke webview yang hidup; hitungan request diblokir sesi ini tampil di sana.

@@ -2610,3 +2610,34 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "release notes v0.3.19-8 ada");
   console.log("v0.3.19-8 palette tests OK");
 }
+
+// v0.3.19-8 adblock Brave: engine adblock-rust + EasyList/
+// EasyPrivacy, network handler WebView2, allowlist keras
+// WA/Muse/auth, toggle + hitungan diblokir.
+{
+  const cargo = readFileSync("src-tauri/Cargo.toml", "utf8");
+  assert.ok(cargo.includes('adblock = { version = "0.13"'),
+    "crate adblock-rust (mesin Brave) jadi dependensi");
+  const eng = readFileSync("src-tauri/src/adblock_engine.rs", "utf8");
+  for (const host of ["whatsapp.com", "claude.ai", "accounts.google.com",
+      "login.microsoftonline.com", "midtrans.com"]) {
+    assert.ok(eng.includes(host), `allowlist keras memuat ${host}`);
+  }
+  assert.ok(eng.includes("check_network_request")
+    && eng.includes("url_cosmetic_resources")
+    && eng.includes("easylist.txt") && eng.includes("easyprivacy.txt"),
+    "engine network + cosmetic + daftar filter terpasang");
+  const lib = readFileSync("src-tauri/src/lib.rs", "utf8");
+  assert.ok(lib.includes("attach_adblock(app, &wv, id, url)")
+    && lib.includes("AddWebResourceRequestedFilter")
+    && lib.includes("adblock_blocked_count"),
+    "handler WebResourceRequested + hitungan terdaftar");
+  assert.ok(existsSync("adblock/easylist.txt")
+    && existsSync("adblock/easyprivacy.txt")
+    && existsSync("adblock/NOTICES.md"),
+    "snapshot daftar filter + atribusi ada");
+  const html = readFileSync("ui/index.html", "utf8");
+  assert.ok(html.includes("mesin Brave") && html.includes("adblockBlocked"),
+    "pengaturan menyebut mesin Brave + hitungan diblokir");
+  console.log("v0.3.19-8 adblock Brave tests OK");
+}

@@ -41,6 +41,11 @@ tauri-plugin-updater = "2"
 # (lock 0.11.3) agar patch keamanan berikutnya bisa masuk.
 sha2 = "0.11"
 umya-spreadsheet = "3.1.1"
+# Brave adblock engine (adblock-rust, MPL-2.0): network +
+# cosmetic filtering with EasyList/EasyPrivacy snapshots in
+# adblock/. default-features off drops single-thread so the
+# one global Engine is Send + Sync for WebView2 handlers.
+adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 
 # Media bridge (v0.10.0): the WebView2 host-message receiver is
 # attached through the raw CoreWebView2 object behind Tauri's

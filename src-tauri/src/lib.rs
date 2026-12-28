@@ -6,6 +6,7 @@ use tauri::webview::{
 };
 use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, State, WebviewUrl, WindowEvent};
 
+mod adblock_engine;
 mod agent;
 mod ai_control;
 pub mod embed_glue;
@@ -1118,7 +1119,7 @@ fn park_webview(wv: &tauri::Webview) {
 fn set_webview_memory_low(wv: &tauri::Webview, low: bool) {
     use windows::core::Interface as _;
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2, ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        ICoreWebView2, ICoreWebView2_2, ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
     };
     let _ = wv.with_webview(move |platform| {
@@ -2278,6 +2279,17 @@ fn create_service_webview(
     // touched — the scripts apply from the next time the
     // service is created.
     let mut init_script = String::from(BRIDGE_SCRIPT);
+    // Brave-engine cosmetic filtering (v0.3.19-8): hide
+    // selectors for this service's host, injected at document
+    // start. Allowlisted hosts (WA/Muse/auth) get nothing.
+    if *state.adblock_enabled.lock().unwrap() {
+        let css = crate::adblock_engine::cosmetic_css(url);
+        if !css.is_empty() {
+            init_script.push_str("\n;\n(function(){try{var st=document.createElement('style');st.textContent=");
+            init_script.push_str(&serde_json::to_string(&css).unwrap_or_else(|_| "\"\"".into()));
+            init_script.push_str(";(document.head||document.documentElement).appendChild(st);}catch(e){}})();");
+        }
+    }
     if *state.adblock_enabled.lock().unwrap() {
         if let Some(host) = parsed.host_str() {
             if is_youtube_host(host) {
@@ -2319,6 +2331,9 @@ fn create_service_webview(
     let z = state.zoom.lock().unwrap().get(id).copied().unwrap_or(1.0);
     let _ = wv.set_zoom(z);
     attach_bridge(app, &wv, id);
+    // Brave-engine network blocking (v0.3.19-8): WebView2
+    // WebResourceRequested handler; allowlist inside.
+    attach_adblock(app, &wv, id, url);
     // Crash/nav watchers (v0.18.3): ProcessFailed recovery and
     // the history/source reports behind the topbar buttons.
     // The creation URL is remembered first, so a browser-
@@ -2471,6 +2486,138 @@ fn attach_bridge(app: &tauri::AppHandle, wv: &tauri::Webview, id: &str) {
 /// simply absent and pages cannot report notifications.
 #[cfg(not(target_os = "windows"))]
 fn attach_bridge(_app: &tauri::AppHandle, _wv: &tauri::Webview, _id: &str) {}
+
+/// Attach the Brave-engine network blocker (v0.3.19-8) to one
+/// service webview: every subresource request is checked
+/// against EasyList/EasyPrivacy in adblock_engine, with the
+/// hard allowlist (WhatsApp/Muse/auth/payment) inside
+/// should_block. Blocked requests get an empty 403. The
+/// handler is registered through with_webview exactly like
+/// the bridge; the filter covers all resource contexts.
+/// Source URL is the service's creation URL — SPA navigations
+/// keep the same host, which is what $domain rules key on.
+#[cfg(target_os = "windows")]
+fn attach_adblock(app: &tauri::AppHandle, wv: &tauri::Webview, _id: &str, source_url: &str) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_CSP_VIOLATION_REPORT,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_EVENT_SOURCE,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MANIFEST,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_OTHER,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_TEXT_TRACK,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
+    };
+    use webview2_com::{take_pwstr, WebResourceRequestedEventHandler};
+    use windows::core::{HSTRING, PWSTR};
+
+    // Allowlisted services (WhatsApp, Muse) get no handler at
+    // all — zero overhead, zero risk to the work surfaces.
+    if let Ok(parsed) = tauri::Url::parse(source_url) {
+        if let Some(host) = parsed.host_str() {
+            if crate::adblock_engine::is_allowlisted_host(host) {
+                return;
+            }
+        }
+    }
+    crate::adblock_engine::warm_up();
+    let app = app.clone();
+    let source_url = source_url.to_string();
+    let _ = wv.with_webview(move |platform| {
+        let controller = platform.controller();
+        let core: ICoreWebView2 = match unsafe { controller.CoreWebView2() } {
+            Ok(c) => c,
+            Err(_) => return,
+        };
+        let env = {
+            use windows::core::Interface;
+            match core.cast::<ICoreWebView2_2>() {
+                Ok(core2) => match unsafe { core2.Environment() } {
+                    Ok(e) => e,
+                    Err(_) => return,
+                },
+                Err(_) => return,
+            }
+        };
+        let filter = HSTRING::from("*");
+        if unsafe {
+            core.AddWebResourceRequestedFilter(&filter, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)
+        }
+        .is_err()
+        {
+            return;
+        }
+        let handler_app = app.clone();
+        let handler_source = source_url.clone();
+        let handler = WebResourceRequestedEventHandler::create(Box::new(move |_sender, args| {
+            let Some(args) = args else {
+                return Ok(());
+            };
+            // Toggle read per request: flipping the settings
+            // switch applies to live webviews immediately.
+            {
+                let state = handler_app.state::<AppState>();
+                if !*state.adblock_enabled.lock().unwrap() {
+                    return Ok(());
+                }
+            }
+            let request = unsafe { args.Request() }?;
+            let mut raw = PWSTR::null();
+            if unsafe { request.Uri(&mut raw) }.is_err() {
+                return Ok(());
+            }
+            let uri = take_pwstr(raw);
+            let mut raw = PWSTR::null();
+            let method = if unsafe { request.Method(&mut raw) }.is_ok() {
+                take_pwstr(raw).to_ascii_lowercase()
+            } else {
+                "get".to_string()
+            };
+            let mut ctx = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_OTHER;
+            let _ = unsafe { args.ResourceContext(&mut ctx) };
+            let request_type = match ctx {
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT => "document",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET => "stylesheet",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE => "image",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA => "media",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT => "font",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT => "script",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST => "xmlhttprequest",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH => "fetch",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_TEXT_TRACK => "other",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_EVENT_SOURCE => "other",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET => "websocket",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MANIFEST => "other",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING => "ping",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_CSP_VIOLATION_REPORT => "other",
+                _ => "other",
+            };
+            if crate::adblock_engine::should_block(&uri, &handler_source, request_type, &method) {
+                let reason = HSTRING::from("Blocked by Lokana adblock");
+                let headers = HSTRING::from("");
+                if let Ok(resp) =
+                    unsafe { env.CreateWebResourceResponse(None, 403, &reason, &headers) }
+                {
+                    let _ = unsafe { args.SetResponse(&resp) };
+                }
+            }
+            Ok(())
+        }));
+        let mut token = Default::default();
+        let _ = unsafe { core.add_WebResourceRequested(&handler, &mut token) };
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
+fn attach_adblock(_app: &tauri::AppHandle, _wv: &tauri::Webview, _id: &str, _source_url: &str) {}
 
 /// Re-attach insurance (v0.10.1): paths that SHOW a service
 /// call this so a live webview whose handler registration
@@ -6111,6 +6258,13 @@ fn set_adblock_enabled(state: State<'_, AppState>, enabled: bool) {
     *state.adblock_enabled.lock().unwrap() = enabled;
 }
 
+/// How many requests the Brave-engine adblock has blocked
+/// this session (settings panel counter).
+#[tauri::command]
+fn adblock_blocked_count() -> u64 {
+    crate::adblock_engine::blocked_count()
+}
+
 /// Read the durable settings file (config.json), if it exists.
 /// The UI keeps its working copy in localStorage, which dies with
 /// the webview profile data; this file survives that.
@@ -7169,6 +7323,7 @@ pub fn run() {
             import_config,
             set_adblock_script,
             set_adblock_enabled,
+            adblock_blocked_count,
             notifications_list,
             notifications_clear,
             lock_status,

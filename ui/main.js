@@ -6536,6 +6536,7 @@ function paintAdblockPanel() {
   el("adblockToggle").checked = ytAdblockEnabled;
   el("adblockVersion").textContent = "v" + ytAdblockVersion() + " (" + (info.source || "Bawaan") + ")";
   el("adblockChecked").textContent = info.lastCheck ? new Date(info.lastCheck).toLocaleString("id-ID") : "Belum pernah";
+  invoke("adblock_blocked_count").then(n => { el("adblockBlocked").textContent = String(n); }).catch(() => {});
 }
 el("adblockToggle").addEventListener("change", async () => {
   ytAdblockEnabled = el("adblockToggle").checked;
