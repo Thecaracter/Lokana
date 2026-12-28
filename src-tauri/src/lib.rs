@@ -2499,7 +2499,7 @@ fn attach_bridge(_app: &tauri::AppHandle, _wv: &tauri::Webview, _id: &str) {}
 #[cfg(target_os = "windows")]
 fn attach_adblock(app: &tauri::AppHandle, wv: &tauri::Webview, _id: &str, source_url: &str) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+        ICoreWebView2, ICoreWebView2_2, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_CSP_VIOLATION_REPORT,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_EVENT_SOURCE,
