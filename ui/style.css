@@ -2496,3 +2496,5 @@ body:not(.showNames) .svcName{display:none}
 #agentPanel .agentStatusBar{display:flex}
 @media (max-width:1400px){.appVersion{display:none!important}}
 @media (max-width:1200px){#printBtn,#copyUrlBtn{display:none!important}}
+/* Veto Ima/Jessica: versi tidak mepet tepi topbar. */
+.appVersion{display:none!important}

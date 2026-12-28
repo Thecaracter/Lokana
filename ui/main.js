@@ -8175,6 +8175,15 @@ async function museLoginShow() {
     if (gen !== museLoginGen || agentPanel.hidden) { invoke("close_muse_login").catch(() => {}); return; }
     setTimeout(() => { if (gen === museLoginGen && museLoginOpen && !agentPanel.hidden) invoke("muse_login_resize", { rect: museLoginRect() }).catch(() => {}); }, 230);
     if (dst) dst.textContent = msg || "Login langsung ke Meta di panel ini; setelah berhasil panel ini jadi chat Muse.";
+    // Satu status saja: sesudah webview Muse tampil, baris
+    // status Lokana sembunyi supaya tidak dobel dengan
+    // status di dalam webview (Warming up/login/chat).
+    setTimeout(() => {
+      if (gen === museLoginGen && museLoginOpen && !agentPanel.hidden) {
+        el("museLoginPanelRow").hidden = true;
+        invoke("muse_login_resize", { rect: museLoginRect() }).catch(() => {});
+      }
+    }, 1200);
     if (st) st.textContent = museLoggedIn ? "Chat Muse terbuka di panel kanan." : "Login Muse terbuka di panel kanan.";
     xlEmbedSync(false);
   } catch (e) {
@@ -8214,6 +8223,7 @@ window.__TAURI__.event.listen("muse-login-done", () => {
   paintMuseLoginBtn();
   const dst = el("museLoginDialogStatus");
   if (dst) dst.textContent = "Sudah login — chat Muse di panel ini. Sesi tersimpan, tetap login setelah restart.";
+  el("museLoginPanelRow").hidden = true;
   const st = el("museLoginStatus");
   if (st) st.textContent = "Sudah login Muse — chat di panel ini.";
   showToast("Login Muse berhasil — chat Muse di panel ini.");
