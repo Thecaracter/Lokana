@@ -46,7 +46,7 @@ assert.ok(js.includes("setup\\.exe"));
 // light theme selectable + persisted
 assert.ok(html.includes('value="light"'));
 assert.ok(css.includes('[data-theme="light"]'));
-assert.ok(js.includes("THEMES.includes(theme)")); // v0.3.19-15: semua tema valid, bukan glass/light saja
+assert.ok(js.includes("THEMES.includes(theme)")); // v0.3.19-16: semua tema valid, bukan glass/light saja
 // onboarding logo asset
 assert.ok(html.includes('src="lokana-mark.png"'));
 assert.ok(existsSync("ui/lokana-mark.png"));
@@ -117,9 +117,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.19-15");
-assert.equal(tauriConf.version, "0.3.19-15");
-assert.ok(cargoToml.includes('version = "0.3.19-15"'));
+assert.equal(pkg.version, "0.3.19-16");
+assert.equal(tauriConf.version, "0.3.19-16");
+assert.ok(cargoToml.includes('version = "0.3.19-16"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -2209,7 +2209,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // fail-fast dialog modal. Tanpa bump versi.
 {
   const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkg.version, "0.3.19-15", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkg.version, "0.3.19-16", "penomoran kecil, tengah tetap 3");
   // 1 Stage marker LOKANA_COM_STAGE + label operasi di
   // Detail teknis timeout, stderr tail tidak dibuang.
   assert.ok(wsRs.includes('"LOKANA_COM_STAGE"')
@@ -2318,7 +2318,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // Tanpa bump versi.
 {
   const pkgJ = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkgJ.version, "0.3.19-15", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkgJ.version, "0.3.19-16", "penomoran kecil, tengah tetap 3");
   // 1 Judul: subjek Excel eksplisit, bukan "Belum muncul" saja.
   assert.ok(html.includes("<strong>Excel belum muncul di dalam Lokana.</strong>"),
     "judul banner Excel belum muncul");
@@ -2735,8 +2735,8 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && glueS.includes("let base_lx = if rect.hide_sidebar { 0.0 } else { SIDEBAR_W };"),
     "embed glue Excel lx 0/208, ribbon utuh di bawah tab bar");
   // Versi tidak berubah (tugas tanpa rilis/bump).
-  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.19-15"'),
-    "versi 0.3.19-15");
+  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.19-16"'),
+    "versi 0.3.19-16");
   console.log("sidebar sembunyi total tests OK");
 }
 
@@ -2836,14 +2836,14 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   console.log("v0.3.19-13 excel/smooth/ram tests OK");
 }
 
-// v0.3.19-15 P0 split/Ctrl+K tidak menyembunyikan Excel
+// v0.3.19-16 P0 split/Ctrl+K tidak menyembunyikan Excel
 {
   assert.ok(!js.includes("xlEmbedSync(true)"), "tidak ada forceHide salah");
   assert.ok(js.includes('el("cmdPalette")'), "cmdPalette modal Excel");
-  console.log("v0.3.19-15 split/ctrlk excel tests OK");
+  console.log("v0.3.19-16 split/ctrlk excel tests OK");
 }
 
-// v0.3.19-15 clean code tahap 1: 6 bug dampak
+// v0.3.19-16 clean code tahap 1: 6 bug dampak
 {
   assert.ok(!js.includes('["glass", "light"].includes(theme)'), "tema tidak jatuh obsidian");
   assert.ok(js.includes('b.style.top = (80 + topH + SPLIT_DIVIDER_W)'), "paneBar grid tidak 36px ke atas");
@@ -2853,5 +2853,14 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   const up = readFileSync("src-tauri/src/updater.rs", "utf8");
   assert.ok(up.includes("arch_matches(update.download_url.path()"), "updater arch terpasang");
   assert.ok(!up.includes("digest_ok"), "digest mati dihapus");
-  console.log("v0.3.19-15 bug dampak tests OK");
+  console.log("v0.3.19-16 bug dampak tests OK");
+}
+
+// v0.3.19-16 welcome tidak menutupi layanan aktif
+{
+  assert.ok(js.includes("function syncWelcome()"), "syncWelcome ada");
+  assert.ok(js.includes("const show = !activeId && !excelMainOpen;"), "welcome hanya tanpa layanan aktif");
+  assert.equal((js.match(/el\("welcome"\)\.style\.display/g) || []).length, 1, "satu penulis display welcome");
+  assert.ok(js.includes("belum berhasil dimuat"), "error switch toast terlihat");
+  console.log("v0.3.19-16 welcome aktif tests OK");
 }

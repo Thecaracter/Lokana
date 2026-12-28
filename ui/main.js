@@ -1975,6 +1975,7 @@ function updateBadge(id, popped) {
 }
 
 function render() {
+  syncWelcome();
   document.body.classList.toggle("showNames", showNames);
   // Render-on-change (v0.1.3): skip the rail rebuild when
   // nothing it paints has changed; tail painters still run.
@@ -2312,6 +2313,19 @@ function noteRecentUse(id) {
 // the user has already moved on to (the visible half of the
 // lifecycle race the Rust mutex now prevents at the source).
 let switchSeq = 0;
+// v0.3.19-16: welcome HANYA saat belum ada layanan aktif dan
+// Excel tidak terbuka. Satu sumber kebenaran: activeId +
+// excelMainOpen. Jalur mana pun (switch gagal, evict, tutup
+// tab, config reload) tidak boleh menampilkan welcome di atas
+// layanan yang tab/sidebar-nya aktif (bug PC 28 Des).
+function syncWelcome() {
+  const show = !activeId && !excelMainOpen;
+  el("welcome").style.display = show ? "" : "none";
+  if (!show && !excelMainOpen) {
+    const svc = svcById(activeId);
+    if (svc) el("activeName").textContent = svc.name;
+  }
+}
 function showServiceLoading(name){const n=el("serviceLoading");if(!n)return;n.querySelector("strong").textContent="Membuka "+name+"…";n.hidden=false;}
 function hideServiceLoading(){const n=el("serviceLoading");if(n)n.hidden=true;}
 
@@ -2377,7 +2391,7 @@ async function switchTo(s) {
   localStorage.setItem("lokana.lastActive", s.id); scheduleConfigSave();
   noteRecentUse(s.id);
   el("activeName").textContent = s.name;
-  el("welcome").style.display = "none";
+  syncWelcome();
   showServiceLoading(s.name);
   let openedOk = false;
   try {
@@ -2392,7 +2406,18 @@ async function switchTo(s) {
       scheduleConfigSave();
     }
     await invoke("set_service_zoom", { id: s.id, scale: sharedZoom !== null ? sharedZoom : zoomFor(s.id) });
-    await invoke("switch_service", { id: s.id, url: s.url });
+    try {
+      await invoke("switch_service", { id: s.id, url: s.url });
+    } catch (firstErr) {
+      // Sekali coba lagi: webview bisa sedang dibuat/dievict
+      // saat klik pertama. Tab aktif tidak boleh berakhir di
+      // welcome hanya karena satu invoke gagal sesaat.
+      await new Promise(r => setTimeout(r, 350));
+      if (mySwitch !== switchSeq) throw firstErr;
+      await invoke("set_services_parked", { parked: false }).catch(() => {});
+      await invoke("switch_service", { id: s.id, url: s.url });
+    }
+    syncWelcome();
     showZoom();
     invoke("service_nav_state", { id: s.id }).catch(() => {});
     // v0.3.19-7: alive_services tidak lagi diinvoke di jalur
@@ -2405,7 +2430,11 @@ async function switchTo(s) {
   } catch (err) {
     hideServiceLoading();
     if (mySwitch === switchSeq) {
-      el("welcome").style.display = "";
+      // Welcome tidak dipakai sebagai pengganti diam-diam:
+      // tab tetap aktif, error tampil sebagai toast yang
+      // terlihat, sesi login tidak dihapus.
+      syncWelcome();
+      showToast(s.name + " belum berhasil dimuat. Klik tabnya lagi untuk mencoba. Sesi login Anda tidak dihapus.");
       el("ramNote").textContent = "Gagal membuka " + s.name + ": " + err;
       el("ramNote").classList.add("error");
     }
@@ -2747,7 +2776,7 @@ async function setServiceDisabled(s, off) {
       activeId = null;
       if (localStorage.getItem("lokana.lastActive") === id) localStorage.removeItem("lokana.lastActive"); scheduleConfigSave();
       el("activeName").textContent = "Lokana";
-      el("welcome").style.display = "";
+      syncWelcome();
       showZoom();
     }
   }
@@ -2801,7 +2830,7 @@ async function deleteService(id) {
   if (activeId === id) {
     activeId = null;
     el("activeName").textContent = "Lokana";
-    el("welcome").style.display = "";
+    syncWelcome();
   }
   if (localStorage.getItem("lokana.lastActive") === id) localStorage.removeItem("lokana.lastActive"); scheduleConfigSave();
   await invoke("close_webview", { id });
@@ -4533,7 +4562,7 @@ window.__TAURI__.event.listen("service-evicted", async (e) => {
     if (localStorage.getItem("lokana.lastActive") === id) localStorage.removeItem("lokana.lastActive");
     scheduleConfigSave();
     el("activeName").textContent = "Lokana";
-    el("welcome").style.display = "";
+    syncWelcome();
     showZoom();
   }
   render();
@@ -7737,7 +7766,7 @@ async function reloadImportedState(oldUrls, oldPinned) {
   if (activeGone) {
     activeId = null;
     el("activeName").textContent = "Lokana";
-    el("welcome").style.display = "";
+    syncWelcome();
     showZoom();
   }
   // A service the import disabled must not stay alive behind
@@ -7754,7 +7783,7 @@ async function reloadImportedState(oldUrls, oldPinned) {
     if (activeId === s.id) {
       activeId = null;
       el("activeName").textContent = "Lokana";
-      el("welcome").style.display = "";
+      syncWelcome();
       showZoom();
     }
   }
@@ -9577,7 +9606,7 @@ async function showExcelMain() {
   if (allPanels.some(p => !p.hidden)) await closePanels();
   excelMainOpen = true;
   excelPanel.hidden = false;
-  el("welcome").style.display = "none";
+  syncWelcome();
   el("activeName").innerHTML = msIcon("table_chart", "msIcon");
   paintExcelMainState(); xlApplyView();
   if (typeof xlEmbedSync === "function") xlEmbedSync(false);
@@ -9600,7 +9629,7 @@ async function hideExcelMain(restoreService = true) {
   paintExcelMainState();
   const svc = svcById(activeId);
   el("activeName").textContent = svc ? svc.name : "Lokana";
-  if (!svc) el("welcome").style.display = "";
+  if (!svc) syncWelcome();
   if (restoreService && !appLocked && !allPanels.some(p => !p.hidden)) {
     await invoke("set_services_parked", { parked: false }).catch(() => {});
   }
@@ -10784,7 +10813,7 @@ async function closeTabService(s) {
   if (activeId === s.id) {
     activeId = null;
     el("activeName").textContent = "Lokana";
-    el("welcome").style.display = "";
+    syncWelcome();
   }
   renderTabs(); render();
 }
