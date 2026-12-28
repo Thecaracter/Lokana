@@ -2290,10 +2290,11 @@ async function switchTo(s) {
     await invoke("switch_service", { id: s.id, url: s.url });
     showZoom();
     invoke("service_nav_state", { id: s.id }).catch(() => {});
-    const alive = await invoke("alive_services");
+    // v0.3.19-7: alive_services tidak lagi diinvoke di jalur
+    // switch hanya untuk console.log — satu IPC + await lebih
+    // sedikit tiap pindah layanan (state/cache tidak berubah).
     el("ramNote").textContent = "";
     el("ramNote").classList.remove("error");
-    console.log("Sodium alive webviews:", alive);
     openedOk = true;
     hideServiceLoading();
   } catch (err) {
@@ -6426,8 +6427,8 @@ el("updateInstall").addEventListener("click", async () => {
 // the app is the fallback until a download succeeds. The on/off
 // switch is global for every youtube.com service.
 const ADBLOCK_BUNDLED_VERSION = "1.1.0";
-const ADBLOCK_MANIFEST_URL = "https://raw.githubusercontent.com/aindranto/Sodium/main/adblock/manifest.json";
-const ADBLOCK_SCRIPT_URL = "https://raw.githubusercontent.com/aindranto/Sodium/main/adblock/youtube.js";
+const ADBLOCK_MANIFEST_URL = "https://raw.githubusercontent.com/Thecaracter/Lokana/main/adblock/manifest.json";
+const ADBLOCK_SCRIPT_URL = "https://raw.githubusercontent.com/Thecaracter/Lokana/main/adblock/youtube.js";
 // S6 (v0.17.2): the expected SHA-256 of the adblock script in
 // the repo (adblock/youtube.js v1.1.0). A downloaded script
 // whose hash does not match is refused, so a compromised repo

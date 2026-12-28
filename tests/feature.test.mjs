@@ -117,9 +117,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.19-6");
-assert.equal(tauriConf.version, "0.3.19-6");
-assert.ok(cargoToml.includes('version = "0.3.19-6"'));
+assert.equal(pkg.version, "0.3.19-7");
+assert.equal(tauriConf.version, "0.3.19-7");
+assert.ok(cargoToml.includes('version = "0.3.19-7"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -2208,7 +2208,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // fail-fast dialog modal. Tanpa bump versi.
 {
   const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkg.version, "0.3.19-6", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkg.version, "0.3.19-7", "penomoran kecil, tengah tetap 3");
   // 1 Stage marker LOKANA_COM_STAGE + label operasi di
   // Detail teknis timeout, stderr tail tidak dibuang.
   assert.ok(wsRs.includes('"LOKANA_COM_STAGE"')
@@ -2317,7 +2317,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // Tanpa bump versi.
 {
   const pkgJ = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkgJ.version, "0.3.19-6", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkgJ.version, "0.3.19-7", "penomoran kecil, tengah tetap 3");
   // 1 Judul: subjek Excel eksplisit, bukan "Belum muncul" saja.
   assert.ok(html.includes("<strong>Excel belum muncul di dalam Lokana.</strong>"),
     "judul banner Excel belum muncul");
@@ -2515,4 +2515,45 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && css3.includes("#addBtn,#parkedBtn,#lockBtn,#settingsBtn{width:100%!important"),
     "sidebar pill selebar dock, label ellipsis di dalam, ikon satu ukuran, tombol bawah seragam");
   console.log("v0.3.19-6 glass oranye material symbols tests OK");
+}
+
+// v0.3.19-7 update + optimasi (tanpa ubah tampilan/geometri)
+{
+  const js7 = readFileSync("ui/main.js", "utf8");
+  const cargo7 = readFileSync("src-tauri/Cargo.toml", "utf8");
+  const lock7 = readFileSync("src-tauri/Cargo.lock", "utf8");
+  const build7 = readFileSync(".github/workflows/build.yml", "utf8");
+  // Adblock update dari repo Lokana sendiri, bukan upstream Sodium;
+  // hash pin tetap, host youtube-only tidak berubah.
+  assert.ok(js7.includes("raw.githubusercontent.com/Thecaracter/Lokana/main/adblock/manifest.json")
+    && js7.includes("raw.githubusercontent.com/Thecaracter/Lokana/main/adblock/youtube.js")
+    && !js7.includes("aindranto/Sodium/main/adblock"),
+    "adblock update dari repo Lokana sendiri");
+  // sha2 yanked pin lepas; rusqlite/SQLite keamanan naik.
+  assert.ok(cargo7.includes('sha2 = "0.11"') && !cargo7.includes('sha2 = "=0.11.2"'),
+    "sha2 tidak dipin ke versi yanked");
+  assert.ok(cargo7.includes('rusqlite = { version = "0.44"'),
+    "rusqlite 0.44 (libsqlite3-sys 0.41, RUSTSEC-2026-0459)");
+  assert.ok(/name = "serde_json"\nversion = "1\.0\.157"/.test(lock7),
+    "serde_json 1.0.157 menutup RUSTSEC-2026-0649/0650/0659");
+  assert.ok(/name = "tauri"\nversion = "2\.13\.1"/.test(lock7),
+    "tauri 2.13.1");
+  // Switch layanan: tidak ada IPC alive_services hanya untuk log.
+  assert.ok(!js7.includes("Sodium alive webviews"),
+    "switch tanpa IPC/log alive_services");
+  // Bundle UI ramping: logo tampil 84px, berkas 256px (3x);
+  // duplikat ui/lokana-icon.png (identik assets/brand) dibuang.
+  const mark = readFileSync("ui/lokana-mark.png");
+  assert.ok(mark.length < 40000, "lokana-mark.png ramping <40KB");
+  assert.ok(!existsSync("ui/lokana-icon.png"), "ui/lokana-icon.png duplikat tak terpakai dibuang");
+  assert.ok(existsSync("assets/brand/lokana-mark.png")
+    && existsSync("assets/brand/lokana-icon-512.png"),
+    "logo asli utuh di assets/brand");
+  // Toolchain CI lepas Node 20 actions.
+  assert.ok(build7.includes("actions/checkout@v7")
+    && build7.includes("actions/upload-artifact@v7")
+    && build7.includes("actions/download-artifact@v8")
+    && !build7.includes("@v4"),
+    "GitHub Actions current major");
+  console.log("v0.3.19-7 update/optimasi tests OK");
 }
