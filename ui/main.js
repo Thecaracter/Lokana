@@ -1783,6 +1783,14 @@ function iconVisual(s, px, onDarkChrome) {
   if (onDarkChrome) {
     sp.classList.add("svcIconChip");
     sp.style.background = safeColor(s.color, "#2A251F");
+    // Layanan Muse dibedakan huruf awal namanya, bukan ikon
+    // gelembung generik yang sama untuk semua akun.
+    if (hostOf(s.url) === "muse.ai") {
+      sp.classList.add("txtIcon");
+      sp.style.color = "#ffffff";
+      sp.textContent = String(s.name || "M").trim().charAt(0).toUpperCase() || "M";
+      return sp;
+    }
   }
   if (s.glyph && GLYPHS[s.glyph]) {
     sp.className = "svgIcon";
@@ -8155,7 +8163,10 @@ async function museLoginShow() {
   el("museLoginRetry").hidden = true;
   el("museLoginBody").hidden = false;
   el("museLoginPanelRow").hidden = false;
-  museLoginOpen = true; window.__museLoginOpen = true;
+  museLoginOpen = true;
+  // Satu status saja: kartu login sembunyi saat webview
+  // Muse membuka/terbuka, status spinner yang bicara.
+  applyAiMode(); window.__museLoginOpen = true;
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
   if (gen !== museLoginGen || agentPanel.hidden) return; // panel ditutup saat menunggu: jangan lahirkan webview yatim
   if (dst) dst.textContent = "Membuka login Muse di panel ini…";
@@ -8181,6 +8192,7 @@ async function museLoginHide(auto) {
   try { await invoke("close_muse_login"); } catch (_) {}
   el("museLoginBody").hidden = true;
   el("museLoginPanelRow").hidden = true;
+  applyAiMode();
   const st = el("museLoginStatus");
   if (st) st.textContent = auto
     ? "Sudah login Muse — sesi tersimpan di panel ini."
@@ -8229,7 +8241,7 @@ function applyAiMode() {
   el("aiModeClaude")?.setAttribute("aria-selected", Muse ? "true" : "false");
   el("aiModeApiKey")?.setAttribute("aria-selected", Muse ? "false" : "true");
   const login = document.querySelector(".museLoginCard");
-  if (login) login.style.display = Muse ? "" : "none";
+  if (login) login.style.display = Muse && !museLoginOpen ? "" : "none";
   // v0.3.10 routing tegas: mode Muse = webview muse.ai saja.
   // Chat agent lokal (list/input/quick) hanya milik mode API
   // Key; di mode Muse elemen itu disembunyikan supaya tidak

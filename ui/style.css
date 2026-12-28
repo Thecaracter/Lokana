@@ -1255,7 +1255,7 @@ body.excelOpen.xlHideSidebar .xlEdgeLeft{display:block;left:0;top:0;bottom:0;wid
 #agentPanel{width:min(360px,calc(100vw - 108px));background:#0B1020;border-left:1px solid #1E3A5F}
 #agentPanel .drawerHead{padding:10px 12px;gap:4px}
 #agentPanel .drawerHead h2{font-size:15px}
-#agentPanel .agentStatusBar{display:flex!important;align-items:center;gap:6px;padding:4px 14px 0;font-size:11px;color:#94A3B8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#agentPanel .agentStatusBar{display:flex;align-items:center;gap:6px;padding:4px 14px 0;font-size:11px;color:#94A3B8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #agentPanel .museLoginCard{margin:8px 12px 0;padding:0;background:none;border:0}
 #agentPanel #museLoginBtn{flex:none;padding:7px 14px;font-size:12.5px}
 #agentPanel .agentChatList{display:flex;flex-direction:column;gap:10px;padding:14px}
@@ -2470,13 +2470,13 @@ body:not(.showNames) .svcName{display:none}
   box-shadow:none!important}
 .aiModeSwitch button[aria-selected="true"]{background:var(--raised)!important;
   color:var(--text)!important}
-#agentPanel .museLoginCard{display:flex!important;flex-direction:column;
+#agentPanel .museLoginCard{display:flex;flex-direction:column;
   align-items:flex-start;gap:10px}
 #agentPanel .museLoginCard strong{display:block;color:var(--text);font-size:13.5px}
 #museLoginStatus{display:block;color:var(--muted)!important;font-size:12.5px;line-height:1.5}
 .museLoginPanelRow{justify-content:flex-start!important;text-align:left}
 #museLoginDialogStatus{flex:1;min-width:0;text-align:left}
-#agentPanel .agentStatusBar{display:flex!important;align-items:center;gap:8px;
+#agentPanel .agentStatusBar{display:flex;align-items:center;gap:8px;
   white-space:nowrap;overflow:hidden}
 #agentStatusText{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
 #aiStopBtn{flex:none}
@@ -2486,3 +2486,13 @@ body:not(.showNames) .svcName{display:none}
 #agentPanel .museLoginCard>div{display:block!important}
 #sidebar .healthDot.idle{background:#6B5D4F!important;box-shadow:none!important}
 #sidebar .healthDot.ok{background:#7FB069!important;box-shadow:none!important}
+/* Veto Jessica: kontras sekunder naik, titik idle sembunyi,
+   status bar agent tidak menimpa mode Muse, topbar lega. */
+:root,:root[data-theme="glass"],:root[data-theme="light"],
+:root[data-theme="obsidian"]{--faint:#B0A08A}
+.toolBtn{color:var(--text-2)!important}
+.svcSep.grpHead{color:var(--muted)!important}
+#sidebar .healthDot.idle{display:none!important}
+#agentPanel .agentStatusBar{display:flex}
+@media (max-width:1400px){.appVersion{display:none!important}}
+@media (max-width:1200px){#printBtn,#copyUrlBtn{display:none!important}}
