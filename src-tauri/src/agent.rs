@@ -363,7 +363,7 @@ fn migrate_json_memories(app: &AppHandle, db: &mut MemoryDb) {
         let tags = serde_json::to_string(&m.tags).unwrap_or_else(|_| "[]".to_string());
         let _ = db.conn.execute(
             "INSERT OR IGNORE INTO memories (id, text, tags, importance, created, updated, used, embedding) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL)",
-            rusqlite::params![m.id, m.text, tags, m.importance, m.created, m.updated, m.used],
+            rusqlite::params![m.id, m.text, tags, m.importance, m.created as i64, m.updated as i64, m.used as i64],
         );
     }
     let _ = std::fs::rename(&path, path.with_extension("json.migrated"));
@@ -388,9 +388,9 @@ fn db_all_memories(db: &MemoryDb) -> Vec<(i64, AgentMemory, Option<Vec<f32>>)> {
                 text: r.get(2)?,
                 tags,
                 importance: r.get(4)?,
-                created: r.get(5)?,
-                updated: r.get(6)?,
-                used: r.get(7)?,
+                created: r.get::<_, i64>(5)? as u64,
+                updated: r.get::<_, i64>(6)? as u64,
+                used: r.get::<_, i64>(7)? as u64,
             },
             emb.and_then(|b| blob_to_vec(&b)),
         ))
@@ -2966,7 +2966,7 @@ fn execute_tool(app: &AppHandle, name: &str, args: &serde_json::Value) -> String
                 .conn
                 .execute(
                     "INSERT INTO memories (id, text, tags, importance, created, updated, used, embedding) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7)",
-                    rusqlite::params![id, text, tags_json, importance, now, now, embedding],
+                    rusqlite::params![id, text, tags_json, importance, now as i64, now as i64, embedding],
                 )
                 .is_err()
             {

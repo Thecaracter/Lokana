@@ -2534,9 +2534,9 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "sha2 tidak dipin ke versi yanked");
   assert.ok(cargo7.includes('rusqlite = { version = "0.44"'),
     "rusqlite 0.44 (libsqlite3-sys 0.41, RUSTSEC-2026-0459)");
-  assert.ok(/name = "serde_json"\nversion = "1\.0\.157"/.test(lock7),
+  assert.ok(/name = "serde_json"\r?\nversion = "1\.0\.157"/.test(lock7),
     "serde_json 1.0.157 menutup RUSTSEC-2026-0649/0650/0659");
-  assert.ok(/name = "tauri"\nversion = "2\.13\.1"/.test(lock7),
+  assert.ok(/name = "tauri"\r?\nversion = "2\.13\.1"/.test(lock7),
     "tauri 2.13.1");
   // Switch layanan: tidak ada IPC alive_services hanya untuk log.
   assert.ok(!js7.includes("Sodium alive webviews"),
