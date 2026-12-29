@@ -10712,6 +10712,12 @@ async function executeAiCommand(cmd) {
   // (batch loop juga mengecek sebelum memanggil executor).
   await aiStopCheckFresh(cmd.tool);
   if (appLocked && cmd.tool !== "lokana_context") throw new Error("Lokana terkunci.");
+  if (a.service_id) {
+    const svcPol = svcById(a.service_id);
+    if (svcPol && notifModeOf(svcPol) === "deny") {
+      throw new Error("Layanan " + svcPol.name + " dimatikan untuk AI (policy deny).");
+    }
+  }
   switch (cmd.tool) {
     case "lokana_context": {
       const tabs = await invoke("xl_workbook_tabs").catch(() => null);
@@ -11602,6 +11608,17 @@ el("xlCopilotBtn").addEventListener("click", async () => {
   xlView.muse = agentPanel.hidden; xlViewSave(); xlApplyView();
   if (xlView.muse) await openAgentDrawer(); else await closeDrawer();
   setTimeout(() => xlEmbedSync(false), 180);
+});
+el("aiSumServiceBtn")?.addEventListener("click", () => {
+  const svc = svcById(activeId);
+  el("agentInput").value = svc
+    ? "Baca layanan aktif " + svc.name + " lalu ringkas isinya. Baca saja; jangan klik, ketik, atau kirim apa pun tanpa izin saya."
+    : "Ringkas layanan yang sedang aktif. Baca saja; jangan klik, ketik, atau kirim apa pun tanpa izin saya.";
+  el("agentInput").focus();
+});
+el("aiSumChatsBtn")?.addEventListener("click", () => {
+  el("agentInput").value = "Ringkas chat WhatsApp yang belum dibaca dari panel notifikasi: siapa, perlu dibalas apa, urut prioritas. Siapkan draft saja; jangan kirim tanpa izin saya.";
+  el("agentInput").focus();
 });
 el("xlMuseAnalyzeBtn")?.addEventListener("click", async () => {
   await openAgentDrawer();

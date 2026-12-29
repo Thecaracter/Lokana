@@ -1784,8 +1784,11 @@ pub fn ai_page_action(app: &AppHandle, action: &str, service_id: &str,
     let txt_json = serde_json::to_string(text.unwrap_or("")).unwrap();
     let replace_json = if replace { "true" } else { "false" };
     let js = match action {
+        // Baca halaman TIDAK pernah membawa nilai password/
+        // OTP: field sensitif dibuang dari clone sebelum
+        // teks diambil, dan pola kode OTP disamarkan.
         "read" => format!(
-            "const sel={sel_json};const root=sel?document.querySelector(sel):document.body;             if(!root) return JSON.stringify({{error:'Selector tidak ditemukan'}});             return JSON.stringify({{url:location.href,title:document.title,             text:(root.innerText||root.textContent||'').replace(/\\s+/g,' ').trim().slice(0,9000)}});"),
+            "const sel={sel_json};const root=sel?document.querySelector(sel):document.body;             if(!root) return JSON.stringify({{error:'Selector tidak ditemukan'}});             const clone=root.cloneNode(true);             clone.querySelectorAll('input[type=password],input[autocomplete*=one-time-code],input[name*=otp i],input[id*=otp i],input[name*=password i],input[id*=password i]').forEach(e=>e.remove());             let text=(clone.innerText||clone.textContent||'').replace(/\\s+/g,' ').trim();             text=text.replace(/(otp|kode verifikasi|verification code|kode otp)([^0-9]{{0,24}})[0-9]{{4,8}}/gi,'$1$2[disamarkan]');             return JSON.stringify({{url:location.href,title:document.title,text:text.slice(0,9000)}});"),
         "click" => format!(
             "const el=document.querySelector({sel_json});             if(!el) return 'ERROR: Elemen tidak ditemukan';             el.scrollIntoView({{block:'center'}}); el.click(); return 'clicked';"),
         // Draft/ketik TIDAK menimpa composer berisi diam-diam:
