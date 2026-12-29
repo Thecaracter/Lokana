@@ -5449,6 +5449,18 @@ el("inboxClear").addEventListener("click", () => {
 // an open drawer re-renders (its entries are read by
 // definition, so the watermark follows along; the new entry
 // is not in the unread snapshot, so it gets no dot).
+const lastSvcNotifToastAt = new Map();
+function showServiceNotifToast(svc, text) {
+  if (!svc || disabled.has(svc.id) || muteOnNow()) return;
+  if (!(excelMainOpen || activeId !== svc.id)) return;
+  const now = Date.now();
+  if (now - (lastSvcNotifToastAt.get(svc.id) || 0) < 5000) return;
+  lastSvcNotifToastAt.set(svc.id, now);
+  showToast(text);
+  const t = el("toast");
+  t.classList.add("clickable");
+  t.onclick = () => { t.classList.remove("clickable"); t.onclick = null; switchTo(svc); };
+}
 window.__TAURI__.event.listen("notif-added", (e) => {
   const n = e.payload;
   if (!n || typeof n.at_ms !== "number") return;
@@ -5463,12 +5475,7 @@ window.__TAURI__.event.listen("notif-added", (e) => {
   // Pesan masuk walau lagi di Excel/layanan lain: toast bisa
   // diklik lompat ke chat-nya. Tidak auto-reply, tidak blast.
   const svc = svcById(n.service_id);
-  if (svc && !disabled.has(svc.id) && (excelMainOpen || activeId !== svc.id) && !muteOnNow()) {
-    showToast(svc.name + ": " + (n.title || "Pesan baru") + " — klik untuk membuka");
-    const t = el("toast");
-    t.classList.add("clickable");
-    t.onclick = () => { t.classList.remove("clickable"); t.onclick = null; switchTo(svc); };
-  }
+  showServiceNotifToast(svc, svc ? svc.name + ": " + (n.title || "Pesan baru") + " — klik untuk membuka" : "");
 });
 
 // A pointerdown on a service page while the drawer strip is
@@ -6966,6 +6973,15 @@ window.__TAURI__.event.listen("unread-changed", (e) => {
   if (count > 0) unread.set(id, count); else unread.delete(id);
   if (count > prev) popId = id;
   updateBadge(id, count > prev);
+  // Fallback WhatsApp: notifikasi SW bisa tidak ter-record,
+  // tetapi judul "(n) WhatsApp" selalu naik. Toast dari sini
+  // dedupe 5 detik melawan toast notif-added.
+  if (count > prev) {
+    const svc = svcById(id);
+    if (svc && hostOf(svc.url) === "web.whatsapp.com") {
+      showServiceNotifToast(svc, svc.name + ": " + count + " pesan belum dibaca — klik untuk membuka");
+    }
+  }
 });
 
 // Ctrl+1..9 also arrives from Rust as a global shortcut while the
@@ -9276,6 +9292,14 @@ async function init() {
     invoke("set_max_alive", { max: Number(maxAliveSel.value) });
   });
 
+  // WhatsApp harus tetap hidup agar notifikasi masuk walau
+  // tidak aktif: pin sekali (pilihan unpin manual sesudahnya
+  // dihormati karena flag migrasi sudah terpasang).
+  if (!localStorage.getItem("lokana.waNotifPinV1")) {
+    for (const s of services) if (hostOf(s.url) === "web.whatsapp.com") pinned.add(s.id);
+    store.savePinned(pinned);
+    localStorage.setItem("lokana.waNotifPinV1", "1");
+  }
   // Restore pinned flags into the Rust side on startup
   for (const id of pinned) invoke("set_pinned", { id, pinned: true });
 

@@ -3169,3 +3169,16 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(css.includes(".svc.dropBefore") && css.includes(".svc.dragging"), "indikator drop drag");
   console.log("v0.3.19-20 sidebar drag order tests OK");
 }
+
+// v0.3.19-20 notifikasi WA end-to-end.
+{
+  const bridge = readFileSync(new URL("../bridge/bridge.js", import.meta.url), "utf8");
+  const rust = readFileSync(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8");
+  assert.ok(bridge.includes("getNotifications") && bridge.includes("pollSwNotifs"), "SW notification poll");
+  assert.ok(js.includes("waNotifPinV1") && js.includes('hostOf(s.url) === "web.whatsapp.com"'), "WA auto-pin");
+  assert.ok(js.includes("showServiceNotifToast") && js.includes("pesan belum dibaca"), "unread toast fallback");
+  assert.ok(js.includes("lastSvcNotifToastAt") && js.includes("< 5000"), "toast dedupe");
+  assert.ok(rust.includes("show_windows_toast") && rust.includes("ToastNotificationManager"), "Windows toast");
+  assert.ok(rust.includes("global_mute") && rust.includes("notif_policy"), "toast hormati senyap/policy");
+  console.log("v0.3.19-20 notification tests OK");
+}

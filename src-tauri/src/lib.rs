@@ -3983,6 +3983,44 @@ fn record_notification(list: &mut Vec<PageNotification>, note: PageNotification)
 /// and the v0.12.2 drawer outside-click "pagepointer"), and
 /// every field is type-checked and clamped. Anything else
 /// is dropped silently.
+
+#[cfg(target_os = "windows")]
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+/// Toast Windows asli untuk notifikasi layanan yang ter-record.
+/// WebView2 tidak menjamin toast sistem untuk notifikasi SW;
+/// host yang menampilkan. Hormati Mode Senyap + policy layanan.
+#[cfg(target_os = "windows")]
+fn show_windows_toast(app: &tauri::AppHandle, note: &PageNotification) {
+    let state = app.state::<AppState>();
+    if *state.global_mute.lock().unwrap() { return; }
+    {
+        let policy = state.notif_policy.lock().unwrap();
+        if matches!(policy.get(&note.service_id).map(String::as_str), Some("deny") | Some("default")) { return; }
+    }
+    let title = if note.title.trim().is_empty() { "Pesan baru".to_string() } else { note.title.clone() };
+    let body = note.body.clone();
+    let aumid = app.config().identifier.clone();
+    std::thread::spawn(move || {
+        use windows::core::HSTRING;
+        use windows::Data::Xml::Dom::XmlDocument;
+        use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
+        let xml = format!(
+            "<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual></toast>",
+            xml_escape(&title), xml_escape(&body)
+        );
+        let Ok(doc) = XmlDocument::new() else { return };
+        if doc.LoadXml(&HSTRING::from(xml)).is_err() { return; }
+        let Ok(toast) = ToastNotification::CreateToastNotification(&doc) else { return };
+        if let Ok(notifier) = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(aumid)) {
+            let _ = notifier.Show(&toast);
+        }
+    });
+}
+#[cfg(not(target_os = "windows"))]
+fn show_windows_toast(_app: &tauri::AppHandle, _note: &PageNotification) {}
+
 fn handle_bridge_message(app: &tauri::AppHandle, id: &str, text: &str) {
     if text.len() > 65536 {
         return;
@@ -4032,6 +4070,7 @@ fn handle_bridge_message(app: &tauri::AppHandle, id: &str, text: &str) {
             };
             match outcome {
                 NotifRecord::Added => {
+                    show_windows_toast(app, &note);
                     let _ = app.emit_to(UI_LABEL, "notif-added", note);
                     schedule_persist_notifications(app);
                 }

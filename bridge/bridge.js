@@ -46,8 +46,8 @@
 // Notification recording (groundwork for the v0.11.0 panel):
 // hooks the page-context Notification constructor and
 // ServiceWorkerRegistration.showNotification. Notifications
-// raised purely inside a service worker without a page-side
-// call cannot be seen from here — a known, accepted gap.
+// raised purely inside a service worker are caught by polling
+// registration.getNotifications() while the page lives (WA).
 (function () {
   "use strict";
   if (window.__sodiumBridge) return;
@@ -143,6 +143,30 @@
       }
     }
   } catch (e) { /* leave the native method alone */ }
+
+
+  // WhatsApp Web menampilkan notifikasi persisten dari service
+  // worker; hook page-side saja tidak melihatnya. Poll daftar
+  // notifikasi SW tiap 10 detik, laporkan yang baru saja.
+  var seenSwNotifs = {};
+  function pollSwNotifs() {
+    try {
+      if (!navigator.serviceWorker || !window.Notification || Notification.permission !== "granted") return;
+      navigator.serviceWorker.getRegistration().then(function (reg) {
+        if (!reg || !reg.getNotifications) return;
+        return reg.getNotifications().then(function (list) {
+          (list || []).forEach(function (n) {
+            var key = (n.tag || "") + "\n" + (n.title || "") + "\n" + (n.body || "") + "\n" + (n.timestamp || 0);
+            if (seenSwNotifs[key]) return;
+            seenSwNotifs[key] = 1;
+            reportNotif(n.title, n.body, n.tag);
+          });
+        });
+      }).catch(function () {});
+    } catch (e) {}
+  }
+  setInterval(pollSwNotifs, 10000);
+  setTimeout(pollSwNotifs, 3000);
 
   // ------------------------------------------------------------
   // Outside-click signal for the notification drawer

@@ -5,3 +5,4 @@
 - Aset SVG transparan ringan dipakai ulang satu file per tema; isi WhatsApp/Excel/Muse dan geometri pane tidak berubah.
 - Urutan layanan sidebar bisa diatur drag-and-drop (mis. WhatsApp 2 dipindah ke atas) atau Alt+Panah, tersimpan setelah restart.
 - Jarak antaritem/grup sidebar dirapikan konsisten, termasuk celah besar sesudah grup MUSE.
+- Notifikasi WhatsApp diperbaiki: notifikasi service worker ikut tercatat, WhatsApp tetap hidup di latar, toast masuk walau sedang di Excel/layanan lain, klik toast membuka WhatsApp yang benar, dan toast Windows asli ditampilkan.
