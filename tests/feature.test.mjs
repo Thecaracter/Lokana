@@ -117,9 +117,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.19-24");
-assert.equal(tauriConf.version, "0.3.19-24");
-assert.ok(cargoToml.includes('version = "0.3.19-24"'));
+assert.equal(pkg.version, "0.3.19-25");
+assert.equal(tauriConf.version, "0.3.19-25");
+assert.ok(cargoToml.includes('version = "0.3.19-25"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -2209,7 +2209,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // fail-fast dialog modal. Tanpa bump versi.
 {
   const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkg.version, "0.3.19-24", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkg.version, "0.3.19-25", "penomoran kecil, tengah tetap 3");
   // 1 Stage marker LOKANA_COM_STAGE + label operasi di
   // Detail teknis timeout, stderr tail tidak dibuang.
   assert.ok(wsRs.includes('"LOKANA_COM_STAGE"')
@@ -2318,7 +2318,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // Tanpa bump versi.
 {
   const pkgJ = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkgJ.version, "0.3.19-24", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkgJ.version, "0.3.19-25", "penomoran kecil, tengah tetap 3");
   // 1 Judul: subjek Excel eksplisit, bukan "Belum muncul" saja.
   assert.ok(html.includes("<strong>Excel belum muncul di dalam Lokana.</strong>"),
     "judul banner Excel belum muncul");
@@ -2676,7 +2676,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   // State persisten localStorage + config mirror.
   assert.ok(jsS.includes('"lokana.sidebarHidden"')
     && jsS.includes('storageSet("lokana.sidebarHidden", sidebarHidden ? "1" : "0")')
-    && /CFG_KEYS = \[.*"lokana\.sidebarHidden"\]/.test(jsS),
+    && /CFG_KEYS = \[.*"lokana\.sidebarHidden", "lokana\.unreadSummary"\]/.test(jsS),
     "state sidebarHidden persisten + ikut config.json");
   assert.ok(jsS.indexOf("const el = (id) => document.getElementById(id);")
     < jsS.indexOf("applySidebarChrome();"),
@@ -2735,8 +2735,8 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && glueS.includes("let base_lx = if rect.hide_sidebar { 0.0 } else { SIDEBAR_W };"),
     "embed glue Excel lx 0/208, ribbon utuh di bawah tab bar");
   // Versi tidak berubah (tugas tanpa rilis/bump).
-  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.19-24"'),
-    "versi 0.3.19-24");
+  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.19-25"'),
+    "versi 0.3.19-25");
   console.log("sidebar sembunyi total tests OK");
 }
 
@@ -3245,4 +3245,14 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(js.includes("function inboxKey") && js.includes("inboxUnreadSnapshot.has(inboxKey(n))"), "identitas inbox stabil");
   assert.ok(js.includes("unreadSummary = {}"), "clear menghapus ringkasan");
   console.log("v0.3.19-24 inbox veto tests OK");
+}
+
+
+// v0.3.19-25 veto inbox lanjutan.
+{
+  const bridge = readFileSync(new URL("../bridge/bridge.js", import.meta.url), "utf8");
+  assert.ok(js.includes('"lokana.unreadSummary"') && js.includes("Terakhir terlihat dari badge"), "summary persist + label jujur");
+  assert.ok(js.includes("activeId === id"), "nol sintetis tidak hapus summary");
+  assert.ok(bridge.includes('location.hostname !== "web.whatsapp.com"'), "bridge SW hanya WA");
+  console.log("v0.3.19-25 inbox veto2 tests OK");
 }

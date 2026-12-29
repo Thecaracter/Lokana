@@ -242,7 +242,7 @@ function healDuplicateIds(list) {
 // allowed services/poll. API key + Telegram token live encrypted in
 // config.json under sodium.agentSecrets (Rust/DPAPI) and never ride
 // CFG_KEYS, config export, or import.
-const CFG_KEYS = ["lokana.services", "lokana.pinned", "lokana.disabled", "lokana.groups", "lokana.showNames", "lokana.lastActive", "lokana.onboarded", "lokana.zoom", "lokana.zoomByService", "lokana.maxAlive", "lokana.downloads", "lokana.dlSeenAt", "lokana.lastUpdateCheck", "lokana.updateSource", "lokana.iconSize", "lokana.ytAdblock", "lokana.ytAdblockInfo", "lokana.splitRatio", "lokana.splitCompanion", "lokana.splitOn", "lokana.notifSeenAt", "lokana.inboxPinned", "lokana.mute", "lokana.lockAuto", "lokana.lockTrigger", "lokana.theme", "lokana.batik", "lokana.agent.enabled", "lokana.agent.tgChatId", "lokana.agent.apiBase", "lokana.agent.model", "lokana.agent.allowedServices", "lokana.agent.pollEnabled", "lokana.layoutMode", "lokana.gridRatioY", "lokana.pane2", "lokana.pane3", "lokana.tokenBudget", "lokana.tokenUsage", "lokana.agentW", "lokana.collapsedGroups", "lokana.museLoggedIn", "lokana.sidebarHidden"];
+const CFG_KEYS = ["lokana.services", "lokana.pinned", "lokana.disabled", "lokana.groups", "lokana.showNames", "lokana.lastActive", "lokana.onboarded", "lokana.zoom", "lokana.zoomByService", "lokana.maxAlive", "lokana.downloads", "lokana.dlSeenAt", "lokana.lastUpdateCheck", "lokana.updateSource", "lokana.iconSize", "lokana.ytAdblock", "lokana.ytAdblockInfo", "lokana.splitRatio", "lokana.splitCompanion", "lokana.splitOn", "lokana.notifSeenAt", "lokana.inboxPinned", "lokana.mute", "lokana.lockAuto", "lokana.lockTrigger", "lokana.theme", "lokana.batik", "lokana.agent.enabled", "lokana.agent.tgChatId", "lokana.agent.apiBase", "lokana.agent.model", "lokana.agent.allowedServices", "lokana.agent.pollEnabled", "lokana.layoutMode", "lokana.gridRatioY", "lokana.pane2", "lokana.pane3", "lokana.tokenBudget", "lokana.tokenUsage", "lokana.agentW", "lokana.collapsedGroups", "lokana.museLoggedIn", "lokana.sidebarHidden", "lokana.unreadSummary"];
 let cfgRev = parseInt(localStorage.getItem("lokana.cfgRev") || "0", 10) || 0;
 let cfgTimer = null;
 let applyingConfig = false;
@@ -1785,7 +1785,7 @@ async function applyInboxPinnedPref() {
       inboxUnreadSnapshot = new Set(inboxAllItems().filter(x => x.at_ms > inboxSeenAt).map(inboxKey));
       renderInbox();
       await showDrawer("inboxPinned", { noAnim: true });
-      if (drawerVisible() && inboxItems.length) {
+      if (drawerVisible()) {
         { const all = inboxAllItems(); if (all.length) inboxSeenAt = Math.max(inboxSeenAt, all[0].at_ms); }
         saveInboxSeenAt();
         renderInboxBadge(false);
@@ -5207,18 +5207,19 @@ let inboxItems = [];
 let unreadSummary = {};
 try { unreadSummary = JSON.parse(localStorage.getItem("lokana.unreadSummary") || "{}") || {}; } catch { unreadSummary = {}; }
 function saveUnreadSummary() {
-  localStorage.setItem("lokana.unreadSummary", JSON.stringify(unreadSummary));
+  try { localStorage.setItem("lokana.unreadSummary", JSON.stringify(unreadSummary)); } catch {}
+  try { scheduleConfigSave(); } catch {}
 }
 function inboxKey(n) {
   return [n.service_id || "", n.at_ms || 0, n.title || "", n.body || "", n.summary ? "summary" : (n.tag || "")].join("|");
 }
 function inboxAllItems() {
   const summaries = Object.entries(unreadSummary)
-    .filter(([, v]) => v && v.count > 0)
+    .filter(([id, v]) => v && v.count > 0 && svcById(id))
     .map(([service_id, v]) => ({
       service_id,
       title: v.count + " pesan belum dibaca",
-      body: "Klik untuk membuka akun ini. Ringkasan dari badge, bukan isi chat.",
+      body: "Terakhir terlihat dari badge. Klik untuk membuka akun ini.",
       at_ms: v.at_ms || Date.now(),
       summary: true,
     }));
@@ -5406,7 +5407,7 @@ async function openInbox() {
   // suspended by a narrow window shows nothing, so it reads
   // nothing either (v0.19.0) — the badge stays honest until
   // the panel is actually on screen.
-  if (drawerVisible() && inboxItems.length) { const all = inboxAllItems(); if (all.length) inboxSeenAt = Math.max(inboxSeenAt, all[0].at_ms); }
+  if (drawerVisible()) { const all = inboxAllItems(); if (all.length) inboxSeenAt = Math.max(inboxSeenAt, all[0].at_ms); }
   saveInboxSeenAt();
   renderInboxBadge(false);
 }
@@ -5467,7 +5468,7 @@ el("inboxMarkRead").addEventListener("click", () => {
 });
 el("inboxClear").addEventListener("click", () => {
   hideInboxMenu();
-  if (!inboxItems.length) return;
+  if (!inboxAllItems().length) return;
   openConfirm({
     title: "Bersihkan semua notifikasi?",
     body: "Seluruh riwayat di panel notifikasi dihapus. Notifikasi Windows dari layanannya sendiri tidak terpengaruh.",
@@ -7145,7 +7146,9 @@ window.__TAURI__.event.listen("unread-changed", (e) => {
     if (count > 0) {
       const old = unreadSummary[id];
       unreadSummary[id] = { count, at_ms: old && old.count === count ? old.at_ms : Date.now() };
-    } else {
+    } else if (activeId === id) {
+      // Nol saat akun aktif = benar-benar dibaca. Nol saat
+      // webview mati/evict tidak menghapus ringkasan terakhir.
       delete unreadSummary[id];
     }
     saveUnreadSummary();

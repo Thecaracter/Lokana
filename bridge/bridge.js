@@ -151,6 +151,7 @@
   var seenSwNotifs = {};
   function pollSwNotifs() {
     try {
+      if (location.hostname !== "web.whatsapp.com") return;
       if (!navigator.serviceWorker || !window.Notification || Notification.permission !== "granted") return;
       var regsPromise = navigator.serviceWorker.getRegistrations
         ? navigator.serviceWorker.getRegistrations()
@@ -164,6 +165,7 @@
             var key = (n.tag || "") + "\n" + (n.title || "") + "\n" + (n.body || "") + "\n" + (n.timestamp || 0);
             if (seenSwNotifs[key]) return;
             seenSwNotifs[key] = 1;
+            if (Object.keys(seenSwNotifs).length > 200) seenSwNotifs = { [key]: 1 };
             reportNotif(n.title, n.body, n.tag);
           });
         });
