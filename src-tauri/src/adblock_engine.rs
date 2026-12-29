@@ -174,6 +174,13 @@ pub fn should_block(url: &str, source_url: &str, request_type: &str, method: &st
     if request_type == "document" {
         return false;
     }
+    if url.contains("youtube.com/ptracking")
+        || url.contains("youtube.com/api/stats/")
+        || url.contains("youtube.com/get_midroll")
+        || (url.contains("googlevideo.com/") && url.contains("/videoplayback"))
+    {
+        return false;
+    }
     if let Some(h) = host_of(url) {
         if is_allowlisted_host(&h) {
             return false;
