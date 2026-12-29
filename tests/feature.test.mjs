@@ -117,9 +117,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.19-20");
-assert.equal(tauriConf.version, "0.3.19-20");
-assert.ok(cargoToml.includes('version = "0.3.19-20"'));
+assert.equal(pkg.version, "0.3.19-21");
+assert.equal(tauriConf.version, "0.3.19-21");
+assert.ok(cargoToml.includes('version = "0.3.19-21"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -2209,7 +2209,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // fail-fast dialog modal. Tanpa bump versi.
 {
   const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkg.version, "0.3.19-20", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkg.version, "0.3.19-21", "penomoran kecil, tengah tetap 3");
   // 1 Stage marker LOKANA_COM_STAGE + label operasi di
   // Detail teknis timeout, stderr tail tidak dibuang.
   assert.ok(wsRs.includes('"LOKANA_COM_STAGE"')
@@ -2318,7 +2318,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // Tanpa bump versi.
 {
   const pkgJ = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkgJ.version, "0.3.19-20", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkgJ.version, "0.3.19-21", "penomoran kecil, tengah tetap 3");
   // 1 Judul: subjek Excel eksplisit, bukan "Belum muncul" saja.
   assert.ok(html.includes("<strong>Excel belum muncul di dalam Lokana.</strong>"),
     "judul banner Excel belum muncul");
@@ -2512,7 +2512,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(css3.includes("Redesign v0.3.19-7")
     && css3.includes("--sidebar-w:208px")
     && css3.includes(".svcIconChip{width:28px;height:28px")
-    && css3.includes("#addBtn,#parkedBtn,#lockBtn,#settingsBtn{"),
+    && css3.includes("#addBtn,#parkedBtn,#lockBtn,#settingsBtn,#vpnBtn{"),
     "sidebar daftar berlabel 208px, chip ikon 28px, tombol bawah berlabel");
   console.log("v0.3.19-6 glass oranye material symbols tests OK");
 }
@@ -2735,8 +2735,8 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && glueS.includes("let base_lx = if rect.hide_sidebar { 0.0 } else { SIDEBAR_W };"),
     "embed glue Excel lx 0/208, ribbon utuh di bawah tab bar");
   // Versi tidak berubah (tugas tanpa rilis/bump).
-  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.19-20"'),
-    "versi 0.3.19-20");
+  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.19-21"'),
+    "versi 0.3.19-21");
   console.log("sidebar sembunyi total tests OK");
 }
 
@@ -3192,4 +3192,26 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(eng.includes("@@||youtube.com/ptracking^$important"), "ptracking tidak diblokir");
   assert.ok(eng.includes("@@||googlevideo.com/videoplayback^$important"), "stream tidak diblokir");
   console.log("v0.3.19-20 youtube stall tests OK");
+}
+
+
+// v0.3.19-21 VPN Eropa Proton + WireGuard resmi.
+{
+  const vpn = readFileSync(new URL("../src-tauri/src/vpn.rs", import.meta.url), "utf8");
+  const lib = readFileSync(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8");
+  assert.ok(html.includes('id="vpnBtn"') && html.includes('id="secVpn"'), "tombol + panel VPN");
+  assert.ok(html.includes("Proton VPN Free") && html.includes("Belanda (NL)"), "panduan Proton Eropa");
+  assert.ok(html.includes("VPN Gate") && html.includes("mencatat IP/hostname"), "VPN Gate tidak default karena log");
+  assert.ok(js.includes("vpn_find_downloads") && js.includes("vpn_import_download"), "impor otomatis Downloads");
+  assert.ok(js.includes("vpn_connect") && js.includes("vpn_check_ip"), "connect + cek IP");
+  for (const cmd of ["vpn_status","vpn_import_config","vpn_find_downloads","vpn_import_download","vpn_connect","vpn_disconnect","vpn_delete_config","vpn_check_ip"])
+    assert.ok(lib.includes("vpn::" + cmd), `command ${cmd} terdaftar`);
+  assert.ok(vpn.includes("CRYPTPROTECT_LOCAL_MACHINE") && vpn.includes("conf.dpapi"), "config DPAPI format WireGuard");
+  assert.ok(vpn.includes('"preup"') && vpn.includes('"postup"'), "script hook ditolak");
+  assert.ok(vpn.includes("0.0.0.0/0") && vpn.includes("::/0"), "full tunnel kill switch");
+  assert.ok(vpn.includes("valid_tunnel_dns"), "DNS tunnel wajib");
+  assert.ok(vpn.includes("/installtunnelservice") && vpn.includes("/uninstalltunnelservice"), "tunnel service resmi");
+  assert.ok(vpn.includes("Get-AuthenticodeSignature"), "verifikasi tanda tangan WireGuard");
+  assert.ok(!js.includes("PrivateKey"), "private key tidak masuk JS");
+  console.log("v0.3.19-21 VPN Eropa tests OK");
 }

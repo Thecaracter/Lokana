@@ -16,6 +16,7 @@ mod excel;
 mod mcp;
 mod ocr;
 mod updater;
+mod vpn;
 mod workspace;
 
 /// Width of the sidebar rendered by Sodium's own UI (ui/index.html)
@@ -7445,6 +7446,14 @@ pub fn run() {
             save_config,
             export_config,
             import_config,
+            vpn::vpn_status,
+            vpn::vpn_import_config,
+            vpn::vpn_find_downloads,
+            vpn::vpn_import_download,
+            vpn::vpn_connect,
+            vpn::vpn_disconnect,
+            vpn::vpn_delete_config,
+            vpn::vpn_check_ip,
             set_adblock_script,
             set_adblock_enabled,
             adblock_blocked_count,

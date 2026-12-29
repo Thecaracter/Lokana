@@ -3606,6 +3606,7 @@ async function openManage() {
 function paintSettings() {
   renderManage();
   paintAdblockPanel();
+  paintVpnPanel();
   paintMuteSettings();
   paintLockSettings();
   paintAgentSettings();
@@ -6957,6 +6958,122 @@ el("adblockToggle").addEventListener("change", async () => {
 });
 el("adblockCheckBtn").addEventListener("click", () => checkYtAdblock(true));
 
+// VPN Eropa (v0.3.19-21): Proton Free + WireGuard resmi.
+// Private key tidak pernah masuk JS: impor/validasi/DPAPI semua
+// di Rust, UI hanya menerima metadata non-rahasia.
+let vpnBusy = false;
+function paintVpnStatus(st) {
+  if (!st) return;
+  el("vpnStatus").textContent = st.connected
+    ? "Terhubung (tunnel service berjalan)"
+    : (st.config_imported ? "Config siap, belum tersambung" : "Belum tersambung");
+  el("vpnEngine").textContent = st.wireguard_installed
+    ? "Terpasang"
+    : "Belum terpasang — klik langkah 2";
+  el("vpnConfig").textContent = st.config_imported
+    ? (st.label || "Terimpor") + (st.country_hint ? " · " + st.country_hint : "")
+    : "Belum diimpor";
+  el("vpnEndpoint").textContent = st.endpoint
+    ? st.endpoint + (st.public_key_fingerprint ? " · sidik kunci " + st.public_key_fingerprint : "")
+    : "-";
+  el("vpnDns").textContent = st.dns || "-";
+  el("vpnHandshake").textContent = st.latest_handshake
+    ? st.latest_handshake + (st.transfer ? " · " + st.transfer : "")
+    : (st.connected ? "Belum terbaca (perlu cek IP)" : "-");
+  el("vpnConnectBtn").disabled = vpnBusy || !st.wireguard_installed || !st.config_imported || st.connected;
+  el("vpnDisconnectBtn").disabled = vpnBusy || !st.connected;
+  el("vpnImportBtn").disabled = vpnBusy || st.connected;
+  el("vpnDeleteBtn").disabled = vpnBusy || !st.config_imported || st.connected;
+  el("vpnAutoImportBtn").disabled = vpnBusy || st.connected;
+  el("vpnDot").hidden = !st.connected;
+  el("vpnBtn").title = st.connected ? "VPN Eropa tersambung" : "VPN Eropa gratis";
+}
+async function paintVpnPanel() {
+  try { paintVpnStatus(await invoke("vpn_status")); } catch { /* Rust lama */ }
+}
+async function vpnAction(cmd, okText) {
+  if (vpnBusy || appLocked) return;
+  vpnBusy = true;
+  try {
+    const st = await invoke(cmd);
+    if (st) paintVpnStatus(st);
+    if (okText) showToast(okText);
+  } catch (err) {
+    showToast(String(err && err.message ? err.message : err));
+  } finally {
+    vpnBusy = false;
+    paintVpnPanel();
+  }
+}
+el("vpnRefreshBtn").addEventListener("click", paintVpnPanel);
+el("vpnBtn").addEventListener("click", () => openSettings("vpn"));
+el("vpnCountrySel").value = localStorage.getItem("lokana.vpnCountry") || "NL";
+el("vpnCountrySel").addEventListener("change", () => {
+  localStorage.setItem("lokana.vpnCountry", el("vpnCountrySel").value);
+  scheduleConfigSave();
+});
+el("vpnAutoImportBtn").addEventListener("click", async () => {
+  if (vpnBusy || appLocked) return;
+  vpnBusy = true;
+  try {
+    const list = await invoke("vpn_find_downloads");
+    if (!list || !list.length) {
+      showToast("Belum ada file config VPN valid di Downloads. Ambil dulu dari Proton langkah 1.");
+      return;
+    }
+    const want = el("vpnCountrySel").value;
+    const pick = list.find(c => (c.country_hint || "").startsWith(want)) || list[0];
+    if (!confirm("Impor config VPN ini dari Downloads?\n\nFile: " + pick.file_name +
+      "\nNegara: " + (pick.country_hint || "tidak terbaca dari nama file") +
+      "\nServer: " + pick.endpoint +
+      "\nSidik kunci: " + pick.public_key_fingerprint +
+      "\n\nPastikan file ini Bapak unduh sendiri dari akun Proton.")) return;
+    const st = await invoke("vpn_import_download", { fileName: pick.file_name });
+    paintVpnStatus(st);
+    showToast("Config VPN terimpor. Tinggal klik Sambungkan VPN.");
+  } catch (err) {
+    showToast(String(err && err.message ? err.message : err));
+  } finally {
+    vpnBusy = false;
+    paintVpnPanel();
+  }
+});
+el("vpnImportBtn").addEventListener("click", () => vpnAction("vpn_import_config", "Config VPN terimpor dan tersimpan terenkripsi."));
+el("vpnDeleteBtn").addEventListener("click", () => {
+  if (confirm("Hapus config VPN dari Lokana? File .conf asli di folder unduhan tidak ikut terhapus.")) {
+    vpnAction("vpn_delete_config", "Config VPN dihapus dari Lokana.");
+  }
+});
+el("vpnConnectBtn").addEventListener("click", async () => {
+  let st = null;
+  try { st = await invoke("vpn_status"); } catch { /* abaikan */ }
+  const detail = st
+    ? "\n\nServer: " + (st.endpoint || "-") + "\nDNS: " + (st.dns || "-") +
+      "\nSidik kunci server: " + (st.public_key_fingerprint || "-")
+    : "";
+  if (!confirm("Sambungkan VPN untuk SELURUH PC?" + detail +
+    "\n\nSemua trafik dan DNS akan lewat server ini. Windows akan meminta izin Administrator (UAC). LAN/printer bisa terblokir selama VPN hidup.")) return;
+  vpnAction("vpn_connect", "VPN tersambung. Cek IP publik untuk membuktikan negaranya.");
+});
+el("vpnDisconnectBtn").addEventListener("click", () => vpnAction("vpn_disconnect", "VPN diputuskan."));
+el("vpnCheckIpBtn").addEventListener("click", async () => {
+  el("vpnIp").textContent = "Memeriksa…";
+  try {
+    const r = await invoke("vpn_check_ip");
+    el("vpnIp").textContent = [r.ip, r.city, r.country].filter(Boolean).join(" · ") || "Tidak terbaca";
+    showToast(r.country_code && ["NL","RO","PL","NO","CH","DE","FR","SE","ES","IT","GB"].includes(r.country_code)
+      ? "IP publik keluar dari Eropa: " + r.country + "."
+      : "IP publik: " + (r.country || "negara tidak terbaca") + ".");
+  } catch (err) {
+    el("vpnIp").textContent = "Gagal dicek";
+    showToast(String(err && err.message ? err.message : err));
+  }
+});
+el("vpnProtonBtn").addEventListener("click", () => invoke("open_external", { url: "https://protonvpn.com/support/wireguard-configurations" }).catch(() => {}));
+el("vpnWireguardBtn").addEventListener("click", () => invoke("open_external", { url: "https://www.wireguard.com/install/" }).catch(() => {}));
+el("vpnDnsLeakBtn").addEventListener("click", () => invoke("open_external", { url: "https://dnsleaktest.com/" }).catch(() => {}));
+
+
 // Read the version from the app so it cannot go stale.
 window.__TAURI__.app.getVersion()
   .then(v => { appVer = v; el("appVersion").textContent = "Lokana v" + v; el("settingsVersion").textContent = "Lokana v" + v; })
@@ -7231,6 +7348,12 @@ function quickCommands() {
     keywords: "downloads download unduhan unduh berkas file",
     icon: QUICK_ICONS.download,
     run: async () => { await closePanels(); openDownloads(); },
+  });
+  cmds.push({
+    id: "vpn", label: "VPN Eropa", caption: "Perintah",
+    keywords: "vpn proton wireguard eropa belanda swiss",
+    icon: QUICK_ICONS.lock,
+    run: async () => { await closePanels(); await openSettings("vpn"); },
   });
   cmds.push({
     id: "update", label: "Cek update sekarang", caption: "Perintah",

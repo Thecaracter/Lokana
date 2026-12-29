@@ -80,6 +80,7 @@
     <div class="dockSep" aria-hidden="true"></div>
     <button id="parkedBtn" title="Layanan nonaktif" aria-label="Buka layanan nonaktif" aria-haspopup="dialog" hidden><svg class="msIcon" aria-hidden="true"><use href="#ms-inventory_2"/></svg><span class="btnLabel">Layanan nonaktif</span><span id="parkedCount" class="parkedCount" aria-hidden="true"></span></button>
     <button id="lockBtn" title="Kunci aplikasi" aria-label="Kunci aplikasi"><svg class="msIcon" aria-hidden="true"><use href="#ms-lock"/></svg><span class="btnLabel">Kunci aplikasi</span></button>
+    <button id="vpnBtn" title="VPN Eropa gratis" aria-label="Buka VPN Eropa"><svg class="msIcon" aria-hidden="true"><use href="#ms-shield"/></svg><span class="btnLabel">VPN Eropa</span><span id="vpnDot" class="updateDot" role="img" aria-label="VPN tersambung" hidden></span></button>
     <button id="settingsBtn" title="Pengaturan" aria-label="Pengaturan"><svg class="msIcon" aria-hidden="true"><use href="#ms-settings"/></svg><span class="btnLabel">Pengaturan</span></button>
   </aside>
   <header id="topbar">
@@ -282,6 +283,7 @@
         <button type="button" class="setNavItem" role="tab" id="setTab-keamanan" data-section="keamanan" aria-controls="secKeamanan" aria-selected="false" tabindex="-1"><svg class="msIcon" aria-hidden="true"><use href="#ms-lock"/></svg>Keamanan</button>
         <button type="button" class="setNavItem" role="tab" id="setTab-tampilan" data-section="tampilan" aria-controls="secTampilan" aria-selected="false" tabindex="-1"><svg class="msIcon" aria-hidden="true"><use href="#ms-monitor"/></svg>Tampilan</button>
         <button type="button" class="setNavItem" role="tab" id="setTab-adblock" data-section="adblock" aria-controls="secAdblock" aria-selected="false" tabindex="-1"><svg class="msIcon" aria-hidden="true"><use href="#ms-shield"/></svg>Adblock</button>
+        <button type="button" class="setNavItem" role="tab" id="setTab-vpn" data-section="vpn" aria-controls="secVpn" aria-selected="false" tabindex="-1"><svg class="msIcon" aria-hidden="true"><use href="#ms-shield"/></svg>VPN Eropa</button>
         <button type="button" class="setNavItem" role="tab" id="setTab-shortcut" data-section="shortcut" aria-controls="secShortcut" aria-selected="false" tabindex="-1"><svg class="msIcon" aria-hidden="true"><use href="#ms-menu"/></svg>Shortcut</button>
         <button type="button" class="setNavItem" role="tab" id="setTab-data" data-section="data" aria-controls="secData" aria-selected="false" tabindex="-1"><svg class="msIcon" aria-hidden="true"><use href="#ms-info"/></svg>Data &amp; Tentang</button>
         <button type="button" class="setNavItem" role="tab" id="setTab-agent" data-section="agent" aria-controls="secAgent" aria-selected="false" tabindex="-1"><svg class="msIcon" aria-hidden="true"><use href="#ms-smart_toy"/></svg>Agent</button>
@@ -493,6 +495,47 @@
             </div>
             </div>
           </div>
+        </section>
+        <section id="secVpn" class="setSection" data-section="vpn" role="tabpanel" aria-labelledby="setTab-vpn" hidden>
+          <h3>VPN Eropa (gratis, open source)</h3>
+          <div class="setScroll"><div class="setCard">
+            <p class="setHelp">Rekomendasi: <b>Proton VPN Free</b> — data unlimited, aplikasi open source dan diaudit, server Eropa gratis termasuk Belanda, Rumania, Polandia, Norwegia, dan Swiss. Di aplikasi Proton negara gratis dipilih acak, tetapi file WireGuard resmi dari akun bisa memilih servernya. Engine di PC memakai <b>WireGuard resmi</b> (open source); Lokana tidak membundel driver sendiri.</p>
+            <label class="mgSetItem"><span>Negara Eropa pilihan</span>
+              <select id="vpnCountrySel" aria-label="Negara Eropa pilihan">
+                <option value="NL">Belanda (NL) — rekomendasi</option>
+                <option value="CH">Swiss (CH)</option>
+                <option value="NO">Norwegia (NO)</option>
+                <option value="PL">Polandia (PL)</option>
+                <option value="RO">Rumania (RO)</option>
+              </select>
+            </label>
+            <div class="setRow"><span>Status</span><strong id="vpnStatus">Memeriksa…</strong></div>
+            <div class="setRow"><span>WireGuard resmi</span><strong id="vpnEngine">-</strong></div>
+            <div class="setRow"><span>Config</span><strong id="vpnConfig">Belum diimpor</strong></div>
+            <div class="setRow"><span>Server</span><strong id="vpnEndpoint">-</strong></div>
+            <div class="setRow"><span>DNS tunnel</span><strong id="vpnDns">-</strong></div>
+            <div class="setRow"><span>Handshake terakhir</span><strong id="vpnHandshake">-</strong></div>
+            <div class="setRow"><span>IP publik / negara</span><strong id="vpnIp">Belum dicek</strong></div>
+            <div class="setBtnRow">
+              <button id="vpnProtonBtn" class="btnGhost">1. Ambil config Proton</button>
+              <button id="vpnWireguardBtn" class="btnGhost">2. Pasang WireGuard resmi</button>
+              <button id="vpnAutoImportBtn" class="btnPrimary">3. Cari &amp; impor otomatis dari Downloads</button>
+              <button id="vpnImportBtn" class="btnGhost">Pilih file manual</button>
+            </div>
+            <div class="setBtnRow">
+              <button id="vpnConnectBtn" class="btnPrimary">Sambungkan VPN</button>
+              <button id="vpnDisconnectBtn" class="btnGhost">Putuskan</button>
+              <button id="vpnDeleteBtn" class="btnGhost">Hapus config</button>
+            </div>
+            <div class="setBtnRow">
+              <button id="vpnCheckIpBtn" class="btnGhost">Cek IP publik &amp; negara</button>
+              <button id="vpnDnsLeakBtn" class="btnGhost">Tes DNS leak</button>
+              <button id="vpnRefreshBtn" class="btnGhost">Perbarui status</button>
+            </div>
+            <p class="setHelp">Cara ambil config: masuk akun Proton → Downloads → WireGuard configuration → buat nama → pilih server Eropa berlabel Free (NL/RO/PL/NO/CH) → Create → Download. File .conf berisi private key seperti kata sandi: jangan dibagikan. Lokana menyimpannya terenkripsi DPAPI dan tidak pernah menampilkannya.</p>
+            <p class="setHelp">Sambungkan/Putuskan meminta izin Administrator (UAC) karena tunnel berlaku untuk seluruh PC. Config wajib full-tunnel 0.0.0.0/0 + ::/0 dan DNS di dalam tunnel; selama tunnel hidup WireGuard memblokir trafik di luar tunnel (kill switch). Proton Free hanya 1 perangkat pada satu waktu. Belum boleh disebut aman sebelum Cek IP menunjukkan negara Eropa dan tes DNS leak bersih di PC ini.</p>
+            <p class="setHelp">Alternatif yang tidak dijadikan bawaan: Windscribe gratis 10 GB bisa pilih Eropa tetapi config generator-nya berbayar. VPN Gate gratis tanpa akun, tetapi mencatat IP/hostname 3+ bulan, jadi tidak direkomendasikan untuk privasi.</p>
+          </div></div>
         </section>
         <section id="secShortcut" class="setSection" data-section="shortcut" role="tabpanel" aria-labelledby="setTab-shortcut" hidden>
           <h3>Shortcut</h3>

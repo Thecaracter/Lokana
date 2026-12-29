@@ -83,8 +83,8 @@ body{margin:0;font-family:system-ui,sans-serif;background:var(--bg);overflow:hid
 #parkedBtn[hidden]{display:none}
 #parkedBtn:hover{background:var(--hover);color:var(--text)}
 .parkedCount{position:absolute;min-width:18px;height:18px;border-radius:9px;background:var(--raised);border:1px solid var(--border-strong);color:var(--text);font-size:10px;font-weight:700;font-variant-numeric:tabular-nums;display:flex;align-items:center;justify-content:center;padding:0 4px;pointer-events:none}
-#settingsBtn{width:44px;height:44px;border-radius:14px;border:1px solid var(--border-strong);background:var(--raised);color:var(--muted);cursor:pointer;display:flex;align-items:center;justify-content:center}
-#settingsBtn:hover{background:var(--hover);color:var(--text)}
+#settingsBtn,#vpnBtn{width:44px;height:44px;border-radius:14px;border:1px solid var(--border-strong);background:var(--raised);color:var(--muted);cursor:pointer;display:flex;align-items:center;justify-content:center}
+#settingsBtn:hover,#vpnBtn:hover{background:var(--hover);color:var(--text)}
 #lockBtn{width:44px;height:44px;border-radius:14px;border:1px solid var(--border-strong);background:var(--raised);color:var(--muted);cursor:pointer;display:flex;align-items:center;justify-content:center}
 #lockBtn:hover{background:var(--hover);color:var(--text)}
 .svc{display:flex;flex-direction:column;align-items:center;justify-content:center}
@@ -466,9 +466,9 @@ body.drawerOccupied #welcome{margin-right:min(380px,calc(100vw - 108px))}
    so the six sidebar/topbar controls below also darken to --pressed
    on :active — the same pattern .btnGhost:active already uses.
    Scale is kept; the background-color transition above covers it. */
-.svc,.tile,.toolBtn,.btnGhost,.btnPrimary,.btnDanger,.mgAct,.mgFormBtns button,.zoomCtl button,.linkBtns button,.compBtn,#addBtn,#parkedBtn,#settingsBtn,#lockBtn,.swatch,.glyphBtn,.pickerFoot button,.customRow button,.imgRow button,.dlActBtn,.dlIconBtn,.popItem,.qRow,.iconModes button,.permSeg button,.mgAddGroup,.setNavItem,.inboxRow.clickable{transition:background-color .12s ease,color .12s ease,border-color .12s ease,transform .12s ease}
-.svc:active,.tile:active,.toolBtn:active,.compBtn:active,#addBtn:active,#parkedBtn:active,#settingsBtn:active,#lockBtn:active,.zoomCtl button:active,.linkBtns button:active,.pickerFoot button:active,.mgAct:active,.mgFormBtns button:active,.customRow button:active,.glyphBtn:active,.dlActBtn:active,.dlIconBtn:active,.popItem:active,.qRow:active,.iconModes button:active,.permSeg button:active,.mgAddGroup:active,.setNavItem:active,.inboxRow.clickable:active,.swatch:active,.imgRow button:active{transform:scale(.98)}
-.svc:active,#addBtn:active,#parkedBtn:active,#settingsBtn:active,#lockBtn:active,.toolBtn:active,.zoomCtl button:active,.linkBtns button:active{background:var(--pressed)}
+.svc,.tile,.toolBtn,.btnGhost,.btnPrimary,.btnDanger,.mgAct,.mgFormBtns button,.zoomCtl button,.linkBtns button,.compBtn,#addBtn,#parkedBtn,#settingsBtn,#vpnBtn,#lockBtn,.swatch,.glyphBtn,.pickerFoot button,.customRow button,.imgRow button,.dlActBtn,.dlIconBtn,.popItem,.qRow,.iconModes button,.permSeg button,.mgAddGroup,.setNavItem,.inboxRow.clickable{transition:background-color .12s ease,color .12s ease,border-color .12s ease,transform .12s ease}
+.svc:active,.tile:active,.toolBtn:active,.compBtn:active,#addBtn:active,#parkedBtn:active,#settingsBtn:active,#vpnBtn:active,#lockBtn:active,.zoomCtl button:active,.linkBtns button:active,.pickerFoot button:active,.mgAct:active,.mgFormBtns button:active,.customRow button:active,.glyphBtn:active,.dlActBtn:active,.dlIconBtn:active,.popItem:active,.qRow:active,.iconModes button:active,.permSeg button:active,.mgAddGroup:active,.setNavItem:active,.inboxRow.clickable:active,.swatch:active,.imgRow button:active{transform:scale(.98)}
+.svc:active,#addBtn:active,#parkedBtn:active,#settingsBtn:active,#vpnBtn:active,#lockBtn:active,.toolBtn:active,.zoomCtl button:active,.linkBtns button:active{background:var(--pressed)}
 /* Exit states (v0.8.6): closePanels() adds .closing for one short
    beat before [hidden] lands, so dismissal is faster than entry
    (110ms vs 160-180ms) instead of an instant vanish. These rules
@@ -784,12 +784,12 @@ body{font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;letter-spac
 .svc{box-shadow:inset 0 1px 0 rgba(255,255,255,.06);transition:transform .14s var(--ease-out),background-color .14s ease,border-color .14s ease,box-shadow .14s ease}
 .svc:hover{transform:translateY(-1px);}
 .svc.active{border-color:var(--accent);box-shadow:0 8px 22px rgba(0,0,0,.22),var(--focus-ring)}
-.svc:focus-visible,.toolBtn:focus-visible,#addBtn:focus-visible,#parkedBtn:focus-visible,#settingsBtn:focus-visible,#lockBtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px;box-shadow:var(--focus-ring)}
+.svc:focus-visible,.toolBtn:focus-visible,#addBtn:focus-visible,#parkedBtn:focus-visible,#settingsBtn:focus-visible,#vpnBtn:focus-visible,#lockBtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px;box-shadow:var(--focus-ring)}
 .healthDot{position:absolute;right:3px;bottom:3px;width:10px;height:10px;border:2px solid var(--chrome);z-index:3;background:#94A3B8}
 .healthDot.ok{background:#A3E635}.healthDot.warn{background:#FBBF24}.healthDot.bad{background:#FB7185}.healthDot.idle{background:#64748B}
 .svc .badge{border:2px solid var(--chrome)}
-#addBtn,#parkedBtn,#settingsBtn,#lockBtn{border-radius:14px;transition:transform .14s var(--ease-out),background-color .14s ease,color .14s ease}
-#addBtn:hover,#parkedBtn:hover,#settingsBtn:hover,#lockBtn:hover{transform:translateY(-1px)}
+#addBtn,#parkedBtn,#settingsBtn,#vpnBtn,#lockBtn{border-radius:14px;transition:transform .14s var(--ease-out),background-color .14s ease,color .14s ease}
+#addBtn:hover,#parkedBtn:hover,#settingsBtn:hover,#vpnBtn:hover,#lockBtn:hover{transform:translateY(-1px)}
 .toolBtn{border-radius:10px}.toolBtn:hover{box-shadow:inset 0 0 0 1px var(--border)}
 #activeName{font-size:14px;font-weight:700;letter-spacing:.01em}
 #welcome{position:relative;isolation:isolate;background:radial-gradient(720px 420px at 82% 8%,var(--accent-dim),transparent 62%),var(--bg)}
@@ -824,7 +824,7 @@ input,select,textarea{outline:none}input:focus-visible,select:focus-visible,text
    min(380px,100vw-108px) at every width; Excel follows the
    real offsetWidth and the WA pane matches at the 380 default. */
 @media (max-width:680px){.zoomCtl{display:none}#updateBtn{padding-inline:8px}.topTools{gap:4px}#activeName{max-width:34vw}}
-@media (prefers-reduced-motion:reduce){.svc:hover,.fCard:hover,.tile:hover,.inboxRow.clickable:hover,#addBtn:hover,#parkedBtn:hover,#settingsBtn:hover,#lockBtn:hover{transform:none}}
+@media (prefers-reduced-motion:reduce){.svc:hover,.fCard:hover,.tile:hover,.inboxRow.clickable:hover,#addBtn:hover,#parkedBtn:hover,#settingsBtn:hover,#vpnBtn:hover,#lockBtn:hover{transform:none}}
 
 /* Friendly UX pass: clear in 3 seconds, one obvious next step,
    generous targets, visible focus, calm motion. */
@@ -833,7 +833,7 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 :root[data-theme="light"]{--muted:#475569;--faint:#64748B}
 .toolBtn{min-width:36px;height:36px}
 .zoomCtl button{min-width:34px;height:32px}
-#addBtn,#parkedBtn,#settingsBtn,#lockBtn{width:46px;height:46px}
+#addBtn,#parkedBtn,#settingsBtn,#vpnBtn,#lockBtn{width:46px;height:46px}
 .shortcutChips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:14px}
 .shortcutChips span{font-size:12px;color:var(--muted);background:var(--panel);border:1px solid var(--border);border-radius:999px;padding:6px 10px}
 .shortcutChips kbd{font-family:inherit;font-weight:700;color:var(--text);background:var(--raised);border:1px solid var(--border-strong);border-bottom-width:2px;border-radius:6px;padding:1px 5px}
@@ -1384,9 +1384,9 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{
 .svc.active{background:var(--navy);border-color:var(--sky);
   box-shadow:0 10px 24px rgba(2,8,23,.32),var(--focus-ring)}
 .svc[aria-pressed="true"]{border-color:var(--teal)}
-#addBtn,#parkedBtn,#settingsBtn,#lockBtn{background:var(--panel);
+#addBtn,#parkedBtn,#settingsBtn,#vpnBtn,#lockBtn{background:var(--panel);
   border-color:var(--hairline);color:var(--muted)}
-#addBtn:hover,#parkedBtn:hover,#settingsBtn:hover,#lockBtn:hover{
+#addBtn:hover,#parkedBtn:hover,#settingsBtn:hover,#vpnBtn:hover,#lockBtn:hover{
   background:var(--raised);color:var(--text);border-color:var(--border-strong)}
 
 /* Tab Excel: pill di dalam bar 40px yang sama; aktif =
@@ -1614,10 +1614,10 @@ body{background:
   color:var(--sky-soft)}
 #addBtn:hover{border-color:var(--teal);color:var(--teal-soft);
   background:rgba(56,189,248,.10);transform:translateX(2px)}
-#parkedBtn,#lockBtn,#settingsBtn{width:48px;height:48px;flex:none;
+#parkedBtn,#lockBtn,#settingsBtn,#vpnBtn{width:48px;height:48px;flex:none;
   border-radius:16px;background:transparent;
   border:1px solid transparent;color:var(--dock-ink)}
-#parkedBtn:hover,#lockBtn:hover,#settingsBtn:hover{color:#fff;
+#parkedBtn:hover,#lockBtn:hover,#settingsBtn:hover,#vpnBtn:hover{color:#fff;
   background:linear-gradient(150deg,rgba(248,250,252,.16),rgba(56,189,248,.12));
   border-color:rgba(248,250,252,.14);transform:translateX(2px)}
 .parkedCount{top:-4px;right:-4px;background:rgba(29,64,102,.92);
@@ -1674,10 +1674,10 @@ body.excelOpen.xlHideSidebar.xlPeekSidebar #sidebar{box-shadow:none}
 :root[data-theme="light"] .museSideBtn{color:#0284C7}
 :root[data-theme="light"] #parkedBtn,
 :root[data-theme="light"] #lockBtn,
-:root[data-theme="light"] #settingsBtn{color:#475569}
+:root[data-theme="light"] #settingsBtn,:root[data-theme="light"] #vpnBtn{color:#475569}
 :root[data-theme="light"] #parkedBtn:hover,
 :root[data-theme="light"] #lockBtn:hover,
-:root[data-theme="light"] #settingsBtn:hover{color:var(--navy-3);
+:root[data-theme="light"] #settingsBtn:hover,#vpnBtn:hover{color:var(--navy-3);
   background:rgba(56,189,248,.14);border-color:rgba(22,50,79,.14)}
 :root[data-theme="light"] #addBtn{color:#0284C7}
 :root[data-theme="light"] .svc .badge{border-color:#fff}
@@ -1702,7 +1702,7 @@ body.excelOpen.xlHideSidebar.xlPeekSidebar #sidebar{box-shadow:none}
   .dockOrb{width:42px;height:42px;border-radius:14px}
   .dockLogo{width:24px;height:24px}
   .dockCore{padding:5px;border-radius:19px}
-  .dockCore .svc,#addBtn,#parkedBtn,#lockBtn,#settingsBtn{
+  .dockCore .svc,#addBtn,#parkedBtn,#lockBtn,#settingsBtn,#vpnBtn{
     width:44px;height:44px}
   .svc{width:min(var(--svc),44px);height:min(var(--svc),44px)}
   body.showNames .svc{height:calc(min(var(--svc),44px) + 14px)}
@@ -1712,9 +1712,9 @@ body.excelOpen.xlHideSidebar.xlPeekSidebar #sidebar{box-shadow:none}
   #topbar #updateBtn .btnLabel{display:none}
 }
 @media (prefers-reduced-motion:reduce){
-  .svc,#addBtn,#parkedBtn,#lockBtn,#settingsBtn{transition:none!important}
+  .svc,#addBtn,#parkedBtn,#lockBtn,#settingsBtn,#vpnBtn{transition:none!important}
   .svc:hover,.svc:active,#addBtn:hover,#parkedBtn:hover,
-  #lockBtn:hover,#settingsBtn:hover{transform:none}
+  #lockBtn:hover,#settingsBtn:hover,#vpnBtn:hover{transform:none}
 }
 
 /* v0.3.19-2: area layanan tidak blank polos + tag nama akun Muse */
@@ -1745,7 +1745,7 @@ body{background:#171512!important}
   color:#211D18!important;}
 .dockLogo{width:22px;height:22px}
 .dockCore{padding:0}
-.dockCore .svc,#addBtn,#parkedBtn,#lockBtn,#settingsBtn{
+.dockCore .svc,#addBtn,#parkedBtn,#lockBtn,#settingsBtn,#vpnBtn{
   width:var(--svc)!important;height:var(--svc)!important}
 .lkIconLg{width:18px;height:18px}
 .dockSep{display:none!important}
@@ -1763,7 +1763,7 @@ body{background:#171512!important}
   text-align:center;padding:7px 0 2px;}
 .svcSep.grpHead:hover{color:var(--warm-ink)}
 #addBtn{border:1px solid var(--warm-line)!important;color:var(--warm-mut)!important;background:transparent!important}
-#parkedBtn,#lockBtn,#settingsBtn{color:var(--warm-mut)!important}
+#parkedBtn,#lockBtn,#settingsBtn,#vpnBtn{color:var(--warm-mut)!important}
 #topbar{background:var(--warm-glass)!important;
   -webkit-backdrop-filter:blur(18px) saturate(110%)!important;
   backdrop-filter:blur(18px) saturate(110%)!important;
@@ -1874,8 +1874,8 @@ body{background:
 .svcSep.grpHead:hover{color:var(--text)!important}
 #addBtn{border:1.5px dashed rgba(196,106,53,.55)!important;color:#B25A2A!important;
   background:rgba(255,255,255,.30)!important}
-#parkedBtn,#lockBtn,#settingsBtn{color:#6B4E3A!important}
-#parkedBtn:hover,#lockBtn:hover,#settingsBtn:hover{
+#parkedBtn,#lockBtn,#settingsBtn,#vpnBtn{color:#6B4E3A!important}
+#parkedBtn:hover,#lockBtn:hover,#settingsBtn:hover,#vpnBtn:hover{
   background:rgba(255,255,255,.58)!important;color:var(--text)!important}
 /* Topbar kaca. */
 #topbar{background:linear-gradient(180deg,rgba(255,250,242,.62),rgba(255,244,228,.46))!important;
@@ -2077,7 +2077,7 @@ body{background:
   color:#FFF8EE!important;border-color:rgba(255,255,255,.6)!important}
 :root[data-theme="light"] .dockCore{background:transparent!important;border-color:transparent!important}
 :root[data-theme="light"] #parkedBtn:hover,:root[data-theme="light"] #lockBtn:hover,
-:root[data-theme="light"] #settingsBtn:hover{border-color:rgba(196,106,53,.35)!important}
+:root[data-theme="light"] #settingsBtn:hover,#vpnBtn:hover{border-color:rgba(196,106,53,.35)!important}
 
 /* === Sidebar rapi (keluhan Papah 25 Des, screenshot jelek):
    label terpotong keluar tile, ikon beda ukuran, tile aktif
@@ -2113,12 +2113,12 @@ body.showNames .svcImg,.svcImg{width:min(var(--svc-sm),26px);
   letter-spacing:.14em;
   }
 .svcSep.grpHead .grpChev{width:13px;height:13px;margin:0;}
-#addBtn,#parkedBtn,#lockBtn,#settingsBtn{
+#addBtn,#parkedBtn,#lockBtn,#settingsBtn,#vpnBtn{
   height:42px!important;border-radius:14px;
   display:grid;place-items:center}
 #addBtn .msIcon,#parkedBtn .msIcon,#lockBtn .msIcon,
-#settingsBtn .msIcon{width:20px;height:20px}
-#addBtn:hover,#parkedBtn:hover,#lockBtn:hover,#settingsBtn:hover,
+#settingsBtn,#vpnBtn .msIcon,#vpnBtn .msIcon{width:20px;height:20px}
+#addBtn:hover,#parkedBtn:hover,#lockBtn:hover,#settingsBtn:hover,#vpnBtn:hover,
 .svc:hover{transform:none!important}
 .svc .badge{top:4px;right:4px}
 .svc .healthDot{bottom:5px;width:8px;height:8px}
@@ -2128,14 +2128,14 @@ body.showNames .svcImg,.svcImg{width:min(var(--svc-sm),26px);
 @media (max-width:560px){
   .svc{width:100%!important}
   body.showNames .svc{height:auto}
-  .dockCore .svc,#addBtn,#parkedBtn,#lockBtn,#settingsBtn{width:100%!important}
+  .dockCore .svc,#addBtn,#parkedBtn,#lockBtn,#settingsBtn,#vpnBtn{width:100%!important}
 }
 /* Sidebar rapi poles: label muat, status tidak nabrak label. */
 .dockLogo{width:28px;height:28px}
 .svc{padding:7px 2px 6px}
 .svcName{font-size:9px;letter-spacing:-.01em}
 .svc .healthDot{top:5px;right:5px;bottom:auto}
-#parkedBtn,#lockBtn,#settingsBtn{background:rgba(255,255,255,.38)!important;
+#parkedBtn,#lockBtn,#settingsBtn,#vpnBtn{background:rgba(255,255,255,.38)!important;
   border:1px solid rgba(255,255,255,.55)!important;
   box-shadow:inset 0 1px 0 rgba(255,255,255,.8)}
 /* Glyph ikon seragam visual (veto Ima): kotak sama, glyph
@@ -2279,7 +2279,7 @@ body:not(.showNames) .svcName{display:none}
 .svcFade{height:16px}
 #svcFadeTop{background:linear-gradient(var(--chrome),transparent)!important}
 #svcFadeBottom{background:linear-gradient(transparent,var(--chrome))!important}
-#addBtn,#parkedBtn,#lockBtn,#settingsBtn{
+#addBtn,#parkedBtn,#lockBtn,#settingsBtn,#vpnBtn{
   width:100%!important;height:38px!important;flex:none;border-radius:10px!important;
   display:flex!important;align-items:center;justify-content:flex-start!important;
   gap:10px;padding:0 10px!important;background:transparent!important;
@@ -2287,9 +2287,9 @@ body:not(.showNames) .svcName{display:none}
   font-size:13px;font-weight:550;box-shadow:none!important;
   transition:background-color .09s var(--ease-out),color .09s var(--ease-out)}
 #addBtn{border:1px dashed var(--border-dash)!important}
-#addBtn:hover,#parkedBtn:hover,#lockBtn:hover,#settingsBtn:hover{
+#addBtn:hover,#parkedBtn:hover,#lockBtn:hover,#settingsBtn:hover,#vpnBtn:hover{
   background:var(--hover)!important;color:var(--text)!important;transform:none!important}
-#addBtn .msIcon,#parkedBtn .msIcon,#lockBtn .msIcon,#settingsBtn .msIcon{
+#addBtn .msIcon,#parkedBtn .msIcon,#lockBtn .msIcon,#settingsBtn,#vpnBtn .msIcon,#vpnBtn .msIcon{
   width:20px!important;height:20px!important;flex:none}
 #parkedBtn .parkedCount{position:static;margin-left:auto;
   background:var(--raised)!important;border:1px solid var(--border-strong)!important;
@@ -2427,13 +2427,13 @@ body:not(.showNames) .svcName{display:none}
   #activeName{max-width:16vw}
 }
 @media (prefers-reduced-motion:reduce){
-  .svc,#addBtn,#parkedBtn,#lockBtn,#settingsBtn,.toolBtn{transition:none!important}
+  .svc,#addBtn,#parkedBtn,#lockBtn,#settingsBtn,#vpnBtn,.toolBtn{transition:none!important}
   .museSpin{animation-duration:2.4s}
 }
 
 /* Redesign poles: hidden tetap hidden, label bawah satu baris. */
-#parkedBtn[hidden],#addBtn[hidden],#lockBtn[hidden],#settingsBtn[hidden]{display:none!important}
-#addBtn .btnLabel,#parkedBtn .btnLabel,#lockBtn .btnLabel,#settingsBtn .btnLabel{
+#parkedBtn[hidden],#addBtn[hidden],#lockBtn[hidden],#settingsBtn[hidden],#vpnBtn[hidden]{display:none!important}
+#addBtn .btnLabel,#parkedBtn .btnLabel,#lockBtn .btnLabel,#settingsBtn .btnLabel,#vpnBtn .btnLabel{
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dockCore .svc .svcName{display:block!important}
 /* Redesign poles 2: sisa glass dock + baris Excel + zoom. */
