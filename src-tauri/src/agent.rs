@@ -3697,6 +3697,93 @@ pub fn agent_send(app: AppHandle, state: State<'_, AppState>, text: String) -> R
     Ok(())
 }
 
+/// Draft balasan WhatsApp opsional (v0.3.20): HANYA dipanggil
+/// saat pengguna klik "Bantu AI" di panel notifikasi. Satu
+/// panggilan chat tanpa tools, tanpa riwayat agent, hasil
+/// dikembalikan sebagai teks draft yang bisa diedit pengguna.
+/// Tidak pernah mengirim apa pun. Konteks yang dikirim ke API
+/// hanya nama chat + cuplikan pesan terakhir + draft pengguna
+/// bila ada — sama seperti yang sudah tampil di panel.
+#[tauri::command]
+pub async fn ai_reply_draft(
+    state: State<'_, AppState>,
+    chat_name: String,
+    preview: String,
+    current_draft: String,
+) -> Result<String, String> {
+    let (api_base, api_key, model) = {
+        let ag = state.agent.lock().unwrap();
+        (
+            ag.api_base.clone().unwrap_or_default(),
+            ag.api_key.clone().unwrap_or_default(),
+            ag.model.clone().unwrap_or_default(),
+        )
+    };
+    if normalize_api_base(&api_base).is_empty() || model.trim().is_empty() {
+        return Err("AI belum diatur. Isi API Base URL dan model di panel AI dulu, atau balas manual.".into());
+    }
+    let name: String = chat_name.chars().take(120).collect();
+    let prev: String = preview.chars().take(500).collect();
+    let draft: String = current_draft.chars().take(1000).collect();
+    tauri::async_runtime::spawn_blocking(move || {
+        let base = normalize_api_base(&api_base);
+        let url = if base.ends_with("/chat/completions") {
+            base
+        } else {
+            format!("{base}/chat/completions")
+        };
+        let user = if draft.trim().is_empty() {
+            format!(
+                "Chat WhatsApp dari \"{name}\", pesan terakhir: \"{prev}\".\n\
+                 Tulis SATU draft balasan singkat, sopan, natural dalam Bahasa Indonesia. \
+                 Keluarkan hanya isi balasannya, tanpa tanda kutip dan tanpa penjelasan."
+            )
+        } else {
+            format!(
+                "Chat WhatsApp dari \"{name}\", pesan terakhir: \"{prev}\".\n\
+                 Draft balasan saya: \"{draft}\".\n\
+                 Perbaiki draft itu jadi lebih sopan dan jelas, tetap singkat dan natural. \
+                 Keluarkan hanya isi balasannya, tanpa tanda kutip dan tanpa penjelasan."
+            )
+        };
+        let payload = serde_json::json!({
+            "model": model,
+            "messages": [
+                { "role": "system", "content": "Kamu membantu menulis draft balasan WhatsApp. Pengguna yang memutuskan dan mengirim; kamu hanya memberi draft." },
+                { "role": "user", "content": user }
+            ],
+            "stream": false,
+            "max_tokens": 300,
+        });
+        let auth = if api_key.is_empty() {
+            None
+        } else {
+            Some(format!("Bearer {api_key}"))
+        };
+        let mut headers = Vec::new();
+        if let Some(ref a) = auth {
+            headers.push(("Authorization", a.as_str()));
+        }
+        let resp = http_post_json(&url, &headers, &payload, 45_000)?;
+        let text = resp
+            .get("choices")
+            .and_then(|c| c.get(0))
+            .and_then(|c| c.get("message"))
+            .and_then(|m| m.get("content"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .trim_matches('"')
+            .to_string();
+        if text.is_empty() {
+            return Err("AI tidak memberi draft. Balas manual saja.".into());
+        }
+        Ok(text.chars().take(2000).collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub fn agent_abort(state: State<'_, AppState>) {
     let mut ag = state.agent.lock().unwrap();

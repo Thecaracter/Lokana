@@ -105,6 +105,7 @@
         <button id="zoomIn" title="Zoom in" aria-label="Perbesar zoom"><svg class="msIcon msIconSm" aria-hidden="true"><use href="#ms-add"/></svg></button>
       </div>
       <span id="dlPill" role="status" aria-live="polite" hidden></span>
+      <button id="fsBtn" class="toolBtn" title="Fullscreen layanan aktif (F11, Esc untuk keluar)" aria-label="Fullscreen layanan aktif"><svg class="msIcon" aria-hidden="true"><use href="#ms-fullscreen"/></svg></button>
       <button id="muteBtn" class="toolBtn" title="Mode Senyap" aria-label="Mode Senyap" aria-haspopup="menu"><svg class="msIcon" aria-hidden="true"><use href="#ms-notifications_off"/></svg></button>
       <button id="inboxBtn" class="toolBtn" title="Notifikasi semua layanan" aria-label="Buka panel notifikasi semua layanan"><svg class="msIcon" aria-hidden="true"><use href="#ms-inbox"/></svg><span id="inboxBadge" class="inboxBadge" hidden></span></button>
       <button id="dlBtn" class="toolBtn" title="Unduhan" aria-label="Buka panel unduhan"><svg class="msIcon" aria-hidden="true"><use href="#ms-download"/></svg><svg id="dlRing" class="dlRing" viewBox="0 0 36 36" width="30" height="30" hidden aria-hidden="true"><circle class="dlRingTrack" cx="18" cy="18" r="16"/><circle id="dlRingFill" class="dlRingFill" cx="18" cy="18" r="16"/></svg><span id="dlCount" class="inboxBadge" hidden></span></button>
@@ -704,6 +705,7 @@
         <button id="inboxClear" class="popItem" role="menuitem">Bersihkan</button>
       </div>
     </div>
+    <div class="inboxSearchWrap"><input id="inboxSearch" type="search" placeholder="Cari chat / notifikasi…" aria-label="Cari chat atau notifikasi"></div>
     <div id="inboxList" class="drawerList"></div>
   </div>
 

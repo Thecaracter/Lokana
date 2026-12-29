@@ -5334,12 +5334,41 @@ function inboxDayLabel(ms) {
   return new Date(ms).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" });
 }
 
+// Balas dari panel (v0.3.20): manual adalah default — Pak
+// sendiri yang menulis dan menekan kirim. "Bantu AI" hanya
+// mengisi draft yang bisa diedit, tidak pernah mengirim.
+const replyDrafts = new Map();
+const replyStatus = new Map();
+const pendingReplies = new Map();
+let replyOpenKey = "";
+let inboxQuery = "";
+function replyKey(n) { return n.service_id + "|" + (n.chat_key || n.title || ""); }
+const REPLY_TEMPLATES = ["Siap, terima kasih.", "Baik, nanti saya kabari lagi.", "Mohon tunggu sebentar ya."];
+function replyReasonText(reason) {
+  return {
+    "ambiguous": "Ada chat bernama sama, Lokana tidak menebak. Buka WhatsApp dan balas manual di sana.",
+    "not-found": "Chat tidak ditemukan di daftar WhatsApp. Balasan belum terkirim.",
+    "wrong-chat": "Chat yang terbuka tidak cocok dengan tujuan. Balasan dibatalkan demi keamanan.",
+    "not-opened": "Chat belum bisa dibuka otomatis. Balasan belum terkirim.",
+    "composer-not-empty": "Composer WhatsApp chat itu sudah berisi draft. Lokana tidak menimpanya; selesaikan draft itu dulu.",
+    "fill-failed": "Teks gagal masuk ke composer WhatsApp. Balasan belum terkirim.",
+    "unverified": "Belum terverifikasi terkirim. Cek chatnya di WhatsApp sebelum mengirim ulang.",
+    "empty": "Pesan kosong.",
+  }[reason] || "Balasan gagal terkirim. Cek chatnya di WhatsApp.";
+}
+
 function renderInbox() {
-  const allInboxItems = inboxAllItems();
+  const q = inboxQuery.trim().toLowerCase();
+  const allInboxItems = inboxAllItems().filter(x => !q ||
+    String(x.title || "").toLowerCase().includes(q) ||
+    String(x.body || "").toLowerCase().includes(q) ||
+    String((svcById(x.service_id) || {}).name || "").toLowerCase().includes(q));
   const inboxSig = renderSig([
     allInboxItems.map(x => [x.at_ms, x.service_id || "", x.title || "", x.body || "", x.unread_count || "", x.time_label || "", x.chat_key || ""].join("|")).join(";"),
     [...inboxUnreadSnapshot].sort().join(","),
     services.map(x => x.id + x.name).join(","),
+    replyOpenKey, q,
+    [...replyStatus.entries()].map(([k, v]) => k + "=" + v).join(";"),
   ]);
   if (!panelChanged("inbox", inboxSig) && el("inboxList").children.length) return;
   const list = el("inboxList");
@@ -5352,10 +5381,10 @@ function renderInbox() {
     ic.innerHTML = msIcon("inbox", "msIcon msIconHuge");
     const t = document.createElement("div");
     t.className = "inboxEmptyTitle";
-    t.textContent = "Belum ada notifikasi tercatat";
+    t.textContent = q ? "Tidak ada yang cocok" : "Belum ada notifikasi tercatat";
     const sub = document.createElement("div");
     sub.className = "inboxEmptySub";
-    sub.textContent = "Notifikasi dari semua layanan akan terkumpul di sini.";
+    sub.textContent = q ? "Coba kata kunci lain." : "Notifikasi dari semua layanan akan terkumpul di sini.";
     wrap.append(ic, t, sub);
     list.appendChild(wrap);
     panelSigCommit("inbox", inboxSig);
@@ -5455,13 +5484,127 @@ function renderInbox() {
       };
       row.addEventListener("click", openTarget);
       if (n.waChat) {
+        const key = replyKey(n);
+        const actions = document.createElement("div");
+        actions.className = "inboxActions";
         const show = document.createElement("button");
         show.type = "button";
         show.className = "inboxShowBtn";
         show.textContent = "Lihat chat";
         show.setAttribute("aria-label", "Lihat chat " + n.title + " di " + s.name);
         show.addEventListener("click", (ev) => { ev.stopPropagation(); openTarget(); });
-        row.appendChild(show);
+        const replyBtn = document.createElement("button");
+        replyBtn.type = "button";
+        replyBtn.className = "inboxShowBtn inboxReplyBtn";
+        replyBtn.textContent = "Balas";
+        replyBtn.setAttribute("aria-label", "Balas chat " + n.title + " di " + s.name);
+        replyBtn.setAttribute("aria-expanded", replyOpenKey === key ? "true" : "false");
+        replyBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          replyOpenKey = replyOpenKey === key ? "" : key;
+          renderInbox();
+          const ta = el("inboxList").querySelector(".inboxReplyText");
+          if (ta) ta.focus();
+        });
+        actions.append(show, replyBtn);
+        main.appendChild(actions);
+        if (replyOpenKey === key) {
+          const box = document.createElement("div");
+          box.className = "inboxReplyBox";
+          box.addEventListener("click", (ev) => ev.stopPropagation());
+          const ta = document.createElement("textarea");
+          ta.className = "inboxReplyText";
+          ta.rows = 3;
+          ta.maxLength = 2000;
+          ta.placeholder = "Tulis balasan untuk " + n.title + "…";
+          ta.setAttribute("aria-label", "Balasan untuk " + n.title + " di " + s.name);
+          ta.value = replyDrafts.get(key) || "";
+          ta.addEventListener("input", () => replyDrafts.set(key, ta.value));
+          const chips = document.createElement("div");
+          chips.className = "inboxReplyChips";
+          for (const tpl of REPLY_TEMPLATES) {
+            const chip = document.createElement("button");
+            chip.type = "button";
+            chip.className = "inboxChip";
+            chip.textContent = tpl;
+            chip.title = "Isi draft (tidak langsung terkirim)";
+            chip.addEventListener("click", () => {
+              ta.value = tpl;
+              replyDrafts.set(key, tpl);
+              ta.focus();
+            });
+            chips.appendChild(chip);
+          }
+          const btns = document.createElement("div");
+          btns.className = "inboxReplyBtns";
+          const aiBtn = document.createElement("button");
+          aiBtn.type = "button";
+          aiBtn.className = "btnGhost inboxAiBtn";
+          aiBtn.textContent = "Bantu AI";
+          aiBtn.title = "AI hanya membuat draft; Bapak tetap yang mengedit dan menekan kirim";
+          aiBtn.addEventListener("click", async () => {
+            aiBtn.disabled = true;
+            aiBtn.textContent = "AI menulis…";
+            try {
+              const draft = await invoke("ai_reply_draft", {
+                chatName: n.title, preview: n.body || "", currentDraft: ta.value || "",
+              });
+              ta.value = String(draft || "");
+              replyDrafts.set(key, ta.value);
+              replyStatus.set(key, "Draft dari AI — periksa dan edit dulu, lalu tekan Kirim.");
+            } catch (err) {
+              replyStatus.set(key, String((err && err.message) || err || "AI gagal membuat draft."));
+            }
+            aiBtn.disabled = false;
+            aiBtn.textContent = "Bantu AI";
+            renderInbox();
+            const ta2 = el("inboxList").querySelector(".inboxReplyText");
+            if (ta2) ta2.focus();
+          });
+          const cancelBtn = document.createElement("button");
+          cancelBtn.type = "button";
+          cancelBtn.className = "btnGhost";
+          cancelBtn.textContent = "Batal";
+          cancelBtn.addEventListener("click", () => { replyOpenKey = ""; renderInbox(); });
+          const sendBtn = document.createElement("button");
+          sendBtn.type = "button";
+          sendBtn.className = "btnPrimary inboxSendBtn";
+          sendBtn.textContent = "Kirim";
+          sendBtn.addEventListener("click", () => {
+            const text = (ta.value || "").trim();
+            if (!text) { replyStatus.set(key, "Tulis balasannya dulu."); renderInbox(); return; }
+            openConfirm({
+              title: "Kirim balasan ini?",
+              body: "Ke: " + n.title + " (" + s.name + ")\n\n\"" + text + "\"",
+              okLabel: "Kirim",
+              returnTo: inboxPanel,
+              onOk: async () => {
+                const nonce = "r" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
+                pendingReplies.set(nonce, { key, svcName: s.name, title: n.title });
+                replyStatus.set(key, "Mengirim…");
+                replyOpenKey = key;
+                renderInbox();
+                try {
+                  await invoke("reply_wa_chat", { id: s.id, name: n.title, preview: n.body || "", text, nonce });
+                } catch (err) {
+                  pendingReplies.delete(nonce);
+                  replyStatus.set(key, "Gagal: " + String((err && err.message) || err || "layanan belum hidup") + ". Buka akunnya dulu lalu coba lagi.");
+                  renderInbox();
+                }
+              },
+            });
+          });
+          btns.append(aiBtn, cancelBtn, sendBtn);
+          box.append(ta, chips, btns);
+          const st = replyStatus.get(key);
+          if (st) {
+            const status = document.createElement("div");
+            status.className = "inboxReplyStatus";
+            status.textContent = st;
+            box.appendChild(status);
+          }
+          main.appendChild(box);
+        }
       }
     }
     list.appendChild(row);
@@ -5624,6 +5767,25 @@ window.__TAURI__.event.listen("wa-open-result", (e) => {
     ? "Ada chat bernama sama, jadi Lokana tidak menebak. Pilih chatnya di WhatsApp."
     : "Chat tidak ditemukan di daftar WhatsApp. Akunnya sudah dibuka.");
 });
+window.__TAURI__.event.listen("wa-reply-result", (e) => {
+  const [, nonce, ok, reason] = Array.isArray(e.payload) ? e.payload : [];
+  const pending = pendingReplies.get(nonce);
+  if (!pending) return;
+  pendingReplies.delete(nonce);
+  if (ok) {
+    replyDrafts.delete(pending.key);
+    replyStatus.set(pending.key, "Terkirim ke " + pending.title + " (" + pending.svcName + ").");
+    showToast("Balasan terkirim ke " + pending.title + ".");
+  } else {
+    replyStatus.set(pending.key, replyReasonText(reason));
+    showToast("Balasan belum terkirim ke " + pending.title + ".");
+  }
+  if (!inboxPanel.hidden) renderInbox();
+});
+el("inboxSearch").addEventListener("input", (e) => {
+  inboxQuery = e.target.value || "";
+  renderInbox();
+});
 
 // A pointerdown on a service page while the drawer strip is
 // taken (v0.12.2; any drawer since v0.14.0): the bridge
@@ -5653,6 +5815,31 @@ invoke("notifications_list").then((list) => {
 // finishes (applyInboxPinnedPref), not from here.
 invoke("set_drawer_open", { open: false }).catch(() => {});
 el("reloadBtn").addEventListener("click", () => { invoke("reload_service").catch(() => {}); });
+// Fullscreen streaming (v0.3.20): tombol/F11 memperluas
+// layanan aktif; tombol fullscreen bawaan YouTube/streaming
+// juga bekerja lewat watcher Rust. Excel disembunyikan
+// selama fullscreen dan dipulihkan sesudahnya.
+let serviceFullscreen = false;
+el("fsBtn").addEventListener("click", () => {
+  invoke("toggle_service_fullscreen").catch(() => showToast("Belum ada layanan aktif untuk fullscreen."));
+});
+window.__TAURI__.event.listen("service-fullscreen", async (e) => {
+  serviceFullscreen = !!e.payload;
+  el("fsBtn").setAttribute("aria-pressed", serviceFullscreen ? "true" : "false");
+  if (serviceFullscreen) {
+    if (typeof xlEmbedHideNow === "function") await xlEmbedHideNow();
+  } else if (typeof xlEmbedSync === "function") {
+    xlEmbedSync(false);
+    setTimeout(() => xlEmbedSync(false), 250);
+  }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "F11") {
+    e.preventDefault();
+    invoke("toggle_service_fullscreen").catch(() => {});
+  }
+});
+
 el("sidebarToggleBtn").addEventListener("click", () => { toggleSidebar(); });
 
 // Back / forward / copy-address (v0.18.3). The buttons paint

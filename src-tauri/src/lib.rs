@@ -284,6 +284,13 @@ struct AppState {
     /// drawer — a UI reload resets it. One flag for both
     /// drawers: the UI never shows two at once.
     drawer_open: Mutex<bool>,
+    /// Labels whose page currently contains an HTML5
+    /// fullscreen element (YouTube/streaming, v0.3.20), plus
+    /// the active label while manual fullscreen (tombol/F11)
+    /// is on. WebView2 only fills the webview bounds; the
+    /// host must expand the pane + window. Set, not bool:
+    /// split/grid panes exit independently.
+    fullscreen_labels: Mutex<HashSet<String>>,
     /// True while a divider drag session is polling the cursor.
     split_dragging: std::sync::atomic::AtomicBool,
     /// Folder the Save As dialog starts in: the user's Downloads folder
@@ -1210,6 +1217,7 @@ fn touch_last_used(state: &AppState, label: &str) {
 /// recreated. Returns whether the label held a visible slot,
 /// which eviction uses to decide its service-evicted emit.
 fn forget_destroyed_webview(state: &AppState, label: &str) -> bool {
+    state.fullscreen_labels.lock().unwrap().remove(label);
     state.alive_mru.lock().unwrap().retain(|l| l != label);
     state.last_used.lock().unwrap().remove(label);
     let mut was_visible = false;
@@ -1680,6 +1688,67 @@ fn apply_window_layout(app: &tauri::AppHandle, window: &tauri::Window) {
 /// active service, or it would cover the drawer. Only its
 /// bounds are set here — never hidden or shown; link_open
 /// owns its visibility.
+
+/// Fullscreen streaming (v0.3.20). Satu-satunya penulis
+/// state fullscreen: watcher ContainsFullScreenElementChanged
+/// dan perintah manual sama-sama lewat sini. Jendela
+/// disinkronkan idempotent (handler bawaan runtime juga
+/// men-toggle jendela; multi-pane bisa membuatnya keliru),
+/// UI diberi tahu supaya Excel disembunyikan selama video
+/// fullscreen, lalu layout dihitung ulang dari state —
+/// geometry sidebar/drawer/split tidak diubah, jadi pulih
+/// persis saat keluar.
+fn set_label_fullscreen(app: &tauri::AppHandle, label: &str, on: bool) {
+    let state = app.state::<AppState>();
+    let changed = {
+        let mut set = state.fullscreen_labels.lock().unwrap();
+        if on { set.insert(label.to_string()) } else { set.remove(label) }
+    };
+    let any = !state.fullscreen_labels.lock().unwrap().is_empty();
+    if let Some(window) = state.main_window.lock().unwrap().clone() {
+        if window.is_fullscreen().unwrap_or(false) != any {
+            let _ = window.set_fullscreen(any);
+        }
+        layout_services(app, &state, &window);
+    }
+    if changed {
+        let _ = app.emit_to(UI_LABEL, "service-fullscreen", any);
+    }
+}
+
+/// Keluar fullscreen paksa sebelum transisi yang memarkir/
+/// menyembunyikan pane (switch, lock, modal): modal di UI
+/// webview tidak akan terlihat di atas video, dan webview
+/// yang hancur tidak mengirim event exit.
+fn exit_fullscreen_now(app: &tauri::AppHandle) {
+    let state = app.state::<AppState>();
+    let labels: Vec<String> = state.fullscreen_labels.lock().unwrap().iter().cloned().collect();
+    if labels.is_empty() { return; }
+    for label in &labels {
+        if let Some(wv) = app.get_webview(label) {
+            let _ = wv.eval("document.exitFullscreen&&document.exitFullscreen().catch(function(){})");
+        }
+        set_label_fullscreen(app, label, false);
+    }
+}
+
+/// Tombol fullscreen / F11: perluas layanan aktif memenuhi
+/// jendela+monitor (host-driven, tidak bergantung izin
+/// requestFullscreen halaman). Tekan lagi / Esc untuk keluar.
+#[tauri::command]
+fn toggle_service_fullscreen(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<bool, String> {
+    let label = state.active.lock().unwrap().clone()
+        .ok_or("belum ada layanan aktif")?;
+    let on = !state.fullscreen_labels.lock().unwrap().contains(&label);
+    if !on {
+        if let Some(wv) = app.get_webview(&label) {
+            let _ = wv.eval("document.exitFullscreen&&document.exitFullscreen().catch(function(){})");
+        }
+    }
+    set_label_fullscreen(&app, &label, on);
+    Ok(on)
+}
+
 fn layout_services(app: &tauri::AppHandle, state: &AppState, window: &tauri::Window) {
     // v0.18.0: never lay out at a degenerate size — this
     // function is also reached from refresh_split_gate (the
@@ -1703,7 +1772,7 @@ fn layout_services(app: &tauri::AppHandle, state: &AppState, window: &tauri::Win
         services_hidden,
         link_open,
         *state.services_parked.lock().unwrap(),
-    );
+    ) && state.fullscreen_labels.lock().unwrap().is_empty();
     // Crashed services (v0.18.3) park like inactive ones,
     // whatever slot they hold: the UI's recovery panel owns
     // their pane until a reload succeeds.
@@ -1715,8 +1784,16 @@ fn layout_services(app: &tauri::AppHandle, state: &AppState, window: &tauri::Win
     // (v0.18.2): bounds only, never hidden or shown, and
     // one set_bounds so it cannot flash at a half size.
     if let Some(wv) = app.get_webview(POPUP_LABEL) {
-        let (ppos, psize) = popup_bounds(window, drawer);
+        let popup_fs = state.fullscreen_labels.lock().unwrap().contains(POPUP_LABEL);
+        let (ppos, psize) = if popup_fs && !services_hidden {
+            full_bounds(window)
+        } else {
+            popup_bounds(window, drawer)
+        };
         set_bounds_logical(&wv, ppos, psize);
+        if popup_fs && !services_hidden {
+            let _ = wv.show();
+        }
     }
     // Final rects for the visible panes. A drawer pushes
     // the single-mode service (v0.11.1); in split mode both
@@ -1775,6 +1852,27 @@ fn layout_services(app: &tauri::AppHandle, state: &AppState, window: &tauri::Win
         .filter(|(label, _)| label.starts_with("service-"))
         .collect();
     desired.retain(|(label, _)| webviews.contains_key(label));
+    // Fullscreen (v0.3.20): satu pane memenuhi seluruh
+    // jendela, yang lain park. Label fullscreen yang
+    // webview-nya sudah hancur dibersihkan di sini supaya
+    // jendela tidak nyangkut fullscreen. Lock (blocked)
+    // tetap menang.
+    let fs_label = {
+        let mut set = state.fullscreen_labels.lock().unwrap();
+        set.retain(|l| webviews.contains_key(l) || l == POPUP_LABEL);
+        let mut labels: Vec<String> = set.iter().cloned().collect();
+        labels.sort();
+        labels.into_iter().next()
+    };
+    if let Some(label) = &fs_label {
+        if !blocked && webviews.contains_key(label) {
+            let (fpos, fsize) = full_bounds(window);
+            desired = vec![(label.clone(), PaneRect { x: fpos.x, y: fpos.y, w: fsize.width, h: fsize.height })];
+        }
+    }
+    if window.is_fullscreen().unwrap_or(false) != fs_label.is_some() {
+        let _ = window.set_fullscreen(fs_label.is_some());
+    }
     let desired_labels: HashSet<String> =
         desired.iter().map(|(label, _)| label.clone()).collect();
     let parked: Vec<String> = webviews
@@ -2139,6 +2237,9 @@ fn load_window_state(app: &tauri::AppHandle) -> Option<WindowStateFile> {
 pub(crate) fn save_window_state(app: &tauri::AppHandle, window: &tauri::Window) {
     // Maximized/minimized: jangan timpa rect normal dengan
     // ukuran layar/minimized; hanya tandai maximized.
+    if window.is_fullscreen().unwrap_or(false) {
+        return;
+    }
     let maximized = window.is_maximized().unwrap_or(false);
     let minimized = window.is_minimized().unwrap_or(false);
     if maximized || minimized {
@@ -3103,6 +3204,49 @@ fn attach_load_watchers(
 /// claims its own slot inside it, and the label claim is
 /// released when any registration fails so a later
 /// creation retries only the missing handlers.
+
+/// Watcher fullscreen HTML5 (v0.3.20): WebView2 hanya
+/// memenuhi bounds webview-nya; host yang memperluas pane
+/// dan jendela lewat set_label_fullscreen.
+#[cfg(target_os = "windows")]
+fn attach_fullscreen_watcher(
+    app: &tauri::AppHandle,
+    core: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2,
+    label: &str,
+) -> bool {
+    use webview2_com::ContainsFullScreenElementChangedEventHandler;
+    use windows::core::BOOL;
+    let state = app.state::<AppState>();
+    if !claim_watcher(&state, label, "contains-fullscreen") {
+        return true;
+    }
+    let handler_app = app.clone();
+    let handler_label = label.to_string();
+    let handler = ContainsFullScreenElementChangedEventHandler::create(Box::new(move |sender, _args| {
+        if let Some(core) = sender {
+            let mut contains = BOOL(0);
+            if unsafe { core.ContainsFullScreenElement(&mut contains) }.is_ok() {
+                set_label_fullscreen(&handler_app, &handler_label, contains.as_bool());
+            }
+        }
+        Ok(())
+    }));
+    let mut token = Default::default();
+    if unsafe { core.add_ContainsFullScreenElementChanged(&handler, &mut token) }.is_err() {
+        release_watcher(&state, label, "contains-fullscreen");
+        return false;
+    }
+    true
+}
+#[cfg(not(target_os = "windows"))]
+fn attach_fullscreen_watcher(
+    _app: &tauri::AppHandle,
+    _core: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2,
+    _label: &str,
+) -> bool {
+    true
+}
+
 #[cfg(target_os = "windows")]
 fn attach_service_watchers(
     app: &tauri::AppHandle,
@@ -3203,6 +3347,9 @@ fn attach_service_watchers(
         if !attach_load_watchers(&app, &core, &label, &id, incarnation) {
             ok = false;
         }
+        if !attach_fullscreen_watcher(&app, &core, &label) {
+            ok = false;
+        }
         if !ok {
             release(&app);
         }
@@ -3257,6 +3404,7 @@ fn attach_popup_watchers(app: &tauri::AppHandle, wv: &tauri::Webview, incarnatio
                 return;
             }
         };
+        let _ = attach_fullscreen_watcher(&app, &core, POPUP_LABEL);
         if !attach_load_watchers(&app, &core, POPUP_LABEL, POPUP_LABEL, incarnation) {
             let state = app.state::<AppState>();
             state.watchers_attached.lock().unwrap().remove(POPUP_LABEL);
@@ -4147,6 +4295,12 @@ fn handle_bridge_message(app: &tauri::AppHandle, id: &str, text: &str) {
             let reason = bridge_str(&v, "reason", 80);
             let _ = app.emit_to(UI_LABEL, "wa-open-result", (id.to_string(), ok, reason));
         }
+        Some("wa-reply-result") => {
+            let ok = v.get("ok").and_then(|x| x.as_bool()).unwrap_or(false);
+            let reason = bridge_str(&v, "reason", 80);
+            let nonce = bridge_str(&v, "nonce", 80);
+            let _ = app.emit_to(UI_LABEL, "wa-reply-result", (id.to_string(), nonce, ok, reason));
+        }
         Some("hello") => {
             // Liveness hello (v0.10.1): the bridge script is
             // alive in this page — it posts one at script
@@ -4180,6 +4334,18 @@ fn handle_bridge_message(app: &tauri::AppHandle, id: &str, text: &str) {
             if clear_mark && state.crashed.lock().unwrap().remove(&label_for(id)) {
                 let _ = app.emit_to(UI_LABEL, "service-recovered", id.to_string());
                 layout_now(app, &state);
+            }
+        }
+        Some("fs-key") => {
+            // Esc/F11 dari dalam halaman layanan: Esc keluar
+            // fullscreen manual, F11 toggle layanan aktif.
+            // Fullscreen HTML5 ditangani Chromium sendiri.
+            match v.get("key").and_then(|x| x.as_str()) {
+                Some("Escape") => exit_fullscreen_now(app),
+                Some("F11") => {
+                    let _ = toggle_service_fullscreen(app.clone(), app.state::<AppState>());
+                }
+                _ => {}
             }
         }
         Some("pagepointer") => {
@@ -4349,6 +4515,44 @@ fn open_wa_chat(app: tauri::AppHandle, id: String, name: String, preview: String
     let name_json = serde_json::to_string(&name.chars().take(120).collect::<String>()).unwrap_or_else(|_| "\"\"".into());
     let preview_json = serde_json::to_string(&preview.chars().take(240).collect::<String>()).unwrap_or_else(|_| "\"\"".into());
     let script = format!("window.__lokanaOpenWaChat && window.__lokanaOpenWaChat({name_json}, {preview_json});");
+    wv.eval(&script).map_err(|e| e.to_string())
+}
+
+/// Balas chat WhatsApp dari panel notifikasi (v0.3.20).
+/// Hanya dipanggil UI sesudah pengguna menulis draft dan
+/// mengonfirmasi dialog kirim; tidak ada auto-send. Rust
+/// menolak saat aplikasi terkunci atau policy notifikasi
+/// layanan = deny. Isi pesan tidak di-log dan tidak
+/// dipersist; argumen di-encode JSON oleh serde.
+#[tauri::command]
+fn reply_wa_chat(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    name: String,
+    preview: String,
+    text: String,
+    nonce: String,
+) -> Result<(), String> {
+    if !valid_id(&id) { return Err("id layanan tidak valid".into()); }
+    if *state.app_locked.lock().unwrap() { return Err("aplikasi terkunci".into()); }
+    {
+        let policy = state.notif_policy.lock().unwrap();
+        if matches!(policy.get(&id).map(String::as_str), Some("deny")) {
+            return Err("notifikasi layanan ini dimatikan".into());
+        }
+    }
+    let text: String = text.chars().take(2000).collect();
+    if text.trim().is_empty() { return Err("pesan kosong".into()); }
+    let wv = app.get_webview(&label_for(&id)).ok_or("layanan WhatsApp belum hidup")?;
+    let enc = |v: &str, n: usize| {
+        serde_json::to_string(&v.chars().take(n).collect::<String>())
+            .unwrap_or_else(|_| "\"\"".into())
+    };
+    let script = format!(
+        "window.__lokanaReplyWaChat && window.__lokanaReplyWaChat({}, {}, {}, {});",
+        enc(&name, 120), enc(&preview, 240), enc(&text, 2000), enc(&nonce, 80)
+    );
     wv.eval(&script).map_err(|e| e.to_string())
 }
 
@@ -4581,6 +4785,12 @@ async fn switch_service(
         return Err("invalid service url".into());
     }
     let label = label_for(&id);
+    // Pindah layanan saat fullscreen: keluar dulu supaya
+    // pane tujuan tidak tampil di bawah video / jendela
+    // tidak nyangkut fullscreen.
+    if state.fullscreen_labels.lock().unwrap().iter().any(|l| l != &label) {
+        exit_fullscreen_now(&app);
+    }
     let window = state
         .main_window
         .lock()
@@ -4767,6 +4977,7 @@ fn evict_down_to(app: &tauri::AppHandle, state: &AppState, target: usize) {
 /// is open, the services stay hidden behind it.
 #[tauri::command]
 fn set_services_visible(app: tauri::AppHandle, state: State<'_, AppState>, visible: bool) {
+    if !visible { exit_fullscreen_now(&app); }
     *state.services_hidden.lock().unwrap() = !visible;
     if !visible {
         *state.services_parked.lock().unwrap() = false;
@@ -4809,6 +5020,7 @@ fn set_services_visible(app: tauri::AppHandle, state: State<'_, AppState>, visib
 /// The lock screen never parks; it hides (set_services_visible).
 #[tauri::command]
 fn set_services_parked(app: tauri::AppHandle, state: State<'_, AppState>, parked: bool) {
+    if parked { exit_fullscreen_now(&app); }
     *state.services_parked.lock().unwrap() = parked;
     if parked {
         if let Some(wv) = app.get_webview(MUSE_LOGIN_LABEL) { let _ = wv.hide(); }
@@ -7548,6 +7760,8 @@ pub fn run() {
             notifications_clear,
             wa_chats_list,
             open_wa_chat,
+            reply_wa_chat,
+            toggle_service_fullscreen,
             lock_status,
             lock_setup,
             lock_verify,
@@ -7564,6 +7778,7 @@ pub fn run() {
             agent::agent_test_telegram_send,
             agent::agent_detect_chat_id,
             agent::agent_send,
+            agent::ai_reply_draft,
             agent::agent_abort,
             agent::agent_history,
             agent::agent_clear_history,

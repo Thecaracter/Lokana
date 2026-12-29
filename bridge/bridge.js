@@ -323,17 +323,16 @@
 
   // Klik chat tepat atas perintah panel. Cari ulang saat klik,
   // gulir daftar virtual bila perlu, dan jangan klik bila
-  // kandidat nama+preview ambigu. Tidak menyentuh composer.
-  window.__lokanaOpenWaChat = function (name, preview) {
+  // kandidat nama+preview ambigu.
+  function waFindRow(name, preview, done) {
     var wantedName = waClean(name, 120).toLowerCase();
     var wantedPreview = waClean(preview, 240).toLowerCase();
     var pane = document.querySelector("#pane-side");
     var scroller = pane && (pane.querySelector('[aria-label="Chat list"]') || pane);
     var originalScroll = scroller ? scroller.scrollTop : 0;
     function candidates() {
-      var occurrence = {};
       var exact = [], byName = [];
-      waRows().forEach(function (row, index) {
+      waRows().forEach(function (row) {
         var chatName = waName(row);
         if (!chatName || chatName.toLowerCase() !== wantedName) return;
         var unread = waUnread(row);
@@ -344,31 +343,24 @@
       });
       return exact.length ? exact : byName;
     }
-    function finish(ok, reason) {
-      if (!ok && scroller) scroller.scrollTop = originalScroll;
-      post({ v: 1, t: "wa-open-result", ok: !!ok, reason: cap(reason || "", 80) });
-    }
-    function clickRow(row) {
-      var target = row.querySelector('[data-testid="cell-frame-container"], [data-testid="cell-frame-title"]') || row;
-      ["pointerdown", "mousedown", "pointerup", "mouseup", "click"].forEach(function (type) {
-        try { target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window })); } catch (e) {}
-      });
-      if (typeof target.click === "function") target.click();
+    function fail(reason) {
+      if (scroller) scroller.scrollTop = originalScroll;
+      done(null, reason);
     }
     var step = 0;
     function search() {
       var found = candidates();
-      if (found.length === 1) { clickRow(found[0]); finish(true, ""); return; }
-      if (found.length > 1) { finish(false, "ambiguous"); return; }
-      if (!scroller || step >= 40) { finish(false, "not-found"); return; }
+      if (found.length === 1) { done(found[0], ""); return; }
+      if (found.length > 1) { fail("ambiguous"); return; }
+      if (!scroller || step >= 40) { fail("not-found"); return; }
       var before = scroller.scrollTop;
       scroller.scrollTop = before + Math.max(240, scroller.clientHeight * 0.8);
       step++;
       setTimeout(function () {
         if (scroller.scrollTop === before && step > 1) {
           var again = candidates();
-          if (again.length === 1) { clickRow(again[0]); finish(true, ""); }
-          else finish(false, again.length > 1 ? "ambiguous" : "not-found");
+          if (again.length === 1) done(again[0], "");
+          else fail(again.length > 1 ? "ambiguous" : "not-found");
           return;
         }
         search();
@@ -376,6 +368,102 @@
     }
     if (scroller) scroller.scrollTop = 0;
     setTimeout(search, 80);
+  }
+  function waClickRow(row) {
+    var target = row.querySelector('[data-testid="cell-frame-container"], [data-testid="cell-frame-title"]') || row;
+    ["pointerdown", "mousedown", "pointerup", "mouseup", "click"].forEach(function (type) {
+      try { target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window })); } catch (e) {}
+    });
+    if (typeof target.click === "function") target.click();
+  }
+  window.__lokanaOpenWaChat = function (name, preview) {
+    waFindRow(name, preview, function (row, reason) {
+      if (row) waClickRow(row);
+      post({ v: 1, t: "wa-open-result", ok: !!row, reason: cap(reason || "", 80) });
+    });
+  };
+
+  // Balas chat dari panel notifikasi (v0.3.20). Hanya jalan
+  // atas perintah eksplisit pengguna sesudah konfirmasi di UI
+  // Lokana; tidak ada auto-send. Pengaman berlapis:
+  // 1) chat harus ketemu unik (nama+preview), ambigu = batal;
+  // 2) header chat terbuka harus cocok nama tujuan;
+  // 3) composer yang sudah berisi draft pengguna TIDAK
+  //    ditimpa — batal dengan alasan composer-not-empty;
+  // 4) sesudah klik kirim, terkirim diverifikasi (composer
+  //    kosong kembali / bubble keluar terakhir berisi teks);
+  //    tidak terverifikasi = dilaporkan gagal, bukan sukses.
+  window.__lokanaReplyWaChat = function (name, preview, text, nonce) {
+    var wantedName = waClean(name, 120);
+    var body = String(text == null ? "" : text).slice(0, 2000);
+    function finish(ok, reason) {
+      post({ v: 1, t: "wa-reply-result", nonce: cap(nonce || "", 80), ok: !!ok, reason: cap(reason || "", 80) });
+    }
+    if (!body.trim()) { finish(false, "empty"); return; }
+    waFindRow(name, preview, function (row, reason) {
+      if (!row) { finish(false, reason || "not-found"); return; }
+      waClickRow(row);
+      var tries = 0;
+      function composer() {
+        return document.querySelector(
+          '#main footer [data-testid="conversation-compose-box-input"], ' +
+          '#main footer div[contenteditable="true"][data-tab], ' +
+          '#main footer div[contenteditable="true"]');
+      }
+      function headerName() {
+        var el = document.querySelector(
+          '#main header [data-testid="conversation-info-header-chat-title"], ' +
+          '#main header span[title], #main header [title]');
+        return el ? waClean(el.getAttribute("title") || el.textContent, 120) : "";
+      }
+      function waitOpen() {
+        var box = composer();
+        var head = headerName();
+        if (box && head && head.toLowerCase() === wantedName.toLowerCase()) { fill(box); return; }
+        if (++tries > 40) { finish(false, head ? "wrong-chat" : "not-opened"); return; }
+        setTimeout(waitOpen, 150);
+      }
+      function fill(box) {
+        var existing = waClean(box.innerText || box.textContent, 400);
+        if (existing) { finish(false, "composer-not-empty"); return; }
+        try { box.focus(); } catch (e) {}
+        var inserted = false;
+        try { inserted = document.execCommand("insertText", false, body); } catch (e) {}
+        if (!inserted || waClean(box.innerText || box.textContent, 2100).indexOf(waClean(body, 120)) < 0) {
+          // Lexical menolak insertText di sebagian build:
+          // coba InputEvent beforeinput sebagai jalan kedua.
+          try {
+            box.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType: "insertText", data: body }));
+          } catch (e) {}
+        }
+        setTimeout(function () {
+          var now = waClean(box.innerText || box.textContent, 2100);
+          if (now.indexOf(waClean(body, 120)) < 0) { finish(false, "fill-failed"); return; }
+          var send = document.querySelector(
+            '#main footer [data-testid="send"], #main footer button[aria-label="Kirim"], ' +
+            '#main footer button[aria-label="Send"], #main footer [data-icon="send"]');
+          var btn = send && (send.tagName === "BUTTON" ? send : send.closest("button") || send);
+          if (btn) btn.click();
+          else {
+            ["keydown", "keypress", "keyup"].forEach(function (type) {
+              box.dispatchEvent(new KeyboardEvent(type, { bubbles: true, cancelable: true, key: "Enter", code: "Enter", keyCode: 13, which: 13 }));
+            });
+          }
+          verify(0);
+        }, 250);
+      }
+      function verify(n) {
+        var box = composer();
+        var left = box ? waClean(box.innerText || box.textContent, 2100) : "";
+        var bubbles = document.querySelectorAll('#main [data-testid="msg-container"] .message-out, #main .message-out');
+        var lastOut = bubbles.length ? waClean(bubbles[bubbles.length - 1].innerText || bubbles[bubbles.length - 1].textContent, 2100) : "";
+        if (!left && lastOut.indexOf(waClean(body, 120)) >= 0) { finish(true, ""); return; }
+        if (!left && n >= 6) { finish(true, "composer-cleared"); return; }
+        if (n > 30) { finish(false, "unverified"); return; }
+        setTimeout(function () { verify(n + 1); }, 300);
+      }
+      setTimeout(waitOpen, 350);
+    });
   };
 
   // ------------------------------------------------------------
@@ -400,6 +488,15 @@
   // reach this listener; that gap is known and accepted.
   // ------------------------------------------------------------
   var lastPointerAt = 0;
+  // Esc/F11 dari dalam halaman (v0.3.20): host yang
+  // memutuskan; fullscreen HTML5 tetap urusan Chromium.
+  try {
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "F11" || e.key === "Escape") {
+        post({ v: 1, t: "fs-key", key: e.key });
+      }
+    }, true);
+  } catch (e) {}
   try {
     document.addEventListener("pointerdown", function () {
       var now = Date.now();
