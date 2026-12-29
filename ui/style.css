@@ -2703,3 +2703,97 @@ body.waExcelSplit.drawerOccupied.excelOpen.xlHideSidebar .excelMain{left:calc(va
 
 .tabClose{margin-left:6px;padding:0 4px;border-radius:6px;opacity:.55;font-size:14px;line-height:1}
 .tabClose:hover{opacity:1;background:var(--accent-dim)}
+
+/* v0.3.19-20: aset motif pendukung tiap tema, bukan wallpaper saja.
+   Satu SVG transparan original per tema dipakai ulang di sidebar,
+   header/tab, welcome, lock, drawer, dan Pengaturan. Semua hanya
+   background chrome: tidak mengubah geometri WA/Excel, tidak
+   menangkap klik, tanpa blur/filter/animasi tambahan. */
+:root{--theme-motif:none;--theme-wallpaper:none;--motif-alpha:88%}
+:root[data-theme="obsidian"]{--theme-motif:url("themes/motifs/obsidian.svg");--motif-alpha:88%}
+:root[data-theme="light"]{--theme-motif:url("themes/motifs/light.svg");--motif-alpha:92%}
+:root[data-theme="anime-malam"]{--theme-motif:url("themes/motifs/anime-malam.svg");--theme-wallpaper:url("themes/anime-malam.webp");--motif-alpha:86%}
+:root[data-theme="cyberpunk"]{--theme-motif:url("themes/motifs/cyberpunk.svg");--theme-wallpaper:url("themes/cyberpunk.webp");--motif-alpha:86%}
+:root[data-theme="kawaii"]{--theme-motif:url("themes/motifs/kawaii.svg");--theme-wallpaper:url("themes/kawaii.webp");--motif-alpha:90%}
+:root[data-theme="pastoral"]{--theme-motif:url("themes/motifs/pastoral.svg");--theme-wallpaper:url("themes/pastoral.webp");--motif-alpha:90%}
+:root[data-theme="retro"]{--theme-motif:url("themes/motifs/retro.svg");--theme-wallpaper:url("themes/retro.webp");--motif-alpha:86%}
+:root[data-theme="galaksi"]{--theme-motif:url("themes/motifs/galaksi.svg");--theme-wallpaper:url("themes/galaksi.webp");--motif-alpha:86%}
+:root[data-theme="kopi"]{--theme-motif:url("themes/motifs/kopi.svg");--theme-wallpaper:url("themes/kopi.webp");--motif-alpha:90%}
+:root[data-theme="batik"]{--theme-motif:url("themes/motifs/batik.svg");--theme-wallpaper:url("themes/batik.webp");--motif-alpha:88%}
+:root[data-theme="hutan"]{--theme-motif:url("themes/motifs/hutan.svg");--motif-alpha:90%}
+:root[data-theme="senja"]{--theme-motif:url("themes/motifs/senja.svg");--motif-alpha:90%}
+:root[data-theme="glass"]{--theme-motif:url("themes/motifs/glass.svg");--motif-alpha:88%}
+/* Jepang tetap neko + wallpaper, ditambah fox sebagai aset kedua
+   di welcome/lock agar setara tanpa mengubah identitasnya. */
+:root[data-theme="jepang"]{--theme-motif:url("anime/fox.webp");--theme-wallpaper:url("themes/jepang.webp");--motif-alpha:92%}
+
+#sidebar{background:
+  var(--theme-motif) center bottom 132px/132px auto no-repeat,
+  linear-gradient(180deg,color-mix(in srgb,var(--chrome) 96%,transparent) 0%,color-mix(in srgb,var(--chrome) var(--motif-alpha),transparent) 58%,color-mix(in srgb,var(--chrome) 94%,transparent) 100%),
+  var(--theme-wallpaper) center bottom/cover no-repeat,
+  linear-gradient(180deg,var(--chrome),var(--panel))!important}
+:root[data-theme="jepang"] #sidebar{background:
+  linear-gradient(180deg,rgba(253,236,239,.94),rgba(249,220,228,.82) 58%,rgba(253,236,239,.96)),
+  url("anime/neko.webp") bottom 96px center/104px auto no-repeat,
+  linear-gradient(180deg,#FDECEF 0%,#F9DCE4 70%,#F4C9D4 100%)!important}
+#topbar,#tabStrip{background:
+  linear-gradient(90deg,color-mix(in srgb,var(--chrome) 98%,transparent) 0%,color-mix(in srgb,var(--chrome) 96%,transparent) 62%,color-mix(in srgb,var(--chrome) 92%,transparent) 100%),
+  var(--theme-motif) right -24px center/76px auto no-repeat,
+  var(--theme-wallpaper) right center/520px auto no-repeat,
+  var(--chrome)!important}
+#welcome{background:
+  var(--theme-motif) right -44px bottom -36px/min(30vw,360px) auto no-repeat,
+  radial-gradient(ellipse at center,color-mix(in srgb,var(--bg) 94%,transparent) 0 52%,color-mix(in srgb,var(--bg) 74%,transparent) 100%),
+  var(--theme-wallpaper) center/cover no-repeat,
+  radial-gradient(720px 420px at 50% 0%,var(--accent-dim),transparent 62%),var(--bg)!important}
+#lockScreen{background:
+  var(--theme-motif) right clamp(16px,6vw,96px) bottom clamp(12px,5vh,56px)/min(36vw,440px) auto no-repeat,
+  radial-gradient(ellipse at center,color-mix(in srgb,var(--bg) 70%,transparent),color-mix(in srgb,var(--bg) 88%,transparent)),
+  var(--theme-wallpaper) center/cover no-repeat,
+  radial-gradient(640px 420px at 85% 10%,var(--accent-dim),transparent 62%),var(--bg)!important}
+.drawer,:root[data-theme] #agentPanel{background:
+  var(--theme-motif) right -28px bottom 18px/190px auto no-repeat,
+  linear-gradient(180deg,color-mix(in srgb,var(--panel) 97%,transparent),color-mix(in srgb,var(--panel) 94%,transparent)),
+  var(--theme-wallpaper) center bottom/cover no-repeat,
+  var(--panel)!important}
+#settingsPanel{background:
+  var(--theme-motif) right -24px bottom -18px/210px auto no-repeat,
+  linear-gradient(180deg,color-mix(in srgb,var(--panel) 98%,transparent),color-mix(in srgb,var(--panel) 96%,transparent)),
+  var(--theme-wallpaper) center/cover no-repeat,
+  var(--panel)!important}
+.settingsNav{background:
+  var(--theme-motif) center bottom 6px/132px auto no-repeat,
+  linear-gradient(180deg,color-mix(in srgb,var(--chrome) 96%,transparent),color-mix(in srgb,var(--chrome) 92%,transparent)),
+  var(--theme-wallpaper) center bottom/cover no-repeat!important;border-radius:12px}
+.themeSwatch{position:relative;overflow:hidden}
+.themeSwatch.obsidian{background:url("themes/motifs/obsidian.svg") right -8px center/58px auto no-repeat,linear-gradient(135deg,#0E1A2B,#16324F)}
+.themeSwatch.light{background:url("themes/motifs/light.svg") right -8px center/58px auto no-repeat,linear-gradient(135deg,#FFF8EE,#F1E2CC)}
+.themeSwatch.auto{background:url("themes/motifs/light.svg") left -8px center/52px auto no-repeat,url("themes/motifs/obsidian.svg") right -8px center/52px auto no-repeat,linear-gradient(90deg,#FFF8EE 50%,#0E1A2B 50%)}
+.themeSwatch.jepang{background:url("anime/neko.webp") right 2px bottom/42px auto no-repeat,url("themes/jepang.webp") center/cover no-repeat}
+.themeSwatch.anime-malam{background:url("themes/motifs/anime-malam.svg") right -8px center/58px auto no-repeat,url("themes/anime-malam.webp") center/cover no-repeat}
+.themeSwatch.cyberpunk{background:url("themes/motifs/cyberpunk.svg") right -8px center/58px auto no-repeat,url("themes/cyberpunk.webp") center/cover no-repeat}
+.themeSwatch.kawaii{background:url("themes/motifs/kawaii.svg") right -8px center/58px auto no-repeat,url("themes/kawaii.webp") center/cover no-repeat}
+.themeSwatch.pastoral{background:url("themes/motifs/pastoral.svg") right -8px center/58px auto no-repeat,url("themes/pastoral.webp") center/cover no-repeat}
+.themeSwatch.retro{background:url("themes/motifs/retro.svg") right -8px center/58px auto no-repeat,url("themes/retro.webp") center/cover no-repeat}
+.themeSwatch.galaksi{background:url("themes/motifs/galaksi.svg") right -8px center/58px auto no-repeat,url("themes/galaksi.webp") center/cover no-repeat}
+.themeSwatch.kopi{background:url("themes/motifs/kopi.svg") right -8px center/58px auto no-repeat,url("themes/kopi.webp") center/cover no-repeat}
+.themeSwatch.batik{background:url("themes/motifs/batik.svg") right -8px center/58px auto no-repeat,url("themes/batik.webp") center/cover no-repeat}
+.themeSwatch.hutan{background:url("themes/motifs/hutan.svg") right -8px center/58px auto no-repeat,linear-gradient(135deg,#10241A,#265233)}
+.themeSwatch.senja{background:url("themes/motifs/senja.svg") right -8px center/58px auto no-repeat,linear-gradient(135deg,#2A1A20,#C46A35)}
+.themeSwatch.glass{background:url("themes/motifs/glass.svg") right -8px center/58px auto no-repeat,linear-gradient(135deg,#3a3f4a,#14161c)}
+/* Fade daftar layanan menyatu dengan motif, bukan pita polos. */
+#svcFadeTop{background:linear-gradient(color-mix(in srgb,var(--chrome) 94%,transparent),transparent)!important}
+#svcFadeBottom{background:linear-gradient(transparent,color-mix(in srgb,var(--chrome) 94%,transparent))!important}
+@media (max-width:900px){
+  #welcome{background:
+    var(--theme-motif) right -36px bottom -24px/240px auto no-repeat,
+    radial-gradient(ellipse at center,color-mix(in srgb,var(--bg) 96%,transparent) 0 58%,color-mix(in srgb,var(--bg) 84%,transparent) 100%),
+    var(--theme-wallpaper) center/cover no-repeat,var(--bg)!important}
+}
+
+/* Motif tema menggantikan outline kawung generik yang terpotong di pojok. */
+.kawungAccent{display:none!important}
+
+/* Glass harus beda dari obsidian: palet biru-kaca terang, bukan navy sama. */
+:root[data-theme="glass"]{color-scheme:dark;--bg:#211A16;--chrome:#33261D;--panel:#403126;--raised:#503D2E;--hover:#604A38;--pressed:#403126;--border:rgba(255,232,204,.16);--border-strong:rgba(255,232,204,.30);--text:#FFF7EA;--text-2:#F3E2CC;--muted:#D8BEA3;--faint:#D8BEA3;--accent:#E8A06E;--accent-hover:#F2BE93;--accent-press:#C46A35;--accent-dim:rgba(232,160,110,.20);--accent-text:#F2BE93;--on-accent:#2B1A12;--warm-bg:#211A16;--warm-glass:#33261D;--warm-ink:#FFF7EA;--warm-mut:#D8BEA3;--warm-acc:#F2BE93}
+.mgSetItem:has(#batikSel){display:none!important}

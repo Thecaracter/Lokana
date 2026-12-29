@@ -117,9 +117,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.19-19");
-assert.equal(tauriConf.version, "0.3.19-19");
-assert.ok(cargoToml.includes('version = "0.3.19-19"'));
+assert.equal(pkg.version, "0.3.19-20");
+assert.equal(tauriConf.version, "0.3.19-20");
+assert.ok(cargoToml.includes('version = "0.3.19-20"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -2209,7 +2209,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // fail-fast dialog modal. Tanpa bump versi.
 {
   const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkg.version, "0.3.19-19", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkg.version, "0.3.19-20", "penomoran kecil, tengah tetap 3");
   // 1 Stage marker LOKANA_COM_STAGE + label operasi di
   // Detail teknis timeout, stderr tail tidak dibuang.
   assert.ok(wsRs.includes('"LOKANA_COM_STAGE"')
@@ -2318,7 +2318,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // Tanpa bump versi.
 {
   const pkgJ = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkgJ.version, "0.3.19-19", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkgJ.version, "0.3.19-20", "penomoran kecil, tengah tetap 3");
   // 1 Judul: subjek Excel eksplisit, bukan "Belum muncul" saja.
   assert.ok(html.includes("<strong>Excel belum muncul di dalam Lokana.</strong>"),
     "judul banner Excel belum muncul");
@@ -2735,8 +2735,8 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && glueS.includes("let base_lx = if rect.hide_sidebar { 0.0 } else { SIDEBAR_W };"),
     "embed glue Excel lx 0/208, ribbon utuh di bawah tab bar");
   // Versi tidak berubah (tugas tanpa rilis/bump).
-  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.19-19"'),
-    "versi 0.3.19-19");
+  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.19-20"'),
+    "versi 0.3.19-20");
   console.log("sidebar sembunyi total tests OK");
 }
 
@@ -3129,4 +3129,27 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     assert.equal(exact.updateAssetSha256, "a".repeat(64), "M1: digest persis dipakai");
     console.log("v0.3.19-19 M1 update asset tests OK");
   }
+}
+
+// v0.3.19-20: tiap tema punya aset motif pendukung, bukan wallpaper saja.
+{
+  const motifThemes = ["obsidian","light","anime-malam","cyberpunk","kawaii","pastoral","retro","galaksi","kopi","batik","hutan","senja","glass"];
+  let total = 0;
+  for (const t of motifThemes) {
+    const p = `ui/themes/motifs/${t}.svg`;
+    assert.ok(existsSync(p), `motif ${t} ada`);
+    const svg = readFileSync(p, "utf8");
+    total += Buffer.byteLength(svg);
+    assert.ok(svg.includes("<svg") && svg.includes("viewBox="), `motif ${t} svg valid`);
+    assert.ok((svg.match(/<(path|circle|ellipse|rect|polygon|polyline|line)\b/g) || []).length >= 25, `motif ${t} berlapis, bukan bentuk asal`);
+    assert.ok(css.includes(`--theme-motif:url("themes/motifs/${t}.svg")`), `motif ${t} terdaftar`);
+    assert.ok(css.includes(`.themeSwatch.${t}`), `preview motif ${t}`);
+  }
+  assert.ok(total < 260_000, `motif ringan total ${total} byte`);
+  for (const sel of ["#sidebar{background:", "#topbar,#tabStrip{background:", "#welcome{background:", "#lockScreen{background:", ".drawer,:root[data-theme] #agentPanel{background:", "#settingsPanel{background:", ".settingsNav{background:"])
+    assert.ok(css.includes(sel), `motif menyatu di ${sel}`);
+  const block = css.slice(css.indexOf("v0.3.19-20: aset motif"));
+  assert.ok(!/backdrop-filter|will-change|background-attachment:fixed/.test(block), "motif tanpa repaint mahal");
+  assert.ok(!/\.excelMain\{[^}]*theme-motif|body::before\{[^}]*theme-motif/.test(block), "motif tidak masuk pane WA/Excel");
+  console.log("v0.3.19-20 theme motif assets tests OK");
 }
