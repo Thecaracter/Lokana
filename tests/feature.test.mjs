@@ -3362,3 +3362,9 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.equal(paneW(1536, 208, 380) + 380 + 208, 1536, "tidak ada celah kosong kanan");
   console.log("v0.3.23-2 Excel geometry self-heal tests OK");
 }
+
+{
+  assert.ok(css.includes(".excelMain.xlEmbedded .xlExcelHost{pointer-events:none}"), "host tidak menelan klik sheet tab");
+  assert.ok(js.includes('el("excelPanel")?.addEventListener("pointerdown"'), "klik Excel memaksa refit/glue");
+  console.log("v0.3.23-2 sheet tab click tests OK");
+}

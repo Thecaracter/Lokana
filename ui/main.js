@@ -11637,6 +11637,15 @@ el("xlMuseAnalyzeBtn")?.addEventListener("click", async () => {
   aiBridgeDraft("Analisis file Excel yang sedang terbuka dan beri ringkasan.");
 });
 onResizeCoalesced("excel", () => xlEmbedSync(false));
+// v0.3.23-2: klik area Excel (sheet tab/ribbon/sel) memaksa
+// refit + glue ulang supaya Excel di depan dan menerima klik,
+// bukan tertutup overlay geometri lama.
+el("excelPanel")?.addEventListener("pointerdown", (e) => {
+  if (!excelMainOpen || !window.__xlEmbedded) return;
+  if (e.target.closest("button,input,select,textarea,a")) return;
+  xlEmbedLastSent = null;
+  xlEmbedSync(false);
+});
 // v0.3.23-2 watchdog invariant geometri (ringan, 2 dtk, hanya
 // cek flag; invoke hanya bila keadaan tidak konsisten):
 // strip dicadangkan <=> panel kanan benar-benar tampil atau
