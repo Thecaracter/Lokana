@@ -7044,7 +7044,8 @@ async function checkUpdate(manual) {
   // signature-verified, in-app download/install/restart.
   // GitHub API below only enriches size/notes/fallback.
   let rustInfo = null;
-  try { rustInfo = await invoke("update_check"); } catch (e) { rustInfo = null; }
+  let rustError = "";
+  try { rustInfo = await invoke("update_check"); } catch (e) { rustInfo = null; rustError = String(e || ""); }
   if (seq !== updateCheckSeq) return;
   // GitHub API hanya pengaya (ukuran/catatan/fallback legacy).
   // Dulu kegagalannya (rate-limit/offline) membatalkan seluruh
@@ -7117,6 +7118,18 @@ async function checkUpdate(manual) {
       // dibersihkan, tidak diwarisi versi baru.
       installerPath = ""; installerVerified = false; updatePhase = "idle";
     }
+    // Rilis yang asset-nya belum lengkap (latest.json/setup
+    // belum terunggah) belum boleh menyalakan titik merah
+    // atau tombol unduh: itu sumber "0% macet" dan
+    // "belum ada update yang dicek".
+    const assetsReady = !!rustLatest || !!asset;
+    if (!assetsReady) {
+      pendingLatest = "";
+      refreshUpdateDot(); refreshUpdateButtons();
+      updateNote("Update v" + latest + " sedang disiapkan di server. Coba cek lagi beberapa menit.");
+      if (manual) openPanel(updatePanel);
+      return;
+    }
     pendingLatest = latest;
     // An installer for this exact version may already sit in the
     // download history (e.g. downloaded in a previous session).
@@ -7164,20 +7177,30 @@ el("updateBrowser").addEventListener("click", () => {
   if (updateReleaseUrl) invoke("open_external", { url: updateReleaseUrl }).catch(() => {});
   closePanels();
 });
+let updateProgressAt = 0;
 el("updateDownload").addEventListener("click", async () => {
+  // Pastikan Rust punya pending update yang sama: cek ulang
+  // dulu supaya tidak ada "belum ada update yang dicek"
+  // sesudah progress 0% tampil.
+  if (updatePhase !== "paused") await checkUpdate(false);
+  if (!pendingLatest) { updateNote("Update belum terkonfirmasi. Tekan Cek update lagi."); return; }
   try {
     updatePhase = "downloading";
-    setUpdateProgress({ phase: "downloading", downloaded: 0, total: updateAssetSize, percent: 0, message: "Mengunduh update di latar belakang…" });
+    updateProgressAt = Date.now();
+    setUpdateProgress({ phase: "downloading", downloaded: 0, total: updateAssetSize, percent: 0, message: "Menghubungi server update…" });
     await invoke("update_download");
+    setTimeout(function watchdog() {
+      if (updatePhase !== "downloading") return;
+      if (Date.now() - updateProgressAt > 45000) {
+        updateNote("Unduhan belum bergerak 45 detik. Periksa koneksi/VPN; jeda atau batalkan lalu coba lagi.");
+        return;
+      }
+      setTimeout(watchdog, 15000);
+    }, 15000);
   } catch (e) {
-    // Fallback only if the signed updater path is unavailable:
-    // legacy GitHub setup download, still SHA-256 gated.
-    if (!updateAssetUrl) { updateNote(String(e)); updatePhase = "error"; refreshUpdateButtons(); return; }
-    const a = document.createElement("a");
-    a.href = updateAssetUrl;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+    updatePhase = "error";
+    setUpdateProgress({ phase: "error", downloaded: 0, total: 0, percent: 0, message: String(e) });
+    refreshUpdateButtons();
   }
 });
 el("updatePause").addEventListener("click", async () => {
@@ -7186,7 +7209,7 @@ el("updatePause").addEventListener("click", async () => {
 el("updateCancel").addEventListener("click", async () => {
   try { await invoke("update_cancel", { pause: false }); updatePhase = "idle"; refreshUpdateButtons(); } catch (e) { showToast(String(e)); }
 });
-window.__TAURI__.event.listen("update-progress", (e) => setUpdateProgress(e.payload || {}));
+window.__TAURI__.event.listen("update-progress", (e) => { updateProgressAt = Date.now(); setUpdateProgress(e.payload || {}); });
 el("updateInstall").addEventListener("click", async () => {
   if (updatePhase === "ready") {
     try {

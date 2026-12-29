@@ -144,9 +144,21 @@ pub async fn update_check(app: AppHandle) -> Result<UpdateInfo, String> {
     let updater = app
         .updater_builder()
         .restart_after_install(true)
+        .timeout(std::time::Duration::from_secs(30))
         .build()
-        .map_err(|e| e.to_string())?;
-    match updater.check().await {
+        .map_err(|_| "Pemeriksa update tidak bisa disiapkan. Coba lagi.".to_string())?;
+    // latest.json bisa sesaat tidak tersedia (rilis sedang
+    // disiapkan) atau koneksi putus: coba 3x sebelum gagal.
+    let mut check_result = updater.check().await;
+    for attempt in 1..3 {
+        if check_result.is_ok() { break; }
+        log_line(&app, &format!("check retry {attempt}"));
+        let _ = tauri::async_runtime::spawn_blocking(|| {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }).await;
+        check_result = updater.check().await;
+    }
+    match check_result {
         Ok(Some(update)) => {
             if !arch_matches(update.download_url.path(), arch_token()) {
                 let msg = format!("Update ditolak: installer bukan untuk arsitektur {}.", arch_token());
@@ -186,8 +198,10 @@ pub async fn update_check(app: AppHandle) -> Result<UpdateInfo, String> {
             })
         }
         Err(e) => {
-            let msg = format!("Gagal memeriksa update: {e}");
-            log_line(&app, &msg);
+            // Detail teknis hanya ke log; pengguna membaca
+            // bahasa manusia.
+            log_line(&app, &format!("check failed: {e}"));
+            let msg = "Tidak bisa memeriksa update sekarang. Periksa koneksi internet/VPN, lalu tekan Cek update lagi.".to_string();
             inner().lock().unwrap().last_error = msg.clone();
             Err(msg)
         }
@@ -206,7 +220,7 @@ pub fn update_download(app: AppHandle) -> Result<(), String> {
                 p.bytes = None;
                 p.update.clone()
             }
-            None => return Err("Belum ada update yang dicek.".into()),
+            None => return Err("Update belum terkonfirmasi. Tekan Cek update dulu, lalu coba lagi.".into()),
         };
         g.downloading = true;
         g.paused = false;
@@ -271,10 +285,11 @@ pub fn update_download(app: AppHandle) -> Result<(), String> {
                     }
                 }
                 let paused = inner().lock().unwrap().paused;
+                if !paused { log_line(&app2, &format!("download failed: {e}")); }
                 let msg = if paused {
                     "Unduhan dijeda. Lanjutkan untuk mengunduh ulang dari awal.".to_string()
                 } else {
-                    format!("Unduhan update gagal: {e}. Versi lama tetap dipakai.")
+                    "Unduhan update gagal. Periksa koneksi lalu coba lagi; versi lama tetap dipakai.".to_string()
                 };
                 log_line(&app2, &msg);
                 let mut g = inner().lock().unwrap();
