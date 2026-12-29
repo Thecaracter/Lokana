@@ -1707,7 +1707,7 @@ async function syncDrawerStrip() {
 function inboxBecameVisible() {
   if (!drawerVisible()) return;
   if (drawerState !== "inbox" && drawerState !== "inboxPinned") return;
-  inboxUnreadSnapshot = new Set(inboxItems.filter(x => x.at_ms > inboxSeenAt));
+  inboxUnreadSnapshot = new Set(inboxAllItems().filter(x => x.at_ms > inboxSeenAt).map(inboxKey));
   renderInbox();
   { const all = inboxAllItems(); if (all.length) inboxSeenAt = Math.max(inboxSeenAt, all[0].at_ms); }
   saveInboxSeenAt();
@@ -1782,7 +1782,7 @@ async function applyInboxPinnedPref() {
   if (!drawerBootReady) { paintDrawer(); return; }
   if (inboxPinnedPref) {
     if (drawerState === "closed" || drawerState === "inbox" || drawerState === "downloads") {
-      inboxUnreadSnapshot = new Set(inboxItems.filter(x => x.at_ms > inboxSeenAt));
+      inboxUnreadSnapshot = new Set(inboxAllItems().filter(x => x.at_ms > inboxSeenAt).map(inboxKey));
       renderInbox();
       await showDrawer("inboxPinned", { noAnim: true });
       if (drawerVisible() && inboxItems.length) {
@@ -5209,6 +5209,9 @@ try { unreadSummary = JSON.parse(localStorage.getItem("lokana.unreadSummary") ||
 function saveUnreadSummary() {
   localStorage.setItem("lokana.unreadSummary", JSON.stringify(unreadSummary));
 }
+function inboxKey(n) {
+  return [n.service_id || "", n.at_ms || 0, n.title || "", n.body || "", n.summary ? "summary" : (n.tag || "")].join("|");
+}
 function inboxAllItems() {
   const summaries = Object.entries(unreadSummary)
     .filter(([, v]) => v && v.count > 0)
@@ -5313,7 +5316,7 @@ function renderInbox() {
       list.appendChild(h);
     }
     const s = svcById(n.service_id);
-    const unread = inboxUnreadSnapshot.has(n);
+    const unread = inboxUnreadSnapshot.has(inboxKey(n));
     const row = document.createElement("div");
     row.className = "inboxRow" + (unread ? " unread" : "");
     const ic = document.createElement("span");
@@ -5395,7 +5398,7 @@ async function openInbox() {
   // session and only lose them on the NEXT open (v0.11.1,
   // research decision D3). Entries arriving while the drawer
   // is open are never in the snapshot, so they get no dot.
-  inboxUnreadSnapshot = new Set(inboxAllItems().filter(x => x.at_ms > inboxSeenAt));
+  inboxUnreadSnapshot = new Set(inboxAllItems().filter(x => x.at_ms > inboxSeenAt).map(inboxKey));
   renderInbox();
   await showDrawer(inboxPinnedPref ? "inboxPinned" : "inbox", { focus: true });
   // Opening the drawer reads everything in it: the watermark
@@ -5473,6 +5476,8 @@ el("inboxClear").addEventListener("click", () => {
     onOk: async () => {
       await invoke("notifications_clear").catch(() => {});
       inboxItems = [];
+      unreadSummary = {};
+      saveUnreadSummary();
       renderInboxBadge(false);
       await openInbox();
     },
