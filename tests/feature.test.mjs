@@ -3309,3 +3309,19 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(bridge.includes('"fs-key"'), "Esc/F11 dari halaman diteruskan ke host");
   console.log("v0.3.23 reply + fullscreen tests OK");
 }
+
+// v0.3.22/23 updater jujur + jembatan AI aman.
+{
+  const updater = readFileSync(new URL("../src-tauri/src/updater.rs", import.meta.url), "utf8");
+  const agent = readFileSync(new URL("../src-tauri/src/agent.rs", import.meta.url), "utf8");
+  assert.ok(updater.includes("check retry") && updater.includes("from_secs(30)"), "cek update retry + timeout");
+  assert.ok(updater.includes("Tidak bisa memeriksa update sekarang"), "error update bahasa manusia");
+  assert.ok(!updater.includes('format!("Gagal memeriksa update: {e}")'), "detail teknis tidak ke pengguna");
+  assert.ok(js.includes("assetsReady") && js.includes("sedang disiapkan di server"), "rilis belum lengkap tidak menyalakan unduh");
+  assert.ok(js.includes("Menghubungi server update") && js.includes("45000"), "progress jujur + watchdog macet");
+  assert.ok(agent.includes("disamarkan") && agent.includes("input[type=password]"), "password/OTP tidak dibaca AI");
+  assert.ok(js.includes("dimatikan untuk AI (policy deny)"), "policy deny per layanan untuk AI");
+  assert.ok(html.includes('id="aiSumServiceBtn"') && html.includes('id="aiSumChatsBtn"'), "chip ringkas layanan/chat");
+  assert.ok(html.includes("bukan AI cloud yang mengendalikan PC diam-diam"), "batas jembatan AI dijelaskan");
+  console.log("v0.3.23 updater + AI bridge tests OK");
+}
