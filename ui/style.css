@@ -2896,7 +2896,7 @@ label{line-height:1.4}
 #inboxSearch{width:100%;box-sizing:border-box;background:var(--raised);border:1px solid var(--border-strong);border-radius:10px;color:var(--text);font:inherit;font-size:13px;padding:8px 11px}
 #inboxSearch::placeholder{color:var(--faint)}
 .inboxActions{display:flex;gap:6px;margin-top:8px}
-.inboxReplyBtn{background:var(--accent-dim);color:var(--accent);border-color:transparent}
+.inboxReplyBtn{background:var(--accent);color:var(--on-accent);border-color:transparent}
 .inboxReplyBox{margin-top:8px;display:flex;flex-direction:column;gap:7px}
 .inboxReplyText{width:100%;box-sizing:border-box;resize:vertical;min-height:58px;background:var(--panel);border:1px solid var(--border-strong);border-radius:10px;color:var(--text);font:inherit;font-size:13px;line-height:1.45;padding:8px 10px}
 .inboxReplyText::placeholder{color:var(--faint)}
@@ -2913,3 +2913,5 @@ label{line-height:1.4}
 .inboxReplyBtns{flex-wrap:wrap}
 .inboxReplyBtns button{white-space:nowrap}
 .inboxChip{max-width:100%}
+
+.inboxReplyTo{font-size:11.5px;font-weight:700;color:var(--text-2)}

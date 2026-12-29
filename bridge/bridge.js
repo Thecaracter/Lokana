@@ -492,6 +492,9 @@
   // memutuskan; fullscreen HTML5 tetap urusan Chromium.
   try {
     document.addEventListener("keydown", function (e) {
+      var t = e.target;
+      var typing = t && (t.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(t.tagName || ""));
+      if (typing) return;
       if (e.key === "F11" || e.key === "Escape") {
         post({ v: 1, t: "fs-key", key: e.key });
       }

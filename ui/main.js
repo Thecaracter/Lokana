@@ -5512,6 +5512,10 @@ function renderInbox() {
           const box = document.createElement("div");
           box.className = "inboxReplyBox";
           box.addEventListener("click", (ev) => ev.stopPropagation());
+          const to = document.createElement("div");
+          to.className = "inboxReplyTo";
+          to.textContent = "Membalas via " + s.name + " ke " + n.title;
+          box.appendChild(to);
           const ta = document.createElement("textarea");
           ta.className = "inboxReplyText";
           ta.rows = 3;
@@ -5529,8 +5533,10 @@ function renderInbox() {
             chip.textContent = tpl;
             chip.title = "Isi draft (tidak langsung terkirim)";
             chip.addEventListener("click", () => {
-              ta.value = tpl;
-              replyDrafts.set(key, tpl);
+              // Template tidak menimpa draft Pak: ditambahkan
+              // di akhir bila draft sudah berisi.
+              ta.value = ta.value.trim() ? ta.value.replace(/\s+$/, "") + " " + tpl : tpl;
+              replyDrafts.set(key, ta.value);
               ta.focus();
             });
             chips.appendChild(chip);
@@ -5834,7 +5840,9 @@ window.__TAURI__.event.listen("service-fullscreen", async (e) => {
   }
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "F11") {
+  const t = e.target;
+  const typing = t && (t.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(t.tagName || ""));
+  if (e.key === "F11" && !typing && !excelMainOpen) {
     e.preventDefault();
     invoke("toggle_service_fullscreen").catch(() => {});
   }
