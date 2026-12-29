@@ -458,7 +458,6 @@
         var bubbles = document.querySelectorAll('#main [data-testid="msg-container"] .message-out, #main .message-out');
         var lastOut = bubbles.length ? waClean(bubbles[bubbles.length - 1].innerText || bubbles[bubbles.length - 1].textContent, 2100) : "";
         if (!left && lastOut.indexOf(waClean(body, 120)) >= 0) { finish(true, ""); return; }
-        if (!left && n >= 6) { finish(true, "composer-cleared"); return; }
         if (n > 30) { finish(false, "unverified"); return; }
         setTimeout(function () { verify(n + 1); }, 300);
       }

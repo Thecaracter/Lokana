@@ -3711,6 +3711,9 @@ pub async fn ai_reply_draft(
     preview: String,
     current_draft: String,
 ) -> Result<String, String> {
+    if *state.app_locked.lock().unwrap() {
+        return Err("Aplikasi terkunci.".into());
+    }
     let (api_base, api_key, model) = {
         let ag = state.agent.lock().unwrap();
         (
