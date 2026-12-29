@@ -1654,7 +1654,21 @@ function drawerVisible() {
   // this; geometry asks drawerStripOccupied().
   return drawerStripOccupied() && !drawerHiddenByModal;
 }
+// v0.3.23-2 self-heal geometri: suspensi modal tidak boleh
+// hidup lebih lama dari modalnya. Screenshot PC pengguna: strip
+// kanan dicadangkan (Excel menyusut, area gelap kosong) tapi
+// panel AI tidak tampil — flag suspensi nyangkut sesudah modal
+// tutup adalah jalur yang menghasilkan persis keadaan itu.
+// Bila tidak ada modal nyata terbuka, suspensi dibersihkan.
+function healDrawerSuspension() {
+  if (drawerHiddenByModal && !modalOpen && allPanels.every(p => p.hidden)) {
+    drawerHiddenByModal = false;
+    return true;
+  }
+  return false;
+}
 function paintDrawer() {
+  healDrawerSuspension();
   const vis = drawerVisible();
   const showInbox = vis && (drawerState === "inbox" || drawerState === "inboxPinned");
   const showDl = vis && (drawerState === "downloads" || drawerState === "downloadsOverPin");
@@ -9137,6 +9151,13 @@ function paintMuseLoginBtn() {
 }
 function museLoginRect() {
   const r = el("museLoginBody").getBoundingClientRect();
+  // v0.3.23-2: body belum ter-layout (h kecil) membuat webview
+  // Muse melayang sempit di bawah panel. Jatuh ke rect panel
+  // kanan di bawah header-nya.
+  if (r.height < 200 || r.width < 200) {
+    const p = agentPanel.getBoundingClientRect();
+    return { x: p.left, y: p.top + 120, w: p.width, h: Math.max(200, p.height - 120) };
+  }
   return { x: r.left, y: r.top, w: r.width, h: r.height };
 }
 let museLoginShowBusy = false;
@@ -11100,27 +11121,12 @@ function xlEmbedRect() {
   // notifikasi, unduhan), measured at its real left edge (drag
   // width included). Backend recomputes the pane from this strip
   // exactly like the WA service pane; x/y/w/h here are diagnostics.
-  let drawer_w = 0;
-  for (const id of ["agentPanel", "inboxPanel", "dlPanel"]) {
-    const d = el(id);
-    // v0.3.7: offsetWidth, not getBoundingClientRect().left. The
-    // drawerIn/drawerOut slide animations transform the panel
-    // +14px/+10px, so a rect measured mid-animation understated
-    // the strip and Excel landed wider than the pane, overlapping
-    // the panel edge until the next sync. Drawers are right:0, so
-    // the occupied strip is exactly offsetWidth (drag width
-    // included). Iterasi 2: a closing panel still occupies the
-    // strip during its ~110ms exit beat (drawerStripOccupied
-    // keeps it taken until [hidden] lands), so it counts here
-    // too — Excel must not expand under the sliding-out panel.
-    // It frees the strip only when hidden, and syncDrawerStrip
-    // then re-syncs Excel to the full pane.
-    if (d && !d.hidden) {
-      const closing = d.classList.contains("closing");
-      void closing; // closing panel still occupies the strip
-      drawer_w = Math.max(drawer_w, d.offsetWidth || 0);
-    }
-  }
+  // v0.3.23-2: SATU sumber kebenaran strip kanan =
+  // drawerWidthPx() (state drawer), bukan memindai elemen
+  // !hidden. Panel tersuspensi/hidden tidak boleh mencadangkan
+  // ruang kosong; panel terbuka mencadangkan persis lebarnya.
+  healDrawerSuspension();
+  let drawer_w = drawerWidthPx();
   if (drawer_w > 0) w = Math.max(320, window.innerWidth - drawer_w - panel.left);
   return { x: panel.left, y: panel.top + tab_h, w, h, scale: window.devicePixelRatio || 1, vw: window.innerWidth, vh: window.innerHeight,
     drawer_w, pane_left: document.body.classList.contains("waExcelSplit") ? panel.left : 0,
@@ -11631,6 +11637,20 @@ el("xlMuseAnalyzeBtn")?.addEventListener("click", async () => {
   aiBridgeDraft("Analisis file Excel yang sedang terbuka dan beri ringkasan.");
 });
 onResizeCoalesced("excel", () => xlEmbedSync(false));
+// v0.3.23-2 watchdog invariant geometri (ringan, 2 dtk, hanya
+// cek flag; invoke hanya bila keadaan tidak konsisten):
+// strip dicadangkan <=> panel kanan benar-benar tampil atau
+// sedang menutup/modal nyata. Mismatch = paint+sync+refit Excel.
+setInterval(() => {
+  const healed = healDrawerSuspension();
+  const occupied = drawerStripOccupied();
+  const anyPanelShown = !agentPanel.hidden || !inboxPanel.hidden || !dlPanel.hidden;
+  const mismatch = healed || occupied !== drawerStripSent ||
+    (occupied && !drawerClosing && !drawerHiddenByModal && !anyPanelShown) ||
+    (!occupied && anyPanelShown && !drawerClosing);
+  if (mismatch) { paintDrawer(); syncDrawerStrip(); }
+  else if (excelMainOpen) xlEmbedSync(false);
+}, 2000);
 if (window.ResizeObserver) {
   new ResizeObserver(() => xlEmbedSync(false)).observe(el("xlExcelHost"));
 }

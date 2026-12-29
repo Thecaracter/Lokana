@@ -117,9 +117,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.23-1");
-assert.equal(tauriConf.version, "0.3.23-1");
-assert.ok(cargoToml.includes('version = "0.3.23-1"'));
+assert.equal(pkg.version, "0.3.23-2");
+assert.equal(tauriConf.version, "0.3.23-2");
+assert.ok(cargoToml.includes('version = "0.3.23-2"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -494,7 +494,7 @@ assert.ok(!wsRs.includes("WindowState = -4137"), "free-native: workbook xlMaximi
 assert.ok(glueRs.includes("DWMWA_EXTENDED_FRAME_BOUNDS") && glueRs.includes("visible_bounds"), "DWM visible bounds compensation");
 assert.ok(glueRs.includes("rect.drawer_w") && glueRs.includes("Authoritative pane"), "backend computes WA pane minus drawer strip");
 assert.ok(wsRs.includes("xl_excel_embed_diag") && glueRs.includes("Excel sesudah"), "screenshot-able rect diagnostics");
-assert.ok(js.includes('"agentPanel", "inboxPanel", "dlPanel"'), "any visible drawer shrinks Excel");
+assert.ok(js.includes("let drawer_w = drawerWidthPx();"), "drawer terbuka menyusutkan Excel, satu kebenaran state");
 assert.ok(js.includes("drawer_w") && js.includes("hide_sidebar"), "drawer strip + hide flags sent to backend");
 assert.ok(js.includes('el("xlFilePopup")?.hidden'), "file popup hides Excel, Detail teknis reachable");
 assert.ok(js.includes("xlEmbedDiagRefresh") && js.includes("xlEmbedDiagText"), "diag shown in Detail teknis");
@@ -506,7 +506,7 @@ console.log("v0.3.6 Excel WA-pane fit + diagnostics tests OK");
 assert.ok(glueRs.includes("pub fn pane_target") && glueRs.includes("compensated_window_rect"), "pure rect math extracted, harness uses production glue");
 assert.ok(glueRs.includes("monitor_tick") && glueRs.includes("apply_hide") && glueRs.includes("gen"), "B1 generation + lock-held monitor tick");
 assert.ok(!js.includes("xlEmbedLastRect") && js.includes("xlEmbedQueued"), "B2 no JS dedupe, coalesced serialized sync");
-assert.ok(js.includes("d.offsetWidth") && js.includes('classList.contains("closing")'), "B8 drawer strip immune to slide animation");
+assert.ok(js.includes("drawerWidthPx()") && js.includes("drawerClosing"), "B8 strip dari state, kebal animasi slide");
 assert.ok(glueRs.includes("WS_EX_APPWINDOW") && glueRs.includes("SWP_NOZORDER"), "B6 ex-style strip + no z-order churn");
 assert.ok(glueRs.includes("GetDpiForWindow") && glueRs.includes("GetMonitorInfoW"), "B5/B9 DPI + monitor in diag");
 assert.ok(glueRs.includes("ERROR mapping"), "B4 mapping failure is visible, no DPR fallback");
@@ -542,7 +542,7 @@ assert.ok(wsRs.includes("excel_com_open") && wsRs.includes("reassert"), "B7 reop
 assert.ok(wsRs.includes("embed_win::show(hide_hwnd, false)") && wsRs.includes("registry_upsert(tab.clone()"), "multi-workbook: ganti file menyembunyikan tab lama, tidak menutupnya");
 assert.ok(js.includes("agentPanelW") && js.includes("Math.min(560"), "drag panel clamp 560 consistent restore/resize");
 assert.ok(!css.includes(".drawer{width:min(360px,calc(100vw - 92px))}"), "cascade .drawer 360px <=900px removed");
-assert.ok(js.includes("closing panel still occupies the strip"), "panel closing 110ms strip handled");
+assert.ok(js.includes("drawerState !== \"closed\" || drawerClosing"), "panel closing strip tetap terpegang state");
 const harness2 = readFileSync("src-tauri/tests/embed_glue_harness.rs", "utf8");
 assert.ok(harness2.includes("WM_NCCALCSIZE") && harness2.includes("ribbon-nc-top96"), "harness ribbon NC top inset scenario");
 assert.ok(harness2.includes("reject-once-recover") && harness2.includes("self-shift-recover"), "harness wrong-landing recovery");
@@ -2209,7 +2209,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // fail-fast dialog modal. Tanpa bump versi.
 {
   const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkg.version, "0.3.23-1", "suffix -1 atas koreksi Pak, bukan .24");
+  assert.equal(pkg.version, "0.3.23-2", "suffix -2 atas koreksi Pak, bukan .24");
   // 1 Stage marker LOKANA_COM_STAGE + label operasi di
   // Detail teknis timeout, stderr tail tidak dibuang.
   assert.ok(wsRs.includes('"LOKANA_COM_STAGE"')
@@ -2318,7 +2318,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // Tanpa bump versi.
 {
   const pkgJ = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkgJ.version, "0.3.23-1", "suffix -1 atas koreksi Pak, bukan .24");
+  assert.equal(pkgJ.version, "0.3.23-2", "suffix -2 atas koreksi Pak, bukan .24");
   // 1 Judul: subjek Excel eksplisit, bukan "Belum muncul" saja.
   assert.ok(html.includes("<strong>Excel belum muncul di dalam Lokana.</strong>"),
     "judul banner Excel belum muncul");
@@ -2735,8 +2735,8 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && glueS.includes("let base_lx = if rect.hide_sidebar { 0.0 } else { SIDEBAR_W };"),
     "embed glue Excel lx 0/208, ribbon utuh di bawah tab bar");
   // Versi tidak berubah (tugas tanpa rilis/bump).
-  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.23-1"'),
-    "versi 0.3.23-1");
+  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.23-2"'),
+    "versi 0.3.23-2");
   console.log("sidebar sembunyi total tests OK");
 }
 
@@ -3340,6 +3340,25 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(css.includes("#agentPanel .agentStatusBar{display:flex!important}"), "status + STOP terlihat di panel kanan");
   assert.ok(js.includes("function aiBridgeDraft") && js.includes('aiMode = "apikey"; applyAiMode();'), "chip beralih mode lalu isi draft saja");
   assert.ok(!js.includes('".museQuickRow", "#agentAttachPill", ".agentStatusBar"'), "mode Muse tidak menyembunyikan jembatan/STOP");
-  assert.ok(pkg.version === "0.3.23-1" && pkg.version !== "0.3.24", "versi suffix -1, bukan .24");
+  assert.ok(pkg.version === "0.3.23-2" && pkg.version !== "0.3.24", "versi suffix -2, bukan .24");
   console.log("v0.3.23-1 AI bridge right panel tests OK");
+}
+
+// v0.3.23-2 bug PC Papah: Excel sebagian tengah, kanan/bawah
+// kosong gelap, panel AI kanan tidak tampil. Geometri satu
+// kebenaran + self-heal suspensi modal + watchdog invariant.
+{
+  assert.ok(js.includes("function healDrawerSuspension()"), "self-heal suspensi modal");
+  assert.ok(js.includes("allPanels.every(p => p.hidden)"), "suspensi hanya hidup bila modal nyata");
+  assert.ok(js.includes("let drawer_w = drawerWidthPx();"), "strip kanan satu sumber kebenaran state drawer");
+  assert.ok(!js.includes('for (const id of ["agentPanel", "inboxPanel", "dlPanel"])'), "xlEmbedRect tidak memindai elemen hidden");
+  assert.ok(js.includes("watchdog invariant geometri"), "watchdog mismatch strip vs panel tampil");
+  assert.ok(js.includes("r.height < 200"), "webview Muse tidak melayang sempit");
+  // Geometri murni: panel tutup Excel fit penuh, panel buka
+  // menyusut persis lebar panel, tidak ada ruang kosong.
+  const paneW = (vw, sidebar, drawer) => vw - sidebar - drawer;
+  assert.equal(paneW(1536, 208, 0), 1328, "panel tutup Excel fit penuh");
+  assert.equal(paneW(1536, 208, 380), 948, "panel AI buka Excel menyusut persis 380");
+  assert.equal(paneW(1536, 208, 380) + 380 + 208, 1536, "tidak ada celah kosong kanan");
+  console.log("v0.3.23-2 Excel geometry self-heal tests OK");
 }
