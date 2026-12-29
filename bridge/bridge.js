@@ -152,9 +152,14 @@
   function pollSwNotifs() {
     try {
       if (!navigator.serviceWorker || !window.Notification || Notification.permission !== "granted") return;
-      navigator.serviceWorker.getRegistration().then(function (reg) {
-        if (!reg || !reg.getNotifications) return;
-        return reg.getNotifications().then(function (list) {
+      var regsPromise = navigator.serviceWorker.getRegistrations
+        ? navigator.serviceWorker.getRegistrations()
+        : navigator.serviceWorker.getRegistration().then(function (r) { return r ? [r] : []; });
+      regsPromise.then(function (regs) {
+        return Promise.all((regs || []).map(function (reg) {
+          return reg && reg.getNotifications ? reg.getNotifications() : [];
+        })).then(function (lists) {
+          var list = [].concat.apply([], lists);
           (list || []).forEach(function (n) {
             var key = (n.tag || "") + "\n" + (n.title || "") + "\n" + (n.body || "") + "\n" + (n.timestamp || 0);
             if (seenSwNotifs[key]) return;
@@ -166,7 +171,7 @@
     } catch (e) {}
   }
   setInterval(pollSwNotifs, 10000);
-  setTimeout(pollSwNotifs, 3000);
+  setTimeout(pollSwNotifs, 1000);
 
   // ------------------------------------------------------------
   // Outside-click signal for the notification drawer

@@ -1709,7 +1709,7 @@ function inboxBecameVisible() {
   if (drawerState !== "inbox" && drawerState !== "inboxPinned") return;
   inboxUnreadSnapshot = new Set(inboxItems.filter(x => x.at_ms > inboxSeenAt));
   renderInbox();
-  if (inboxItems.length) inboxSeenAt = Math.max(inboxSeenAt, inboxItems[0].at_ms);
+  { const all = inboxAllItems(); if (all.length) inboxSeenAt = Math.max(inboxSeenAt, all[0].at_ms); }
   saveInboxSeenAt();
   renderInboxBadge(false);
 }
@@ -1786,7 +1786,7 @@ async function applyInboxPinnedPref() {
       renderInbox();
       await showDrawer("inboxPinned", { noAnim: true });
       if (drawerVisible() && inboxItems.length) {
-        inboxSeenAt = Math.max(inboxSeenAt, inboxItems[0].at_ms);
+        { const all = inboxAllItems(); if (all.length) inboxSeenAt = Math.max(inboxSeenAt, all[0].at_ms); }
         saveInboxSeenAt();
         renderInboxBadge(false);
       }
@@ -5200,6 +5200,27 @@ el("dlClearDone").addEventListener("click", () => {
 // watermark moves (inboxUnreadSnapshot), so the badge can
 // clear immediately while the dots stay until the next open.
 let inboxItems = [];
+// Ringkasan unread lama per layanan (v0.3.19-23): badge WA
+// 99+/68 berasal dari judul, sedangkan notifikasi lama bisa
+// tidak pernah ter-record/SW sudah bersih. Satu baris ringkas
+// per akun memastikan panel tidak kosong bohong; tanpa isi chat.
+let unreadSummary = {};
+try { unreadSummary = JSON.parse(localStorage.getItem("lokana.unreadSummary") || "{}") || {}; } catch { unreadSummary = {}; }
+function saveUnreadSummary() {
+  localStorage.setItem("lokana.unreadSummary", JSON.stringify(unreadSummary));
+}
+function inboxAllItems() {
+  const summaries = Object.entries(unreadSummary)
+    .filter(([, v]) => v && v.count > 0)
+    .map(([service_id, v]) => ({
+      service_id,
+      title: v.count + " pesan belum dibaca",
+      body: "Klik untuk membuka akun ini. Ringkasan dari badge, bukan isi chat.",
+      at_ms: v.at_ms || Date.now(),
+      summary: true,
+    }));
+  return [...summaries, ...inboxItems].sort((a, b) => b.at_ms - a.at_ms);
+}
 let inboxSeenAt = parseInt(localStorage.getItem("lokana.notifSeenAt") || "0", 10) || 0;
 let inboxUnreadSnapshot = new Set();
 
@@ -5209,7 +5230,7 @@ function hideInboxMenu() {
 }
 
 function inboxUnreadCount() {
-  return inboxItems.reduce((n, x) => n + (x.at_ms > inboxSeenAt ? 1 : 0), 0);
+  return inboxAllItems().reduce((n, x) => n + (x.at_ms > inboxSeenAt ? 1 : 0), 0);
 }
 function renderInboxBadge(popped) {
   const bd = el("inboxBadge");
@@ -5255,15 +5276,16 @@ function inboxDayLabel(ms) {
 }
 
 function renderInbox() {
+  const allInboxItems = inboxAllItems();
   const inboxSig = renderSig([
-    inboxItems.map(x => [x.at_ms, x.service_id || "", x.title || "", x.body || ""].join("|")).join(";"),
+    allInboxItems.map(x => [x.at_ms, x.service_id || "", x.title || "", x.body || ""].join("|")).join(";"),
     [...inboxUnreadSnapshot].sort().join(","),
     services.map(x => x.id + x.name).join(","),
   ]);
   if (!panelChanged("inbox", inboxSig) && el("inboxList").children.length) return;
   const list = el("inboxList");
   list.innerHTML = "";
-  if (!inboxItems.length) {
+  if (!allInboxItems.length) {
     const wrap = document.createElement("div");
     wrap.className = "inboxEmpty";
     const ic = document.createElement("span");
@@ -5281,7 +5303,7 @@ function renderInbox() {
     return;
   }
   let lastDay = null;
-  for (const n of inboxItems) {
+  for (const n of allInboxItems) {
     const key = inboxDayKey(n.at_ms);
     if (key !== lastDay) {
       lastDay = key;
@@ -5356,13 +5378,24 @@ function renderInbox() {
 }
 
 async function openInbox() {
+  try {
+    const list = await invoke("notifications_list");
+    if (Array.isArray(list)) {
+      const seen = new Set();
+      inboxItems = list.filter(n => {
+        const k = [n.service_id, n.at_ms, n.title, n.body, n.tag || ""].join("|");
+        if (seen.has(k)) return false;
+        seen.add(k); return true;
+      });
+    }
+  } catch { /* mirror lama tetap dipakai */ }
   // Snapshot the unread set BEFORE the watermark moves: the
   // badge clears as soon as the drawer opens (as before), but
   // these entries keep their dot + tint for the whole open
   // session and only lose them on the NEXT open (v0.11.1,
   // research decision D3). Entries arriving while the drawer
   // is open are never in the snapshot, so they get no dot.
-  inboxUnreadSnapshot = new Set(inboxItems.filter(x => x.at_ms > inboxSeenAt));
+  inboxUnreadSnapshot = new Set(inboxAllItems().filter(x => x.at_ms > inboxSeenAt));
   renderInbox();
   await showDrawer(inboxPinnedPref ? "inboxPinned" : "inbox", { focus: true });
   // Opening the drawer reads everything in it: the watermark
@@ -5370,7 +5403,7 @@ async function openInbox() {
   // suspended by a narrow window shows nothing, so it reads
   // nothing either (v0.19.0) — the badge stays honest until
   // the panel is actually on screen.
-  if (drawerVisible() && inboxItems.length) inboxSeenAt = Math.max(inboxSeenAt, inboxItems[0].at_ms);
+  if (drawerVisible() && inboxItems.length) { const all = inboxAllItems(); if (all.length) inboxSeenAt = Math.max(inboxSeenAt, all[0].at_ms); }
   saveInboxSeenAt();
   renderInboxBadge(false);
 }
@@ -5423,7 +5456,7 @@ el("inboxMenuBtn").addEventListener("click", () => {
 // dots in the open drawer — the entries themselves stay.
 el("inboxMarkRead").addEventListener("click", () => {
   hideInboxMenu();
-  if (inboxItems.length) inboxSeenAt = Math.max(inboxSeenAt, inboxItems[0].at_ms);
+  { const all = inboxAllItems(); if (all.length) inboxSeenAt = Math.max(inboxSeenAt, all[0].at_ms); }
   inboxUnreadSnapshot = new Set();
   saveInboxSeenAt();
   renderInboxBadge(false);
@@ -6987,8 +7020,6 @@ function paintVpnStatus(st) {
   el("vpnImportBtn").disabled = vpnBusy || st.connected;
   el("vpnDeleteBtn").disabled = vpnBusy || !st.config_imported || st.connected;
   el("vpnAutoImportBtn").disabled = vpnBusy || st.connected;
-  el("vpnDot").hidden = !(st.connected && vpnVerifiedCode === wantCode);
-  el("vpnBtn").title = st.connected ? "VPN Eropa: " + el("vpnStatus").textContent : "VPN Eropa gratis";
 }
 async function paintVpnPanel() {
   try { paintVpnStatus(await invoke("vpn_status")); } catch { /* Rust lama */ }
@@ -7008,7 +7039,6 @@ async function vpnAction(cmd, okText) {
   }
 }
 el("vpnRefreshBtn").addEventListener("click", paintVpnPanel);
-el("vpnBtn").addEventListener("click", () => openSettings("vpn"));
 el("vpnCountrySel").value = localStorage.getItem("lokana.vpnCountry") || "NL";
 el("vpnCountrySel").addEventListener("change", () => {
   localStorage.setItem("lokana.vpnCountry", el("vpnCountrySel").value);
@@ -7105,6 +7135,18 @@ window.__TAURI__.event.listen("unread-changed", (e) => {
   const [id, count] = e.payload;
   const prev = unread.get(id) || 0;
   if (count > 0) unread.set(id, count); else unread.delete(id);
+  const svcForSummary = svcById(id);
+  if (svcForSummary && hostOf(svcForSummary.url) === "web.whatsapp.com") {
+    if (count > 0) {
+      const old = unreadSummary[id];
+      unreadSummary[id] = { count, at_ms: old && old.count === count ? old.at_ms : Date.now() };
+    } else {
+      delete unreadSummary[id];
+    }
+    saveUnreadSummary();
+    if (!inboxPanel.hidden) renderInbox();
+    renderInboxBadge(false);
+  }
   if (count > prev) popId = id;
   updateBadge(id, count > prev);
   // Fallback WhatsApp: notifikasi SW bisa tidak ter-record,

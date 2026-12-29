@@ -117,9 +117,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.19-22");
-assert.equal(tauriConf.version, "0.3.19-22");
-assert.ok(cargoToml.includes('version = "0.3.19-22"'));
+assert.equal(pkg.version, "0.3.19-23");
+assert.equal(tauriConf.version, "0.3.19-23");
+assert.ok(cargoToml.includes('version = "0.3.19-23"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -2209,7 +2209,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // fail-fast dialog modal. Tanpa bump versi.
 {
   const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkg.version, "0.3.19-22", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkg.version, "0.3.19-23", "penomoran kecil, tengah tetap 3");
   // 1 Stage marker LOKANA_COM_STAGE + label operasi di
   // Detail teknis timeout, stderr tail tidak dibuang.
   assert.ok(wsRs.includes('"LOKANA_COM_STAGE"')
@@ -2318,7 +2318,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // Tanpa bump versi.
 {
   const pkgJ = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkgJ.version, "0.3.19-22", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkgJ.version, "0.3.19-23", "penomoran kecil, tengah tetap 3");
   // 1 Judul: subjek Excel eksplisit, bukan "Belum muncul" saja.
   assert.ok(html.includes("<strong>Excel belum muncul di dalam Lokana.</strong>"),
     "judul banner Excel belum muncul");
@@ -2735,8 +2735,8 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && glueS.includes("let base_lx = if rect.hide_sidebar { 0.0 } else { SIDEBAR_W };"),
     "embed glue Excel lx 0/208, ribbon utuh di bawah tab bar");
   // Versi tidak berubah (tugas tanpa rilis/bump).
-  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.19-22"'),
-    "versi 0.3.19-22");
+  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.19-23"'),
+    "versi 0.3.19-23");
   console.log("sidebar sembunyi total tests OK");
 }
 
@@ -3199,7 +3199,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 {
   const vpn = readFileSync(new URL("../src-tauri/src/vpn.rs", import.meta.url), "utf8");
   const lib = readFileSync(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8");
-  assert.ok(html.includes('id="vpnBtn"') && html.includes('id="secVpn"'), "tombol + panel VPN");
+  assert.ok(!html.includes('id="vpnBtn"') && html.includes('id="secVpn"'), "VPN hanya panel Pengaturan");
   assert.ok(html.includes("Proton VPN Free") && html.includes("Belanda (NL)"), "panduan Proton Eropa");
   assert.ok(html.includes("VPN Gate") && html.includes("mencatat IP/hostname"), "VPN Gate tidak default karena log");
   assert.ok(js.includes("vpn_find_downloads") && js.includes("vpn_import_download"), "impor otomatis Downloads");
@@ -3225,4 +3225,16 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(js.includes("Memverifikasi IP") && js.includes("vpnVerifiedCode"), "verifikasi IP otomatis");
   assert.ok(js.includes("IP belum terverifikasi"), "status jujur sebelum IP cocok");
   console.log("v0.3.19-22 VPN UX tests OK");
+}
+
+
+// v0.3.19-23 logo spacing + VPN settings only + inbox unread lama.
+{
+  const bridge = readFileSync(new URL("../bridge/bridge.js", import.meta.url), "utf8");
+  assert.ok(css.includes("v0.3.19-23: header logo") && css.includes("margin:2px 0 14px"), "logo berjarak dari menu");
+  assert.ok(!html.includes('id="vpnBtn"') && html.includes('data-section="vpn"'), "VPN hanya di Pengaturan");
+  assert.ok(js.includes("lokana.unreadSummary") && js.includes("pesan belum dibaca"), "ringkasan unread lama WA");
+  assert.ok(js.includes("inboxAllItems") && js.includes('invoke("notifications_list")'), "panel sinkron daftar Rust");
+  assert.ok(bridge.includes("getRegistrations"), "bridge semua SW registration");
+  console.log("v0.3.19-23 logo/vpn/inbox tests OK");
 }
