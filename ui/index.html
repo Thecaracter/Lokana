@@ -596,7 +596,7 @@
               <div class="agentFormRow">
                 <label class="agentField">Bot Token
                   <div class="setRow">
-                    <input id="agentTgToken" type="password" autocomplete="off" spellcheck="false" placeholder="123456:ABC-DEF…"/>
+                    <input id="agentTgToken" type="password" aria-label="Token bot Telegram" autocomplete="off" spellcheck="false" placeholder="123456:ABC-DEF…"/>
                     <button id="agentTgTokenShow" type="button" class="btnGhost">Lihat</button>
                   </div>
                 </label>
@@ -605,7 +605,7 @@
               <div class="agentFormRow">
                 <label class="agentField">Chat ID (ID Telegram kamu sendiri)
                   <div class="setRow">
-                    <input id="agentTgChatId" type="text" inputmode="numeric" spellcheck="false" placeholder="mis. 123456789"/>
+                    <input id="agentTgChatId" type="text" aria-label="Chat ID Telegram" inputmode="numeric" spellcheck="false" placeholder="mis. 123456789"/>
                     <button id="agentTgDetectBtn" type="button" class="btnGhost">Ambil otomatis</button>
                   </div>
                 </label>
@@ -620,13 +620,13 @@
               <div class="setLabel">Model AI (9router / OpenAI-compatible)</div>
               <div class="agentFormRow">
                 <label class="agentField">API Base URL
-                  <input id="agentApiBase" type="url" spellcheck="false" placeholder="https://api.9router.com/v1"/>
+                  <input id="agentApiBase" type="url" aria-label="Alamat API AI" spellcheck="false" placeholder="https://api.9router.com/v1"/>
                 </label>
               </div>
               <div class="agentFormRow">
                 <label class="agentField">API Key
                   <div class="setRow">
-                    <input id="agentApiKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-…"/>
+                    <input id="agentApiKey" type="password" aria-label="API key AI" autocomplete="off" spellcheck="false" placeholder="sk-…"/>
                     <button id="agentApiKeyShow" type="button" class="btnGhost">Lihat</button>
                   </div>
                 </label>
@@ -634,7 +634,7 @@
               <div class="agentFormRow">
                 <label class="agentField">Model
                   <div class="setRow">
-                    <select id="agentModelSel"></select>
+                    <select id="agentModelSel" aria-label="Model AI"></select>
                     <button id="agentModelRefreshBtn" type="button" class="btnGhost">Muat model</button>
                   </div>
                 </label>
@@ -654,8 +654,8 @@
                 <button id="agentNewSkillBtn" type="button" class="btnGhost">+ Buat skill baru</button>
               </div>
               <div id="agentSkillForm" class="agentSkillForm" hidden>
-                <input id="agentSkillName" type="text" placeholder="Nama skill (mis. create-resi.md)" spellcheck="false"/>
-                <textarea id="agentSkillContent" rows="4" placeholder="Tulis langkah SOP untuk Agent di sini…"></textarea>
+                <input id="agentSkillName" type="text" aria-label="Nama skill" placeholder="Nama skill (mis. create-resi.md)" spellcheck="false"/>
+                <textarea id="agentSkillContent" rows="4" aria-label="Isi skill" placeholder="Tulis langkah SOP untuk Agent di sini…"></textarea>
                 <div class="setBtnRow">
                   <button id="agentSkillSaveBtn" type="button" class="btnPrimary">Simpan skill</button>
                   <button id="agentSkillCancelBtn" type="button" class="btnGhost">Batal</button>
@@ -738,7 +738,7 @@
     <details id="museAdvanced" class="museAdvanced" hidden><summary>Pengaturan lanjutan</summary>
     <section id="copilotCard" class="copilotCard" aria-label="Status Muse, token, dan MCP">
       <div class="copilotRow"><strong>Muse</strong><span id="copilotPerm">Izin folder: cek di Excel</span><button id="copilotExcelBtn" class="compBtn">Kelola izin</button></div>
-      <div class="tokenRow"><label>Batas token/hari <input id="tokenBudgetInput" type="number" min="1000" step="1000" inputmode="numeric"></label><span id="tokenUsageText">0 terpakai</span></div>
+      <div class="tokenRow"><label>Batas token/hari <input id="tokenBudgetInput" type="number" aria-label="Batas token per hari" min="1000" step="1000" inputmode="numeric"></label><span id="tokenUsageText">0 terpakai</span></div>
       <div class="tokenBar" role="progressbar" aria-label="Pemakaian token hari ini" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="tokenBarFill"></div></div>
       <p id="tokenEstimateText" class="copilotHint">Estimasi tugas: 0 token. Model kecil untuk ringkas/draft, model besar untuk analisis sulit.</p>
       <div class="copilotRow"><span id="mcpStatus">MCP lokal: memuat…</span><button id="mcpToggleBtn" class="compBtn">Aktifkan</button><button id="mcpCopyBtn" class="compBtn">Salin config</button><button id="mcpRotateBtn" class="compBtn">Ganti token</button></div>
@@ -865,9 +865,9 @@
     </div>
     <div class="editScroll">
       <div class="mgFormGrid">
-        <label>Nama layanan <input id="editName" maxlength="40"/></label>
-        <label>URL <input id="editUrl" type="url" spellcheck="false"/></label>
-        <label>Kelompok <input id="editGroup" maxlength="30" list="groupNames" placeholder="mis. Kerja (boleh kosong)"/></label>
+        <label>Nama layanan <input id="editName" maxlength="40" aria-label="Nama layanan" placeholder="Nama layanan"/></label>
+        <label>URL <input id="editUrl" type="url" aria-label="URL layanan" placeholder="https://…" spellcheck="false"/></label>
+        <label>Kelompok <input id="editGroup" maxlength="30" aria-label="Kelompok layanan" list="groupNames" placeholder="mis. Kerja (boleh kosong)"/></label>
       </div>
       <p id="editErr" class="mgWarn" hidden></p>
       <p id="editWarn" class="mgWarn" hidden></p>

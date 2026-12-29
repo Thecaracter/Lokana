@@ -2846,3 +2846,47 @@ body:not(.showNames) #parkedBtn,
 body:not(.showNames) #lockBtn,
 body:not(.showNames) #settingsBtn{justify-content:center!important;padding:0!important}
 body.showNames #settingsBtn .btnLabel{display:inline!important}
+
+/* v0.3.19-26: form/input diperbarui seragam semua panel. */
+:root{--field-bg:color-mix(in srgb,var(--raised) 72%,var(--panel));--field-border:var(--border-strong);--field-focus:var(--accent)}
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+select,textarea{
+  min-height:40px;border:1px solid var(--field-border)!important;border-radius:11px!important;
+  background:var(--field-bg)!important;color:var(--text)!important;
+  padding:9px 12px!important;font:inherit;font-size:13.5px;line-height:1.35;
+  box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 8%,transparent);
+  transition:border-color .12s ease,box-shadow .12s ease,background-color .12s ease}
+textarea{min-height:88px;resize:vertical}
+input::placeholder,textarea::placeholder{color:var(--faint);opacity:1}
+input:hover:not(:disabled),select:hover:not(:disabled),textarea:hover:not(:disabled){border-color:var(--muted)!important}
+input:focus-visible,select:focus-visible,textarea:focus-visible{
+  outline:2px solid var(--field-focus)!important;outline-offset:1px;
+  border-color:var(--field-focus)!important;box-shadow:var(--focus-ring)!important}
+input:disabled,select:disabled,textarea:disabled{opacity:.52;cursor:not-allowed}
+input[aria-invalid="true"],select[aria-invalid="true"],textarea[aria-invalid="true"]{
+  border-color:var(--danger-text)!important;box-shadow:0 0 0 3px color-mix(in srgb,var(--danger-text) 22%,transparent)!important}
+select{appearance:none;padding-right:36px!important;cursor:pointer;
+  background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%)!important;
+  background-position:calc(100% - 18px) 50%,calc(100% - 12px) 50%!important;
+  background-size:6px 6px,6px 6px!important;background-repeat:no-repeat!important}
+select option{background:var(--panel);color:var(--text)}
+input[type="checkbox"],input[type="radio"]{width:18px;height:18px;accent-color:var(--accent);cursor:pointer;flex:none}
+input[type="checkbox"]:focus-visible,input[type="radio"]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+input[type="range"]{accent-color:var(--accent);min-height:32px;cursor:pointer}
+input[type="range"]:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:999px}
+label{line-height:1.4}
+.mgForm label,.agentField label,.setRow label,.tokenRow label{font-size:13px;font-weight:600;color:var(--text-2)}
+.btnPrimary,.btnGhost,.btnDanger,.mgAct,.compBtn{min-height:38px;border-radius:11px;padding-inline:14px}
+.btnPrimary:focus-visible,.btnGhost:focus-visible,.btnDanger:focus-visible,.mgAct:focus-visible,.compBtn:focus-visible{
+  outline:2px solid var(--accent);outline-offset:2px}
+.mgSetItem{min-height:42px;gap:12px}
+.customRow,.agentField,.excelRow,.tokenRow{gap:10px}
+#cmdInput,#pickerSearch,#manageFilter,#quickSearch,#agentInput{border-radius:999px!important;padding-inline:16px!important}
+.pinFormBox input,.lockPinRow input{text-align:center;letter-spacing:.18em;font-size:16px}
+@media (max-width:1100px){
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),select,textarea{min-height:42px}
+  .btnPrimary,.btnGhost,.btnDanger,.mgAct,.compBtn{min-height:40px}
+}
+@media (prefers-reduced-motion:reduce){
+  input,select,textarea{transition:none!important}
+}

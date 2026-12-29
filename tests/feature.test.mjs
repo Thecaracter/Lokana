@@ -3275,3 +3275,13 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(css.includes("body:not(.showNames) #settingsBtn .btnLabel"), "mode ikon saja label sembunyi, tooltip/aria tetap");
   console.log("v0.3.19-26 WA detail + Pengaturan tests OK");
 }
+
+// v0.3.19-26 form/input seragam.
+{
+  assert.ok(css.includes("form/input diperbarui seragam"), "form refresh marker");
+  assert.ok(css.includes('input[aria-invalid="true"]'), "state error form");
+  assert.ok(css.includes('input[type="range"]:focus-visible'), "slider fokus keyboard");
+  assert.ok(css.includes("select option"), "option select kontras tema");
+  assert.ok(html.includes('aria-label="API key AI"') && html.includes('aria-label="Nama layanan"'), "label aksesibel form AI/edit");
+  console.log("v0.3.19-26 form tests OK");
+}
