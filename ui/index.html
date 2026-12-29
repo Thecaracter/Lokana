@@ -499,7 +499,7 @@
         <section id="secVpn" class="setSection" data-section="vpn" role="tabpanel" aria-labelledby="setTab-vpn" hidden>
           <h3>VPN Eropa (gratis, open source)</h3>
           <div class="setScroll"><div class="setCard">
-            <p class="setHelp">Rekomendasi: <b>Proton VPN Free</b> — data unlimited, aplikasi open source dan diaudit, server Eropa gratis termasuk Belanda, Rumania, Polandia, Norwegia, dan Swiss. Di aplikasi Proton negara gratis dipilih acak, tetapi file WireGuard resmi dari akun bisa memilih servernya. Engine di PC memakai <b>WireGuard resmi</b> (open source); Lokana tidak membundel driver sendiri.</p>
+            <p class="setHelp"><b>Gratis saja.</b> Sekali setup: 1) buat/masuk akun <b>Proton VPN Free</b> (abaikan tawaran Plus/upgrade), 2) unduh config server Eropa berlabel <b>Free</b>, 3) pasang WireGuard resmi, 4) klik impor otomatis. Sesudah itu tinggal Sambungkan/Putuskan. Proton Free data unlimited, open source/diaudit, negara Eropa gratis: Belanda, Swiss, Norwegia, Polandia, Rumania.</p>
             <label class="mgSetItem"><span>Negara Eropa pilihan</span>
               <select id="vpnCountrySel" aria-label="Negara Eropa pilihan">
                 <option value="NL">Belanda (NL) — rekomendasi</option>
@@ -532,9 +532,9 @@
               <button id="vpnDnsLeakBtn" class="btnGhost">Tes DNS leak</button>
               <button id="vpnRefreshBtn" class="btnGhost">Perbarui status</button>
             </div>
-            <p class="setHelp">Cara ambil config: masuk akun Proton → Downloads → WireGuard configuration → buat nama → pilih server Eropa berlabel Free (NL/RO/PL/NO/CH) → Create → Download. File .conf berisi private key seperti kata sandi: jangan dibagikan. Lokana menyimpannya terenkripsi DPAPI dan tidak pernah menampilkannya.</p>
-            <p class="setHelp">Sambungkan/Putuskan meminta izin Administrator (UAC) karena tunnel berlaku untuk seluruh PC. Config wajib full-tunnel 0.0.0.0/0 + ::/0 dan DNS di dalam tunnel; selama tunnel hidup WireGuard memblokir trafik di luar tunnel (kill switch). Proton Free hanya 1 perangkat pada satu waktu. Belum boleh disebut aman sebelum Cek IP menunjukkan negara Eropa dan tes DNS leak bersih di PC ini.</p>
-            <p class="setHelp">Alternatif yang tidak dijadikan bawaan: Windscribe gratis 10 GB bisa pilih Eropa tetapi config generator-nya berbayar. VPN Gate gratis tanpa akun, tetapi mencatat IP/hostname 3+ bulan, jadi tidak direkomendasikan untuk privasi.</p>
+            <p class="setHelp">Cara ambil config: masuk akun Proton → Downloads → WireGuard configuration → buat nama → pilih negara pilihan berlabel <b>Free</b> → Create → Download. Jangan bayar/upgrade. File hasil unduhan seperti kata sandi: jangan dibagikan, dan hapus dari Downloads sesudah berhasil diimpor.</p>
+            <p class="setHelp">VPN berlaku untuk seluruh PC dan Windows meminta izin Administrator (UAC) saat sambung/putus. Printer/LAN bisa terblokir selama VPN hidup. Proton Free hanya 1 perangkat pada satu waktu. Lokana otomatis memeriksa IP sesudah tersambung; belum disebut aman sebelum negara IP cocok dan tes DNS leak bersih.</p>
+            <p class="setHelp">VPN Gate tidak dipakai karena mencatat IP/hostname 3+ bulan. Windscribe gratis terbatas 10 GB dan config-nya berbayar.</p>
           </div></div>
         </section>
         <section id="secShortcut" class="setSection" data-section="shortcut" role="tabpanel" aria-labelledby="setTab-shortcut" hidden>

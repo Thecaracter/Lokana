@@ -6962,11 +6962,13 @@ el("adblockCheckBtn").addEventListener("click", () => checkYtAdblock(true));
 // Private key tidak pernah masuk JS: impor/validasi/DPAPI semua
 // di Rust, UI hanya menerima metadata non-rahasia.
 let vpnBusy = false;
+let vpnVerifiedCode = "";
 function paintVpnStatus(st) {
   if (!st) return;
+  const wantCode = el("vpnCountrySel").value;
   el("vpnStatus").textContent = st.connected
-    ? "Terhubung (tunnel service berjalan)"
-    : (st.config_imported ? "Config siap, belum tersambung" : "Belum tersambung");
+    ? (vpnVerifiedCode === wantCode ? "Tersambung — IP negara cocok" : "Service berjalan — IP belum terverifikasi")
+    : (st.config_imported ? "Siap — klik Sambungkan VPN" : "Belum setup");
   el("vpnEngine").textContent = st.wireguard_installed
     ? "Terpasang"
     : "Belum terpasang — klik langkah 2";
@@ -6985,8 +6987,8 @@ function paintVpnStatus(st) {
   el("vpnImportBtn").disabled = vpnBusy || st.connected;
   el("vpnDeleteBtn").disabled = vpnBusy || !st.config_imported || st.connected;
   el("vpnAutoImportBtn").disabled = vpnBusy || st.connected;
-  el("vpnDot").hidden = !st.connected;
-  el("vpnBtn").title = st.connected ? "VPN Eropa tersambung" : "VPN Eropa gratis";
+  el("vpnDot").hidden = !(st.connected && vpnVerifiedCode === wantCode);
+  el("vpnBtn").title = st.connected ? "VPN Eropa: " + el("vpnStatus").textContent : "VPN Eropa gratis";
 }
 async function paintVpnPanel() {
   try { paintVpnStatus(await invoke("vpn_status")); } catch { /* Rust lama */ }
@@ -7022,15 +7024,19 @@ el("vpnAutoImportBtn").addEventListener("click", async () => {
       return;
     }
     const want = el("vpnCountrySel").value;
-    const pick = list.find(c => (c.country_hint || "").startsWith(want)) || list[0];
+    const pick = list.find(c => (c.country_hint || "").startsWith(want));
+    if (!pick) {
+      showToast("Config negara pilihan belum ada di Downloads. Unduh dulu server " + want + " berlabel Free dari Proton — Lokana tidak mengganti negara diam-diam.");
+      return;
+    }
     if (!confirm("Impor config VPN ini dari Downloads?\n\nFile: " + pick.file_name +
       "\nNegara: " + (pick.country_hint || "tidak terbaca dari nama file") +
       "\nServer: " + pick.endpoint +
       "\nSidik kunci: " + pick.public_key_fingerprint +
-      "\n\nPastikan file ini Bapak unduh sendiri dari akun Proton.")) return;
+      "\n\nPastikan file ini Anda unduh sendiri dari akun Proton.")) return;
     const st = await invoke("vpn_import_download", { fileName: pick.file_name });
     paintVpnStatus(st);
-    showToast("Config VPN terimpor. Tinggal klik Sambungkan VPN.");
+    showToast("Config terimpor. Hapus file .conf dari Downloads, lalu klik Sambungkan VPN.");
   } catch (err) {
     showToast(String(err && err.message ? err.message : err));
   } finally {
@@ -7053,22 +7059,33 @@ el("vpnConnectBtn").addEventListener("click", async () => {
     : "";
   if (!confirm("Sambungkan VPN untuk SELURUH PC?" + detail +
     "\n\nSemua trafik dan DNS akan lewat server ini. Windows akan meminta izin Administrator (UAC). LAN/printer bisa terblokir selama VPN hidup.")) return;
-  vpnAction("vpn_connect", "VPN tersambung. Cek IP publik untuk membuktikan negaranya.");
+  vpnVerifiedCode = "";
+  await vpnAction("vpn_connect", "Service VPN berjalan. Memverifikasi IP…");
+  await checkVpnIp();
 });
-el("vpnDisconnectBtn").addEventListener("click", () => vpnAction("vpn_disconnect", "VPN diputuskan."));
-el("vpnCheckIpBtn").addEventListener("click", async () => {
+el("vpnDisconnectBtn").addEventListener("click", async () => {
+  vpnVerifiedCode = "";
+  el("vpnIp").textContent = "Belum dicek";
+  await vpnAction("vpn_disconnect", "VPN diputuskan.");
+});
+async function checkVpnIp() {
   el("vpnIp").textContent = "Memeriksa…";
   try {
     const r = await invoke("vpn_check_ip");
     el("vpnIp").textContent = [r.ip, r.city, r.country].filter(Boolean).join(" · ") || "Tidak terbaca";
-    showToast(r.country_code && ["NL","RO","PL","NO","CH","DE","FR","SE","ES","IT","GB"].includes(r.country_code)
-      ? "IP publik keluar dari Eropa: " + r.country + "."
-      : "IP publik: " + (r.country || "negara tidak terbaca") + ".");
+    const want = el("vpnCountrySel").value;
+    vpnVerifiedCode = r.country_code === want ? want : "";
+    showToast(vpnVerifiedCode
+      ? "IP cocok negara pilihan: " + r.country + "."
+      : "IP belum cocok pilihan " + want + " — keluar dari " + (r.country || "negara tidak terbaca") + ".");
+    paintVpnPanel();
   } catch (err) {
+    vpnVerifiedCode = "";
     el("vpnIp").textContent = "Gagal dicek";
     showToast(String(err && err.message ? err.message : err));
   }
-});
+}
+el("vpnCheckIpBtn").addEventListener("click", checkVpnIp);
 el("vpnProtonBtn").addEventListener("click", () => invoke("open_external", { url: "https://protonvpn.com/support/wireguard-configurations" }).catch(() => {}));
 el("vpnWireguardBtn").addEventListener("click", () => invoke("open_external", { url: "https://www.wireguard.com/install/" }).catch(() => {}));
 el("vpnDnsLeakBtn").addEventListener("click", () => invoke("open_external", { url: "https://dnsleaktest.com/" }).catch(() => {}));
