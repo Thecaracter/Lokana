@@ -5342,7 +5342,7 @@ const replyStatus = new Map();
 const pendingReplies = new Map();
 let replyOpenKey = "";
 let inboxQuery = "";
-function replyKey(n) { return n.service_id + "|" + (n.chat_key || n.title || ""); }
+function replyKey(n) { return n.service_id + "|" + (n.title || ""); }
 const REPLY_TEMPLATES = ["Siap, terima kasih.", "Baik, nanti saya kabari lagi.", "Mohon tunggu sebentar ya."];
 function replyReasonText(reason) {
   return {
@@ -5354,10 +5354,17 @@ function replyReasonText(reason) {
     "fill-failed": "Teks gagal masuk ke composer WhatsApp. Balasan belum terkirim.",
     "unverified": "Belum terverifikasi terkirim. Cek chatnya di WhatsApp sebelum mengirim ulang.",
     "empty": "Pesan kosong.",
+    "preview-changed": "Pesan terakhir chat itu sudah berubah. Balasan dibatalkan; periksa panel lagi lalu konfirmasi ulang.",
+    "busy": "Balasan lain sedang dikirim. Tunggu selesai dulu.",
+    "cancelled": "Balasan dibatalkan (aplikasi dikunci). Belum terkirim.",
+    "send-not-found": "Tombol kirim WhatsApp tidak ditemukan. Balasan belum terkirim.",
+    "too-long": "Balasan lebih dari 2000 karakter. Pendekkan dulu.",
   }[reason] || "Balasan gagal terkirim. Cek chatnya di WhatsApp.";
 }
 
 function renderInbox() {
+  const ae = document.activeElement;
+  if (ae && ae.classList && ae.classList.contains("inboxReplyText")) return;
   const q = inboxQuery.trim().toLowerCase();
   const allInboxItems = inboxAllItems().filter(x => !q ||
     String(x.title || "").toLowerCase().includes(q) ||
@@ -5579,14 +5586,24 @@ function renderInbox() {
           sendBtn.addEventListener("click", () => {
             const text = (ta.value || "").trim();
             if (!text) { replyStatus.set(key, "Tulis balasannya dulu."); renderInbox(); return; }
+            if (text.length > 2000) { replyStatus.set(key, replyReasonText("too-long")); renderInbox(); return; }
+            if ([...pendingReplies.values()].some(x => x.key === key)) return;
             openConfirm({
               title: "Kirim balasan ini?",
-              body: "Ke: " + n.title + " (" + s.name + ")\n\n\"" + text + "\"",
+              body: "Ke: " + n.title + " (" + s.name + ")" +
+                (n.body ? "\nMembalas: \"" + n.body + "\"" : "") +
+                "\n\n\"" + text + "\"",
               okLabel: "Kirim",
               returnTo: inboxPanel,
               onOk: async () => {
-                const nonce = "r" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
-                pendingReplies.set(nonce, { key, svcName: s.name, title: n.title });
+                const nonce = (crypto.randomUUID ? crypto.randomUUID() : "r" + Date.now() + "-" + Math.random().toString(36).slice(2, 14));
+                pendingReplies.set(nonce, { key, svcId: s.id, svcName: s.name, title: n.title });
+                setTimeout(() => {
+                  if (!pendingReplies.has(nonce)) return;
+                  pendingReplies.delete(nonce);
+                  replyStatus.set(key, replyReasonText("unverified"));
+                  if (!inboxPanel.hidden) renderInbox();
+                }, 45000);
                 replyStatus.set(key, "Mengirim…");
                 replyOpenKey = key;
                 renderInbox();
@@ -5774,9 +5791,9 @@ window.__TAURI__.event.listen("wa-open-result", (e) => {
     : "Chat tidak ditemukan di daftar WhatsApp. Akunnya sudah dibuka.");
 });
 window.__TAURI__.event.listen("wa-reply-result", (e) => {
-  const [, nonce, ok, reason] = Array.isArray(e.payload) ? e.payload : [];
+  const [svcId, nonce, ok, reason] = Array.isArray(e.payload) ? e.payload : [];
   const pending = pendingReplies.get(nonce);
-  if (!pending) return;
+  if (!pending || pending.svcId !== svcId) return;
   pendingReplies.delete(nonce);
   if (ok) {
     replyDrafts.delete(pending.key);

@@ -324,7 +324,7 @@
   // Klik chat tepat atas perintah panel. Cari ulang saat klik,
   // gulir daftar virtual bila perlu, dan jangan klik bila
   // kandidat nama+preview ambigu.
-  function waFindRow(name, preview, done) {
+  function waFindRow(name, preview, done, strict) {
     var wantedName = waClean(name, 120).toLowerCase();
     var wantedPreview = waClean(preview, 240).toLowerCase();
     var pane = document.querySelector("#pane-side");
@@ -341,15 +341,52 @@
         byName.push(row);
         if (!wantedPreview || chatPreview === wantedPreview) exact.push(row);
       });
-      return exact.length ? exact : byName;
+      return strict ? exact : (exact.length ? exact : byName);
     }
     function fail(reason) {
       if (scroller) scroller.scrollTop = originalScroll;
       done(null, reason);
     }
     var step = 0;
+    var strictHits = [];
     function search() {
       var found = candidates();
+      if (strict) {
+        // Mode kirim: pindai seluruh daftar dulu. Duplikat
+        // nama+preview di bawah fold juga ambigu; preview
+        // berubah = batal, tidak ada fallback nama saja.
+        if (!wantedPreview) { fail("preview-changed"); return; }
+        found.forEach(function () {
+          strictHits.push(scroller ? scroller.scrollTop : 0);
+        });
+        var far = strictHits.some(function (a) {
+          return strictHits.some(function (b) { return Math.abs(a - b) > 120; });
+        });
+        if (found.length > 1 || far) { fail("ambiguous"); return; }
+        if (!scroller || step >= 40) {
+          if (found.length === 1) { done(found[0], ""); return; }
+          if (strictHits.length) {
+            // Ketemu di posisi scroll sebelumnya: kembali
+            // ke sana dan ambil barisnya.
+            scroller.scrollTop = strictHits[0];
+            setTimeout(function () {
+              var again = candidates();
+              if (again.length === 1) done(again[0], "");
+              else fail(again.length > 1 ? "ambiguous" : "preview-changed");
+            }, 200);
+            return;
+          }
+          fail("preview-changed"); return;
+        }
+        var beforeS = scroller.scrollTop;
+        scroller.scrollTop = beforeS + Math.max(240, scroller.clientHeight * 0.8);
+        step++;
+        setTimeout(function () {
+          if (scroller.scrollTop === beforeS && step > 1) { step = 40; }
+          search();
+        }, 140);
+        return;
+      }
       if (found.length === 1) { done(found[0], ""); return; }
       if (found.length > 1) { fail("ambiguous"); return; }
       if (!scroller || step >= 40) { fail("not-found"); return; }
@@ -393,14 +430,23 @@
   // 4) sesudah klik kirim, terkirim diverifikasi (composer
   //    kosong kembali / bubble keluar terakhir berisi teks);
   //    tidak terverifikasi = dilaporkan gagal, bukan sukses.
+  var waReplyBusy = false;
+  var waReplyCancelled = false;
+  window.__lokanaCancelWaReply = function () { waReplyCancelled = true; };
   window.__lokanaReplyWaChat = function (name, preview, text, nonce) {
     var wantedName = waClean(name, 120);
     var body = String(text == null ? "" : text).slice(0, 2000);
     function finish(ok, reason) {
+      waReplyBusy = false;
       post({ v: 1, t: "wa-reply-result", nonce: cap(nonce || "", 80), ok: !!ok, reason: cap(reason || "", 80) });
     }
     if (!body.trim()) { finish(false, "empty"); return; }
+    if (String(text == null ? "" : text).length > 2000) { finish(false, "too-long"); return; }
+    if (waReplyBusy) { finish(false, "busy"); return; }
+    waReplyBusy = true;
+    waReplyCancelled = false;
     waFindRow(name, preview, function (row, reason) {
+      if (waReplyCancelled) { finish(false, "cancelled"); return; }
       if (!row) { finish(false, reason || "not-found"); return; }
       waClickRow(row);
       var tries = 0;
@@ -423,33 +469,45 @@
         if (++tries > 40) { finish(false, head ? "wrong-chat" : "not-opened"); return; }
         setTimeout(waitOpen, 150);
       }
+      var bubblesBefore = document.querySelectorAll('#main .message-out').length;
+      function normText(v) { return waClean(v, 2100).replace(/\s+/g, " ").trim(); }
       function fill(box) {
+        if (waReplyCancelled) { finish(false, "cancelled"); return; }
         var existing = waClean(box.innerText || box.textContent, 400);
-        if (existing) { finish(false, "composer-not-empty"); return; }
+        var pending = document.querySelector(
+          '#main footer [data-testid="quoted-message"], #main footer [data-testid*="quote"], ' +
+          '#main footer [data-testid*="attachment"]');
+        if (existing || pending) { finish(false, "composer-not-empty"); return; }
         try { box.focus(); } catch (e) {}
         var inserted = false;
         try { inserted = document.execCommand("insertText", false, body); } catch (e) {}
-        if (!inserted || waClean(box.innerText || box.textContent, 2100).indexOf(waClean(body, 120)) < 0) {
-          // Lexical menolak insertText di sebagian build:
-          // coba InputEvent beforeinput sebagai jalan kedua.
-          try {
-            box.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType: "insertText", data: body }));
-          } catch (e) {}
-        }
         setTimeout(function () {
-          var now = waClean(box.innerText || box.textContent, 2100);
-          if (now.indexOf(waClean(body, 120)) < 0) { finish(false, "fill-failed"); return; }
-          var send = document.querySelector(
-            '#main footer [data-testid="send"], #main footer button[aria-label="Kirim"], ' +
-            '#main footer button[aria-label="Send"], #main footer [data-icon="send"]');
-          var btn = send && (send.tagName === "BUTTON" ? send : send.closest("button") || send);
-          if (btn) btn.click();
-          else {
-            ["keydown", "keypress", "keyup"].forEach(function (type) {
-              box.dispatchEvent(new KeyboardEvent(type, { bubbles: true, cancelable: true, key: "Enter", code: "Enter", keyCode: 13, which: 13 }));
-            });
+          // Tunggu dulu sebelum fallback: insertText yang
+          // terbaca terlambat tidak boleh disisipkan dua kali.
+          if (normText(box.innerText || box.textContent) !== normText(body)) {
+            try {
+              box.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType: "insertText", data: body }));
+            } catch (e) {}
           }
-          verify(0);
+          setTimeout(function () {
+            if (waReplyCancelled) { finish(false, "cancelled"); return; }
+            // Verifikasi ulang sesaat sebelum klik kirim:
+            // header masih chat tujuan dan isi composer
+            // persis teks yang dikonfirmasi.
+            var head = headerName();
+            if (!head || head.toLowerCase() !== wantedName.toLowerCase()) { finish(false, "wrong-chat"); return; }
+            var live = composer();
+            if (!live || normText(live.innerText || live.textContent) !== normText(body)) {
+              finish(false, "fill-failed"); return;
+            }
+            var send = document.querySelector(
+              '#main footer [data-testid="send"], #main footer button[aria-label="Kirim"], ' +
+              '#main footer button[aria-label="Send"], #main footer [data-icon="send"]');
+            var btn = send && (send.tagName === "BUTTON" ? send : send.closest("button") || send);
+            if (!btn) { finish(false, "send-not-found"); return; }
+            btn.click();
+            verify(0);
+          }, 250);
         }, 250);
       }
       function verify(n) {
@@ -457,12 +515,12 @@
         var left = box ? waClean(box.innerText || box.textContent, 2100) : "";
         var bubbles = document.querySelectorAll('#main [data-testid="msg-container"] .message-out, #main .message-out');
         var lastOut = bubbles.length ? waClean(bubbles[bubbles.length - 1].innerText || bubbles[bubbles.length - 1].textContent, 2100) : "";
-        if (!left && lastOut.indexOf(waClean(body, 120)) >= 0) { finish(true, ""); return; }
+        if (!left && bubbles.length > bubblesBefore && lastOut.indexOf(waClean(body, 120)) >= 0) { finish(true, ""); return; }
         if (n > 30) { finish(false, "unverified"); return; }
         setTimeout(function () { verify(n + 1); }, 300);
       }
       setTimeout(waitOpen, 350);
-    });
+    }, true);
   };
 
   // ------------------------------------------------------------

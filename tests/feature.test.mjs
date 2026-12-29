@@ -117,9 +117,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.20");
-assert.equal(tauriConf.version, "0.3.20");
-assert.ok(cargoToml.includes('version = "0.3.20"'));
+assert.equal(pkg.version, "0.3.21");
+assert.equal(tauriConf.version, "0.3.21");
+assert.ok(cargoToml.includes('version = "0.3.21"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -2209,7 +2209,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // fail-fast dialog modal. Tanpa bump versi.
 {
   const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkg.version, "0.3.20", "naik minor atas permintaan Pak");
+  assert.equal(pkg.version, "0.3.21", "naik minor atas permintaan Pak");
   // 1 Stage marker LOKANA_COM_STAGE + label operasi di
   // Detail teknis timeout, stderr tail tidak dibuang.
   assert.ok(wsRs.includes('"LOKANA_COM_STAGE"')
@@ -2318,7 +2318,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // Tanpa bump versi.
 {
   const pkgJ = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkgJ.version, "0.3.20", "naik minor atas permintaan Pak");
+  assert.equal(pkgJ.version, "0.3.21", "naik minor atas permintaan Pak");
   // 1 Judul: subjek Excel eksplisit, bukan "Belum muncul" saja.
   assert.ok(html.includes("<strong>Excel belum muncul di dalam Lokana.</strong>"),
     "judul banner Excel belum muncul");
@@ -2735,8 +2735,8 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && glueS.includes("let base_lx = if rect.hide_sidebar { 0.0 } else { SIDEBAR_W };"),
     "embed glue Excel lx 0/208, ribbon utuh di bawah tab bar");
   // Versi tidak berubah (tugas tanpa rilis/bump).
-  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.20"'),
-    "versi 0.3.20");
+  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.21"'),
+    "versi 0.3.21");
   console.log("sidebar sembunyi total tests OK");
 }
 
@@ -3264,7 +3264,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(bridge.includes('"wa-chats"') && bridge.includes("#pane-side"), "bridge membaca daftar chat WA");
   assert.ok(bridge.includes("pesan belum dibaca") && bridge.includes("cell-frame-title"), "nama + unread per chat");
   assert.ok(bridge.includes("__lokanaOpenWaChat") && bridge.includes('"ambiguous"'), "klik chat tepat, ambigu tidak menebak");
-  assert.ok(bridge.includes("__lokanaReplyWaChat") && bridge.includes("composer-not-empty"), "composer hanya disentuh jalur balas berpenjaga (v0.3.20)");
+  assert.ok(bridge.includes("__lokanaReplyWaChat") && bridge.includes("composer-not-empty"), "composer hanya disentuh jalur balas berpenjaga (v0.3.21)");
   assert.ok(rust.includes("wa_chats_list") && rust.includes("open_wa_chat"), "command detail + buka chat terdaftar");
   assert.ok(rust.includes("Preview") && rust.includes("tidak dipersist"), "preview chat hanya memori");
   assert.ok(js.includes("waChatItems") && js.includes("Lihat chat"), "panel rinci + tombol Lihat chat");
@@ -3287,7 +3287,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 }
 
 
-// v0.3.20 balas manual dari panel + Bantu AI opsional +
+// v0.3.21 balas manual dari panel + Bantu AI opsional +
 // fullscreen streaming + cari notifikasi.
 {
   const bridge = readFileSync(new URL("../bridge/bridge.js", import.meta.url), "utf8");
@@ -3307,5 +3307,5 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(rust.includes("fn toggle_service_fullscreen") && rust.includes("exit_fullscreen_now"), "fullscreen manual + keluar paksa aman");
   assert.ok(html.includes('id="fsBtn"') && js.includes("service-fullscreen"), "tombol fullscreen + event Excel hide");
   assert.ok(bridge.includes('"fs-key"'), "Esc/F11 dari halaman diteruskan ke host");
-  console.log("v0.3.20 reply + fullscreen tests OK");
+  console.log("v0.3.21 reply + fullscreen tests OK");
 }

@@ -4542,9 +4542,14 @@ fn reply_wa_chat(
             return Err("notifikasi layanan ini dimatikan".into());
         }
     }
-    let text: String = text.chars().take(2000).collect();
+    if text.chars().count() > 2000 { return Err("balasan lebih dari 2000 karakter".into()); }
     if text.trim().is_empty() { return Err("pesan kosong".into()); }
     let wv = app.get_webview(&label_for(&id)).ok_or("layanan WhatsApp belum hidup")?;
+    if let Ok(url) = wv.url() {
+        if url.host_str() != Some("web.whatsapp.com") {
+            return Err("layanan ini bukan WhatsApp Web".into());
+        }
+    }
     let enc = |v: &str, n: usize| {
         serde_json::to_string(&v.chars().take(n).collect::<String>())
             .unwrap_or_else(|_| "\"\"".into())
@@ -4977,7 +4982,15 @@ fn evict_down_to(app: &tauri::AppHandle, state: &AppState, target: usize) {
 /// is open, the services stay hidden behind it.
 #[tauri::command]
 fn set_services_visible(app: tauri::AppHandle, state: State<'_, AppState>, visible: bool) {
-    if !visible { exit_fullscreen_now(&app); }
+    if !visible {
+        exit_fullscreen_now(&app);
+        // Lock membatalkan balasan panel yang sedang jalan.
+        for wv in app.webviews().values() {
+            if wv.label().starts_with("service-") {
+                let _ = wv.eval("window.__lokanaCancelWaReply && window.__lokanaCancelWaReply();");
+            }
+        }
+    }
     *state.services_hidden.lock().unwrap() = !visible;
     if !visible {
         *state.services_parked.lock().unwrap() = false;
