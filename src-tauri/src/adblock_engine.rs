@@ -64,9 +64,6 @@ const LOKANA_RULES: &str = "\
 ! adblock/youtube.js instead of blocking the response.\n\
 ||youtube.com/pagead/\n\
 ||youtube-nocookie.com/pagead/\n\
-||youtube.com/ptracking^\n\
-||youtube.com/api/stats/ads^\n\
-||youtube.com/get_midroll\n\
 ||youtube.com/youtubei/v1/player/ad_break\n\
 ||doubleclick.com^\n\
 ||googleads.g.doubleclick.net^\n\
@@ -76,6 +73,11 @@ const LOKANA_RULES: &str = "\
 ||tpc.googlesyndication.com^\n\
 ||adservice.google.com^\n\
 ||adservice.google.co.id^\n\
+! Playback reports jangan diblokir: player yang berhenti
+! melapor memicu stall/berhenti di tengah (anti-adblock).
+@@||youtube.com/ptracking^$important\n\
+@@||youtube.com/api/stats/^$important\n\
+@@||googlevideo.com/videoplayback^$important\n\
 ";
 
 static ENGINE: OnceLock<Engine> = OnceLock::new();
@@ -271,9 +273,6 @@ mod tests {
         // Ad/tracking endpoints must be blocked from a watch page.
         for url in [
             "https://www.youtube.com/pagead/id?x=1",
-            "https://www.youtube.com/ptracking?html5=1&video_id=x",
-            "https://www.youtube.com/api/stats/ads?ver=2&ns=yt",
-            "https://www.youtube.com/get_midroll_info?video_id=x",
             "https://www.youtube.com/youtubei/v1/player/ad_break?prettyPrint=false",
             "https://googleads.g.doubleclick.net/pagead/id",
             "https://pubads.g.doubleclick.net/gampad/ads?x=1",
@@ -295,6 +294,9 @@ mod tests {
             "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false",
             "https://www.youtube.com/youtubei/v1/live_chat/get_live_chat?prettyPrint=false",
             "https://www.youtube.com/api/stats/playback?ns=yt&el=detailpage",
+            "https://www.youtube.com/ptracking?html5=1&video_id=x",
+            "https://www.youtube.com/api/stats/ads?ver=2&ns=yt",
+            "https://www.youtube.com/get_midroll_info?video_id=x",
             "https://www.youtube.com/get_video_info?video_id=x",
             "https://rr1---sn-x.googlevideo.com/videoplayback?expire=1&id=x",
             "https://i.ytimg.com/vi/x/hqdefault.jpg",

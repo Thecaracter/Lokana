@@ -1,4 +1,4 @@
-// Lokana — YouTube adblock (script version 1.2.0, see manifest.json)
+// Lokana — YouTube adblock (script version 1.3.0, see manifest.json)
 //
 // Maintained in the Lokana repo (adblock/youtube.js) so it can be
 // updated independently of app releases: Lokana periodically
@@ -95,7 +95,7 @@
           var k = keys[i];
           if (AD_KEYS[k]) {
             try { delete obj[k]; removed++; } catch (e) { /* frozen: skip */ }
-          } else {
+          } else if (k !== "streamingData") {
             var v = obj[k];
             if (v && typeof v === "object") stack.push([v, depth + 1]);
           }
@@ -404,6 +404,10 @@
             try { targets[i].muted = adState.muted; } catch (e) {}
           }
           adState = null;
+          // Sesudah iklan, konten kadang tertinggal paused.
+          if (video && video.paused && !video.ended && player.classList.contains("playing-mode")) {
+            try { var rp = video.play(); if (rp && rp.catch) rp.catch(function () {}); } catch (e) {}
+          }
         }
         return false;
       }
@@ -423,16 +427,16 @@
 
       clickSkipButtons(player);
 
-      // Race through whatever is left muted at 16x. Seeking to
-      // the end does not work on its own — the ad player reverts
-      // it — but it is kept as a bonus attempt. A paused ad
-      // would never finish, so nudge it playing (muted, so
-      // autoplay policy allows it).
-      try { video.muted = true; } catch (e) {}
-      try { video.playbackRate = 16; } catch (e) {}
-      if (isFinite(video.duration) && video.duration > 0 &&
-          video.currentTime < video.duration) {
-        try { video.currentTime = video.duration; } catch (e) {}
+      // Konservatif (video normal kadang berhenti di tengah):
+      // hanya percepat bila UI iklan benar-benar terlihat dan
+      // durasi pendek khas iklan. Tanpa seek-to-end (seek bisa
+      // mengenai konten saat class ad-showing telat lepas) dan
+      // tanpa 16x yang memicu stall/deteksi.
+      var adUi = player.querySelector(".ytp-ad-player-overlay, .ytp-ad-text, .ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-preview-container");
+      var adLike = !!adUi && isFinite(video.duration) && video.duration > 0 && video.duration <= 180;
+      if (adLike) {
+        try { video.muted = true; } catch (e) {}
+        try { video.playbackRate = 8; } catch (e) {}
       }
       if (video.paused && !video.ended) {
         try {
@@ -471,7 +475,7 @@
 
   function loop() {
     var adShowing = skipAds();
-    setTimeout(loop, adShowing ? 250 : 500);
+    setTimeout(loop, adShowing ? 250 : 1000);
   }
 
   function boot() {

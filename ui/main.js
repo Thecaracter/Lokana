@@ -6854,7 +6854,7 @@ el("updateInstall").addEventListener("click", async () => {
 // Rust via set_adblock_script. The copy bundled with
 // the app is the fallback until a download succeeds. The on/off
 // switch is global for every youtube.com service.
-const ADBLOCK_BUNDLED_VERSION = "1.2.0";
+const ADBLOCK_BUNDLED_VERSION = "1.3.0";
 const ADBLOCK_MANIFEST_URL = "https://raw.githubusercontent.com/Thecaracter/Lokana/main/adblock/manifest.json";
 const ADBLOCK_SCRIPT_URL = "https://raw.githubusercontent.com/Thecaracter/Lokana/main/adblock/youtube.js";
 // S6 (v0.17.2): the expected SHA-256 of the adblock script in
@@ -6863,7 +6863,7 @@ const ADBLOCK_SCRIPT_URL = "https://raw.githubusercontent.com/Thecaracter/Lokana
 // or a corrupted download cannot inject code into YouTube
 // webviews. Changing the script means shipping a new app
 // release carrying the new hash (see BLUEPRINT §48).
-const ADBLOCK_EXPECTED_SHA256 = "8ca668db18115f99f0fc2f6997a007a888f297cf3d3baa8aa587a616b9514486";
+const ADBLOCK_EXPECTED_SHA256 = "8a6188c3a0dd87a2d956eaed44e74c9473ba8bd14eeb13812d8783063857924a";
 async function sha256Hex(text) {
   if (!window.crypto || !crypto.subtle) throw new Error("no subtle crypto");
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));

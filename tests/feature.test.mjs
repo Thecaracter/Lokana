@@ -2759,19 +2759,18 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   for (const marker of ["adPlacements", "adSlots", "playerAds",
       "/youtubei/v1/player", "/youtubei/v1/next",
       "ytInitialPlayerResponse", "isLive", "playabilityStatus",
-      "ad-showing", "playbackRate = 16", "adShowing ? 250 : 500",
+      "ad-showing", "playbackRate = 8", "adShowing ? 250 : 1000",
       "ytp-skip-ad-button", "ytd-promoted-video-renderer"]) {
     assert.ok(yt.includes(marker), `youtube.js memuat ${marker}`);
   }
   const eng = readFileSync("src-tauri/src/adblock_engine.rs", "utf8");
-  for (const rule of ["||youtube.com/pagead/", "||youtube.com/ptracking^",
-      "||youtube.com/api/stats/ads^", "||youtube.com/get_midroll",
+  for (const rule of ["||youtube.com/pagead/", "@@||youtube.com/ptracking^$important",
       "||youtube.com/youtubei/v1/player/ad_break",
       "||googleads.g.doubleclick.net^", "||pagead2.googlesyndication.com^",
       "blocks_youtube_ad_endpoints_but_not_playback"]) {
     assert.ok(eng.includes(rule), `adblock_engine memuat ${rule}`);
   }
-  console.log("adblock YouTube v1.2.0 tests OK");
+  console.log("adblock YouTube v1.3.0 tests OK");
 }
 
 // v0.3.19-12 prioritas tinggi + tema + pengaturan
@@ -3181,4 +3180,16 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(rust.includes("show_windows_toast") && rust.includes("ToastNotificationManager"), "Windows toast");
   assert.ok(rust.includes("global_mute") && rust.includes("notif_policy"), "toast hormati senyap/policy");
   console.log("v0.3.19-20 notification tests OK");
+}
+
+// v0.3.19-20 YouTube berhenti di tengah.
+{
+  const yt = readFileSync(new URL("../adblock/youtube.js", import.meta.url), "utf8");
+  const eng = readFileSync(new URL("../src-tauri/src/adblock_engine.rs", import.meta.url), "utf8");
+  assert.ok(!yt.includes("playbackRate = 16") && !yt.includes("video.currentTime = video.duration"), "tanpa 16x/seek konten");
+  assert.ok(yt.includes("adLike") && yt.includes("duration <= 180"), "percepat hanya iklan pendek ber-UI");
+  assert.ok(yt.includes('k !== "streamingData"'), "streamingData tidak disentuh prune");
+  assert.ok(eng.includes("@@||youtube.com/ptracking^$important"), "ptracking tidak diblokir");
+  assert.ok(eng.includes("@@||googlevideo.com/videoplayback^$important"), "stream tidak diblokir");
+  console.log("v0.3.19-20 youtube stall tests OK");
 }
