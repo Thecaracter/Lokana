@@ -727,6 +727,12 @@
       <button id="aiModeClaude" type="button" role="tab" aria-selected="true">Muse</button>
       <button id="aiModeApiKey" type="button" role="tab" aria-selected="false">API Key</button>
     </div>
+
+    <section id="aiBridgeSection" class="aiBridgeSection" aria-label="Jembatan AI di panel kanan">
+      <div class="aiBridgeHead"><strong>Jembatan AI</strong><span>di panel kanan ini</span></div>
+      <p class="copilotHint">Jembatan AI di dalam Lokana: AI membaca layanan aktif hanya dengan izin Anda, menyiapkan ringkasan/draft, dan klik/ketik/kirim hanya sesudah Anda menyetujui tindakan persisnya. Ini bukan AI cloud yang mengendalikan PC diam-diam — STOP AI memblokir semuanya, password/OTP tidak dibaca, dan semua tindakan tercatat di audit.</p>
+      <div class="museQuickRow"><button id="aiSumServiceBtn" type="button" class="museChip">Ringkas layanan aktif</button><button id="aiSumChatsBtn" type="button" class="museChip">Ringkas chat belum dibaca</button><button id="xlMuseAnalyzeBtn" type="button" class="museChip">Analisis file Excel ini</button><button id="xlAiTotalBtn" type="button" class="museChip">Total kolom aktif</button><button id="xlAiAnomaliBtn" type="button" class="museChip">Cari data aneh</button></div>
+    </section>
     <section id="apiKeyRow" class="apiKeyRow" hidden><span>Chat agent API key</span><button id="apiKeySettingsBtn" type="button" class="btnGhost redundantHidden" hidden data-redundant="pengaturan via agentOpenSettings" aria-hidden="true" tabindex="-1">Pengaturan</button></section>
     <section class="museLoginCard"><div><strong>Muse</strong><span id="museLoginStatus">Login resmi muse.ai di panel ini — setelah login panel ini jadi chat Muse, sesi tersimpan.</span></div><button id="museLoginBtn" type="button" class="btnPrimary">Login Muse</button></section>
     <div id="museLoginPanelRow" class="museLoginPanelRow" hidden><span class="museSpin" aria-hidden="true"></span><span id="museLoginDialogStatus" role="status" aria-live="polite">Membuka Muse di panel ini…</span><span><button id="museLoginRetry" type="button" class="btnGhost" hidden>Coba lagi</button></span></div>
@@ -746,9 +752,7 @@
       <div class="copilotRow"><span id="mcpStatus">MCP lokal: memuat…</span><button id="mcpToggleBtn" class="compBtn">Aktifkan</button><button id="mcpCopyBtn" class="compBtn">Salin config</button><button id="mcpRotateBtn" class="compBtn">Ganti token</button></div>
       <p class="copilotHint">MCP baca + draft bebas token. Tool tulis wajib izin eksplisit Anda per panggilan di dialog consent; tanpa izin/timeout tidak dieksekusi. Chat tidak pernah auto-send.</p><div id="mcpConsentBox" class="mcpConsentBox" hidden></div>
     </section></details>
-    <p class="copilotHint">Jembatan AI di dalam Lokana: AI membaca layanan aktif hanya dengan izin Anda, menyiapkan ringkasan/draft, dan klik/ketik/kirim hanya sesudah Anda menyetujui tindakan persisnya. Ini bukan AI cloud yang mengendalikan PC diam-diam — STOP AI memblokir semuanya, password/OTP tidak dibaca, dan semua tindakan tercatat di audit.</p>
     <div id="agentList" class="drawerList agentChatList"></div>
-    <div class="museQuickRow"><button id="aiSumServiceBtn" type="button" class="museChip">Ringkas layanan aktif</button><button id="aiSumChatsBtn" type="button" class="museChip">Ringkas chat belum dibaca</button><button id="xlMuseAnalyzeBtn" type="button" class="museChip">Analisis file Excel ini</button><button id="xlAiTotalBtn" type="button" class="museChip">Total kolom aktif</button><button id="xlAiAnomaliBtn" type="button" class="museChip">Cari data aneh</button></div>
     <div id="agentAttachPill" class="agentAttachPill" hidden>
       <span id="agentAttachName"></span>
       <button id="agentAttachClear" type="button" title="Hapus lampiran" aria-label="Hapus lampiran"><svg class="msIcon msIconSm" aria-hidden="true"><use href="#ms-close"/></svg></button>

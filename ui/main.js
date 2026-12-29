@@ -9262,7 +9262,7 @@ function applyAiMode() {
   // Chat agent lokal (list/input/quick) hanya milik mode API
   // Key; di mode Muse elemen itu disembunyikan supaya tidak
   // ada jalur kirim ke agent API key (error API Base URL).
-  for (const sel of ["#agentList", "#agentForm", ".museQuickRow", "#agentAttachPill", ".agentStatusBar"]) {
+  for (const sel of ["#agentList", "#agentForm", "#agentAttachPill"]) {
     const n = document.querySelector(sel);
     if (n) n.style.display = Muse ? "none" : "";
   }
@@ -11609,21 +11609,26 @@ el("xlCopilotBtn").addEventListener("click", async () => {
   if (xlView.muse) await openAgentDrawer(); else await closeDrawer();
   setTimeout(() => xlEmbedSync(false), 180);
 });
+function aiBridgeDraft(text) {
+  // Jembatan AI menyatu di panel kanan: chip beralih ke mode
+  // API Key (agent lokal) lalu hanya mengisi draft. Anda yang
+  // memeriksa dan menekan Kirim; tidak pernah auto-send.
+  if (aiMode !== "apikey") { aiMode = "apikey"; applyAiMode(); }
+  el("agentInput").value = text;
+  el("agentInput").focus();
+}
 el("aiSumServiceBtn")?.addEventListener("click", () => {
   const svc = svcById(activeId);
-  el("agentInput").value = svc
+  aiBridgeDraft(svc
     ? "Baca layanan aktif " + svc.name + " lalu ringkas isinya. Baca saja; jangan klik, ketik, atau kirim apa pun tanpa izin saya."
-    : "Ringkas layanan yang sedang aktif. Baca saja; jangan klik, ketik, atau kirim apa pun tanpa izin saya.";
-  el("agentInput").focus();
+    : "Ringkas layanan yang sedang aktif. Baca saja; jangan klik, ketik, atau kirim apa pun tanpa izin saya.");
 });
 el("aiSumChatsBtn")?.addEventListener("click", () => {
-  el("agentInput").value = "Ringkas chat WhatsApp yang belum dibaca dari panel notifikasi: siapa, perlu dibalas apa, urut prioritas. Siapkan draft saja; jangan kirim tanpa izin saya.";
-  el("agentInput").focus();
+  aiBridgeDraft("Ringkas chat WhatsApp yang belum dibaca dari panel notifikasi: siapa, perlu dibalas apa, urut prioritas. Siapkan draft saja; jangan kirim tanpa izin saya.");
 });
 el("xlMuseAnalyzeBtn")?.addEventListener("click", async () => {
   await openAgentDrawer();
-  el("agentInput").value = "Analisis file Excel yang sedang terbuka dan beri ringkasan.";
-  el("agentInput").focus();
+  aiBridgeDraft("Analisis file Excel yang sedang terbuka dan beri ringkasan.");
 });
 onResizeCoalesced("excel", () => xlEmbedSync(false));
 if (window.ResizeObserver) {
@@ -11947,8 +11952,7 @@ document.addEventListener("keydown", (e) => {
 // (preview diff + backup + audit + STOP sudah di tool AI).
 async function aiExcelAsk(prompt) {
   await openAgentDrawer();
-  el("agentInput").value = prompt + " Baca dulu saja; kalau perlu mengubah sel, minta izin saya dulu dan tampilkan preview perubahannya.";
-  el("agentInput").focus();
+  aiBridgeDraft(prompt + " Baca dulu saja; kalau perlu mengubah sel, minta izin saya dulu dan tampilkan preview perubahannya.");
 }
 el("xlAiTotalBtn")?.addEventListener("click", () => aiExcelAsk("Hitung total kolom yang sedang aktif di Excel ini dan jelaskan dari sel mana saja."));
 el("xlAiAnomaliBtn")?.addEventListener("click", () => aiExcelAsk("Cari data yang aneh atau tidak konsisten di sheet Excel yang sedang terbuka."));
