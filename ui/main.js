@@ -5200,6 +5200,7 @@ el("dlClearDone").addEventListener("click", () => {
 // watermark moves (inboxUnreadSnapshot), so the badge can
 // clear immediately while the dots stay until the next open.
 let inboxItems = [];
+let waChatItems = [];
 // Ringkasan unread lama per layanan (v0.3.19-23): badge WA
 // 99+/68 berasal dari judul, sedangkan notifikasi lama bisa
 // tidak pernah ter-record/SW sudah bersih. Satu baris ringkas
@@ -5211,19 +5212,73 @@ function saveUnreadSummary() {
   try { scheduleConfigSave(); } catch {}
 }
 function inboxKey(n) {
-  return [n.service_id || "", n.at_ms || 0, n.title || "", n.body || "", n.summary ? "summary" : (n.tag || "")].join("|");
+  return [n.service_id || "", n.at_ms || 0, n.title || "", n.body || "", n.summary ? "summary" : (n.waChat ? "wa:" + (n.chat_key || n.title || "") : (n.tag || ""))].join("|");
+}
+function waTimeApprox(label, fallback) {
+  const text = String(label || "").trim().toLowerCase();
+  const now = new Date();
+  const day = (offset, h = 12, m = 0) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset, h, m).getTime();
+  let m = text.match(/^(\d{1,2})[.:](\d{2})$/);
+  if (m) return day(0, +m[1], +m[2]);
+  if (text === "kemarin" || text === "yesterday") return day(1);
+  const days = { minggu:0, senin:1, selasa:2, rabu:3, kamis:4, jumat:5, sabtu:6, sunday:0, monday:1, tuesday:2, wednesday:3, thursday:4, friday:5, saturday:6 };
+  if (text in days) {
+    let offset = (now.getDay() - days[text] + 7) % 7;
+    if (!offset) offset = 7;
+    return day(offset);
+  }
+  m = text.match(/^(\d{1,2})[\/-](\d{1,2})(?:[\/-](\d{2,4}))?$/);
+  if (m) {
+    let year = m[3] ? +m[3] : now.getFullYear();
+    if (year < 100) year += 2000;
+    return new Date(year, +m[2] - 1, +m[1], 12, 0).getTime();
+  }
+  return fallback || Date.now();
 }
 function inboxAllItems() {
+  const details = waChatItems
+    .filter(c => c && c.unread > 0 && svcById(c.service_id) && notifModeOf(svcById(c.service_id)) !== "deny")
+    .map(c => ({
+      service_id: c.service_id,
+      title: c.name || "(tanpa nama)",
+      body: c.preview || "(tanpa cuplikan)",
+      at_ms: waTimeApprox(c.time_label, c.at_ms),
+      seen_at_ms: c.at_ms || Date.now(),
+      time_label: c.time_label || "",
+      unread_count: c.unread,
+      muted_chat: !!c.muted,
+      pinned_chat: !!c.pinned,
+      chat_key: c.chat_key || "",
+      order: c.order || 0,
+      waChat: true,
+    }));
+  const detailByService = new Map();
+  for (const d of details) detailByService.set(d.service_id, (detailByService.get(d.service_id) || 0) + d.unread_count);
   const summaries = Object.entries(unreadSummary)
     .filter(([id, v]) => v && v.count > 0 && svcById(id))
-    .map(([service_id, v]) => ({
-      service_id,
-      title: v.count + " pesan belum dibaca",
-      body: "Terakhir terlihat dari badge. Klik untuk membuka akun ini.",
-      at_ms: v.at_ms || Date.now(),
-      summary: true,
-    }));
-  return [...summaries, ...inboxItems].sort((a, b) => b.at_ms - a.at_ms);
+    .map(([service_id, v]) => {
+      const shown = detailByService.get(service_id) || 0;
+      const residual = Math.max(0, v.count - shown);
+      if (!residual) return null;
+      return {
+        service_id,
+        title: residual + " pesan lain belum dibaca",
+        body: shown
+          ? "Detail di atas baru sebagian dari daftar terlihat. Klik untuk membuka akun ini."
+          : "Terakhir terlihat dari badge. Klik untuk membuka akun ini.",
+        at_ms: v.at_ms || Date.now(),
+        summary: true,
+      };
+    })
+    .filter(Boolean);
+  const detailKeys = new Set(details.map(d => d.service_id + "|" + d.title.toLowerCase()));
+  const history = inboxItems.filter(n => {
+    const svc = svcById(n.service_id);
+    if (!svc || hostOf(svc.url) !== "web.whatsapp.com") return true;
+    return !detailKeys.has(n.service_id + "|" + String(n.title || "").toLowerCase());
+  });
+  return [...details, ...summaries, ...history]
+    .sort((a, b) => (b.at_ms - a.at_ms) || ((a.order || 0) - (b.order || 0)));
 }
 let inboxSeenAt = parseInt(localStorage.getItem("lokana.notifSeenAt") || "0", 10) || 0;
 let inboxUnreadSnapshot = new Set();
@@ -5282,7 +5337,7 @@ function inboxDayLabel(ms) {
 function renderInbox() {
   const allInboxItems = inboxAllItems();
   const inboxSig = renderSig([
-    allInboxItems.map(x => [x.at_ms, x.service_id || "", x.title || "", x.body || ""].join("|")).join(";"),
+    allInboxItems.map(x => [x.at_ms, x.service_id || "", x.title || "", x.body || "", x.unread_count || "", x.time_label || "", x.chat_key || ""].join("|")).join(";"),
     [...inboxUnreadSnapshot].sort().join(","),
     services.map(x => x.id + x.name).join(","),
   ]);
@@ -5349,7 +5404,7 @@ function renderInbox() {
     svc.textContent = s ? s.name : n.service_id;
     const time = document.createElement("span");
     time.className = "inboxTime";
-    time.textContent = relTimeNotif(n.at_ms);
+    time.textContent = n.time_label || relTimeNotif(n.at_ms);
     head.append(svc, time);
     if (unread) {
       const dot = document.createElement("span");
@@ -5360,6 +5415,13 @@ function renderInbox() {
     const title = document.createElement("div");
     title.className = "inboxTitle";
     title.textContent = n.title || "(tanpa judul)";
+    if (n.waChat && n.unread_count) {
+      const pill = document.createElement("span");
+      pill.className = "inboxUnreadPill" + (n.muted_chat ? " muted" : "");
+      pill.textContent = n.unread_count > 99 ? "99+" : String(n.unread_count);
+      pill.title = n.unread_count + " pesan belum dibaca" + (n.muted_chat ? " (chat dibisukan)" : "");
+      title.appendChild(pill);
+    }
     main.append(head, title);
     if (n.body) {
       const body = document.createElement("div");
@@ -5367,14 +5429,40 @@ function renderInbox() {
       body.textContent = n.body;
       main.appendChild(body);
     }
+    if (n.waChat && (n.muted_chat || n.pinned_chat || Date.now() - (n.seen_at_ms || 0) > 120000)) {
+      const meta = document.createElement("div");
+      meta.className = "inboxMeta";
+      meta.textContent = [
+        n.pinned_chat ? "Disematkan" : "",
+        n.muted_chat ? "Dibisukan" : "",
+        Date.now() - (n.seen_at_ms || 0) > 120000 ? "Terakhir terlihat " + relTimeNotif(n.seen_at_ms) : "",
+      ].filter(Boolean).join(" · ");
+      main.appendChild(meta);
+    }
     row.append(ic, main);
     if (s && !disabled.has(s.id)) {
       row.classList.add("clickable");
-      row.title = "Buka " + s.name;
-      // The same path as a sidebar click: switchTo carries
-      // the split-swap semantics and closes the panels (which
-      // restores the service rect the drawer pushed).
-      row.addEventListener("click", () => switchTo(s));
+      row.title = n.waChat ? "Lihat chat " + n.title + " di " + s.name : "Buka " + s.name;
+      const openTarget = async () => {
+        await switchTo(s);
+        if (n.waChat) {
+          setTimeout(() => {
+            invoke("open_wa_chat", { id: s.id, name: n.title, preview: n.body }).catch(() => {
+              showToast("Chat belum bisa dibuka otomatis. Akun " + s.name + " sudah dibuka.");
+            });
+          }, 450);
+        }
+      };
+      row.addEventListener("click", openTarget);
+      if (n.waChat) {
+        const show = document.createElement("button");
+        show.type = "button";
+        show.className = "inboxShowBtn";
+        show.textContent = "Lihat chat";
+        show.setAttribute("aria-label", "Lihat chat " + n.title + " di " + s.name);
+        show.addEventListener("click", (ev) => { ev.stopPropagation(); openTarget(); });
+        row.appendChild(show);
+      }
     }
     list.appendChild(row);
   }
@@ -5382,6 +5470,10 @@ function renderInbox() {
 }
 
 async function openInbox() {
+  try {
+    const chats = await invoke("wa_chats_list");
+    if (Array.isArray(chats)) waChatItems = chats;
+  } catch { /* snapshot lama tetap dipakai, berlabel terakhir terlihat */ }
   try {
     const list = await invoke("notifications_list");
     if (Array.isArray(list)) {
@@ -5477,6 +5569,7 @@ el("inboxClear").addEventListener("click", () => {
     onOk: async () => {
       await invoke("notifications_clear").catch(() => {});
       inboxItems = [];
+      waChatItems = [];
       unreadSummary = {};
       saveUnreadSummary();
       renderInboxBadge(false);
@@ -5518,6 +5611,20 @@ window.__TAURI__.event.listen("notif-added", (e) => {
   showServiceNotifToast(svc, svc ? svc.name + ": " + (n.title || "Pesan baru") + " — klik untuk membuka" : "");
 });
 
+window.__TAURI__.event.listen("wa-chats-updated", (e) => {
+  if (!Array.isArray(e.payload)) return;
+  waChatItems = e.payload;
+  if (!inboxPanel.hidden) renderInbox();
+  renderInboxBadge(false);
+});
+window.__TAURI__.event.listen("wa-open-result", (e) => {
+  const [, ok, reason] = Array.isArray(e.payload) ? e.payload : [];
+  if (ok) return;
+  showToast(reason === "ambiguous"
+    ? "Ada chat bernama sama, jadi Lokana tidak menebak. Pilih chatnya di WhatsApp."
+    : "Chat tidak ditemukan di daftar WhatsApp. Akunnya sudah dibuka.");
+});
+
 // A pointerdown on a service page while the drawer strip is
 // taken (v0.12.2; any drawer since v0.14.0): the bridge
 // reports the press, Rust gates it on the drawer flag (the
@@ -5529,6 +5636,10 @@ window.__TAURI__.event.listen("page-pointer", () => {
   drawerOutsidePress();
 });
 
+invoke("wa_chats_list").then((list) => {
+  waChatItems = Array.isArray(list) ? list : [];
+  if (!inboxPanel.hidden) renderInbox();
+}).catch(() => {});
 invoke("notifications_list").then((list) => {
   inboxItems = Array.isArray(list) ? list : [];
   renderInboxBadge(false);

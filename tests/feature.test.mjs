@@ -117,9 +117,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.19-25");
-assert.equal(tauriConf.version, "0.3.19-25");
-assert.ok(cargoToml.includes('version = "0.3.19-25"'));
+assert.equal(pkg.version, "0.3.19-26");
+assert.equal(tauriConf.version, "0.3.19-26");
+assert.ok(cargoToml.includes('version = "0.3.19-26"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -2209,7 +2209,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // fail-fast dialog modal. Tanpa bump versi.
 {
   const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkg.version, "0.3.19-25", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkg.version, "0.3.19-26", "penomoran kecil, tengah tetap 3");
   // 1 Stage marker LOKANA_COM_STAGE + label operasi di
   // Detail teknis timeout, stderr tail tidak dibuang.
   assert.ok(wsRs.includes('"LOKANA_COM_STAGE"')
@@ -2318,7 +2318,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // Tanpa bump versi.
 {
   const pkgJ = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkgJ.version, "0.3.19-25", "penomoran kecil, tengah tetap 3");
+  assert.equal(pkgJ.version, "0.3.19-26", "penomoran kecil, tengah tetap 3");
   // 1 Judul: subjek Excel eksplisit, bukan "Belum muncul" saja.
   assert.ok(html.includes("<strong>Excel belum muncul di dalam Lokana.</strong>"),
     "judul banner Excel belum muncul");
@@ -2735,8 +2735,8 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && glueS.includes("let base_lx = if rect.hide_sidebar { 0.0 } else { SIDEBAR_W };"),
     "embed glue Excel lx 0/208, ribbon utuh di bawah tab bar");
   // Versi tidak berubah (tugas tanpa rilis/bump).
-  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.19-25"'),
-    "versi 0.3.19-25");
+  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.19-26"'),
+    "versi 0.3.19-26");
   console.log("sidebar sembunyi total tests OK");
 }
 
@@ -3248,11 +3248,30 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 }
 
 
-// v0.3.19-25 veto inbox lanjutan.
+// v0.3.19-26 veto inbox lanjutan.
 {
   const bridge = readFileSync(new URL("../bridge/bridge.js", import.meta.url), "utf8");
   assert.ok(js.includes('"lokana.unreadSummary"') && js.includes("Terakhir terlihat dari badge"), "summary persist + label jujur");
   assert.ok(js.includes("activeId === id"), "nol sintetis tidak hapus summary");
   assert.ok(bridge.includes('location.hostname !== "web.whatsapp.com"'), "bridge SW hanya WA");
-  console.log("v0.3.19-25 inbox veto2 tests OK");
+  console.log("v0.3.19-26 inbox veto2 tests OK");
+}
+
+// v0.3.19-26 detail chat WA per kontak/grup + label Pengaturan.
+{
+  const bridge = readFileSync(new URL("../bridge/bridge.js", import.meta.url), "utf8");
+  const rust = readFileSync(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8");
+  assert.ok(bridge.includes('"wa-chats"') && bridge.includes("#pane-side"), "bridge membaca daftar chat WA");
+  assert.ok(bridge.includes("pesan belum dibaca") && bridge.includes("cell-frame-title"), "nama + unread per chat");
+  assert.ok(bridge.includes("__lokanaOpenWaChat") && bridge.includes('"ambiguous"'), "klik chat tepat, ambigu tidak menebak");
+  assert.ok(!bridge.includes("contenteditable") && !bridge.includes("dispatchEvent(new KeyboardEvent"), "tidak menyentuh composer/kirim");
+  assert.ok(rust.includes("wa_chats_list") && rust.includes("open_wa_chat"), "command detail + buka chat terdaftar");
+  assert.ok(rust.includes("Preview") && rust.includes("tidak dipersist"), "preview chat hanya memori");
+  assert.ok(js.includes("waChatItems") && js.includes("Lihat chat"), "panel rinci + tombol Lihat chat");
+  assert.ok(js.includes("pesan lain belum dibaca"), "sisa unread di luar daftar terlihat jujur");
+  assert.ok(css.includes(".inboxUnreadPill") && css.includes(".inboxShowBtn"), "pill unread + tombol show");
+  assert.ok(html.includes('id="settingsBtn"') && html.includes('<span class="btnLabel">Pengaturan</span>'), "label Pengaturan ada");
+  assert.ok(css.includes("#settingsBtn .msIcon") && !css.includes("#lockBtn .msIcon,#settingsBtn,#vpnBtn"), "bug lebar tombol Pengaturan diperbaiki");
+  assert.ok(css.includes("body:not(.showNames) #settingsBtn .btnLabel"), "mode ikon saja label sembunyi, tooltip/aria tetap");
+  console.log("v0.3.19-26 WA detail + Pengaturan tests OK");
 }

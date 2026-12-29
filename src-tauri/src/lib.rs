@@ -153,6 +153,10 @@ struct AppState {
     /// loaded back at startup, so the panel survives restarts.
     /// Capped at 200 in handle_bridge_message.
     page_notifications: Mutex<Vec<PageNotification>>,
+    /// Detail unread per chat WhatsApp (v0.3.19-26): state
+    /// snapshot dari DOM daftar chat, hanya di memori. Preview
+    /// isi chat tidak dipersist ke disk/config/export.
+    wa_chats: Mutex<Vec<WaChat>>,
     /// Generation counter for debouncing notification-store
     /// writes: a burst of incoming notifications schedules
     /// several writes, only the newest one touches the disk.
@@ -1048,6 +1052,21 @@ struct PageNotification {
     at_ms: u64,
     #[serde(default)]
     tag: String,
+}
+
+#[derive(Clone, serde::Serialize)]
+struct WaChat {
+    service_id: String,
+    chat_key: String,
+    name: String,
+    preview: String,
+    time_label: String,
+    unread: u64,
+    muted: bool,
+    pinned: bool,
+    order: u64,
+    complete: bool,
+    at_ms: u64,
 }
 
 fn unix_ms() -> u64 {
@@ -4033,7 +4052,7 @@ fn handle_bridge_message(app: &tauri::AppHandle, id: &str, text: &str) {
         return;
     }
     let msg_type = v.get("t").and_then(|x| x.as_str());
-    if msg_type != Some("agent_res") && text.len() > 8192 {
+    if msg_type != Some("agent_res") && msg_type != Some("wa-chats") && text.len() > 8192 {
         return;
     }
     let state = app.state::<AppState>();
@@ -4078,6 +4097,55 @@ fn handle_bridge_message(app: &tauri::AppHandle, id: &str, text: &str) {
                 NotifRecord::Replaced => schedule_persist_notifications(app),
                 NotifRecord::Dropped => {}
             }
+        }
+        Some("wa-chats") => {
+            // Policy deny per layanan berarti detail chat akun
+            // itu tidak dikumpulkan sama sekali.
+            let denied = {
+                let policy = state.notif_policy.lock().unwrap();
+                matches!(policy.get(id).map(String::as_str), Some("deny"))
+            };
+            if denied || *state.app_locked.lock().unwrap() {
+                state.wa_chats.lock().unwrap().retain(|c| c.service_id != id);
+                let list = state.wa_chats.lock().unwrap().clone();
+                let _ = app.emit_to(UI_LABEL, "wa-chats-updated", list);
+                return;
+            }
+            let complete = v.get("complete").and_then(|x| x.as_bool()).unwrap_or(false);
+            let now = unix_ms();
+            let mut chats = Vec::new();
+            if let Some(rows) = v.get("chats").and_then(|x| x.as_array()) {
+                for row in rows.iter().take(40) {
+                    let name = bridge_str(row, "name", 120);
+                    let unread = row.get("unread").and_then(|x| x.as_u64()).unwrap_or(0).min(9999);
+                    if name.trim().is_empty() || unread == 0 { continue; }
+                    chats.push(WaChat {
+                        service_id: id.to_string(),
+                        chat_key: bridge_str(row, "chat_key", 400),
+                        name,
+                        preview: bridge_str(row, "preview", 240),
+                        time_label: bridge_str(row, "time_label", 40),
+                        unread,
+                        muted: row.get("muted").and_then(|x| x.as_bool()).unwrap_or(false),
+                        pinned: row.get("pinned").and_then(|x| x.as_bool()).unwrap_or(false),
+                        order: row.get("order").and_then(|x| x.as_u64()).unwrap_or(0).min(10000),
+                        complete,
+                        at_ms: now,
+                    });
+                }
+            }
+            let list = {
+                let mut all = state.wa_chats.lock().unwrap();
+                all.retain(|c| c.service_id != id);
+                all.extend(chats);
+                all.clone()
+            };
+            let _ = app.emit_to(UI_LABEL, "wa-chats-updated", list);
+        }
+        Some("wa-open-result") => {
+            let ok = v.get("ok").and_then(|x| x.as_bool()).unwrap_or(false);
+            let reason = bridge_str(&v, "reason", 80);
+            let _ = app.emit_to(UI_LABEL, "wa-open-result", (id.to_string(), ok, reason));
         }
         Some("hello") => {
             // Liveness hello (v0.10.1): the bridge script is
@@ -4260,10 +4328,28 @@ fn notifications_list(state: State<'_, AppState>) -> Vec<PageNotification> {
 #[tauri::command]
 fn notifications_clear(app: tauri::AppHandle, state: State<'_, AppState>) {
     state.page_notifications.lock().unwrap().clear();
+    state.wa_chats.lock().unwrap().clear();
     state
         .notif_save_gen
         .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     persist_notifications(&app);
+}
+
+#[tauri::command]
+fn wa_chats_list(state: State<'_, AppState>) -> Vec<WaChat> {
+    state.wa_chats.lock().unwrap().clone()
+}
+
+/// Klik chat WhatsApp tepat dari panel. Argumen di-encode JSON
+/// oleh serde, bukan interpolasi string mentah ke kode JS.
+#[tauri::command]
+fn open_wa_chat(app: tauri::AppHandle, id: String, name: String, preview: String) -> Result<(), String> {
+    if !valid_id(&id) { return Err("id layanan tidak valid".into()); }
+    let wv = app.get_webview(&label_for(&id)).ok_or("layanan WhatsApp belum hidup")?;
+    let name_json = serde_json::to_string(&name.chars().take(120).collect::<String>()).unwrap_or_else(|_| "\"\"".into());
+    let preview_json = serde_json::to_string(&preview.chars().take(240).collect::<String>()).unwrap_or_else(|_| "\"\"".into());
+    let script = format!("window.__lokanaOpenWaChat && window.__lokanaOpenWaChat({name_json}, {preview_json});");
+    wv.eval(&script).map_err(|e| e.to_string())
 }
 
 /// Forget a service's per-webview bridge state (its webview
@@ -7016,6 +7102,7 @@ fn set_lock_idle(state: State<'_, AppState>, minutes: u32) {
 #[tauri::command]
 fn set_app_locked(state: State<'_, AppState>, locked: bool) {
     *state.app_locked.lock().unwrap() = locked;
+    if locked { state.wa_chats.lock().unwrap().clear(); }
 }
 
 /// Seconds since the last keyboard/mouse input anywhere in
@@ -7459,6 +7546,8 @@ pub fn run() {
             adblock_blocked_count,
             notifications_list,
             notifications_clear,
+            wa_chats_list,
+            open_wa_chat,
             lock_status,
             lock_setup,
             lock_verify,

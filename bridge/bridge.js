@@ -34,6 +34,10 @@
 //     from options.tag, "" when the page set none. Rust
 //     mirrors Notification API semantics — a repeated tag
 //     is the same notification updated, not a new one.)
+//   { v: 1, t: "wa-chats", complete: false, chats: [...] }
+//     (detail unread per chat dari DOM daftar chat WhatsApp;
+//     state, bukan event notifikasi)
+//   { v: 1, t: "wa-open-result", ok: true, reason: "" }
 //   { v: 1, t: "pagepointer" }   (v0.12.2: a pointerdown
 //     somewhere on the page, throttled here to at most one
 //     per 500 ms. It is the outside-click signal for the
@@ -174,6 +178,205 @@
   }
   setInterval(pollSwNotifs, 10000);
   setTimeout(pollSwNotifs, 1000);
+
+
+  // ------------------------------------------------------------
+  // Detail chat WhatsApp belum dibaca (v0.3.19-26).
+  // Service worker hanya memberi event notifikasi; daftar chat
+  // yang sudah lama unread tidak pernah jadi event. Karena itu
+  // panel membaca baris daftar chat yang sedang dirender WA Web.
+  // Daftar WA virtualized: snapshot ini jujur complete=false
+  // kecuali seluruh daftar muat di viewport. UI merekonsiliasi
+  // jumlah detail dengan badge judul dan menampilkan sisanya.
+  // Tidak ada kirim/balas otomatis; klik hanya atas perintah
+  // eksplisit pengguna dari panel Lokana.
+  // ------------------------------------------------------------
+  function waClean(s, n) {
+    return cap(String(s == null ? "" : s).replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, " ").replace(/\s+/g, " ").trim(), n);
+  }
+  function waRows() {
+    var pane = document.querySelector("#pane-side");
+    if (!pane) return [];
+    var rows = pane.querySelectorAll('[aria-label="Chat list"] [role="row"], [role="row"][data-testid^="list-item"], [role="listitem"]');
+    if (!rows.length) rows = pane.querySelectorAll('[role="row"]');
+    return Array.prototype.slice.call(rows);
+  }
+  function waName(row) {
+    var el = row.querySelector('[data-testid="cell-frame-title"] span[title], [data-testid="cell-frame-title"] [title], span[title]');
+    var name = el ? (el.getAttribute("title") || el.textContent) : "";
+    if (!name) {
+      var title = row.querySelector('[data-testid="cell-frame-title"]');
+      name = title ? title.textContent : "";
+    }
+    return waClean(name, 120);
+  }
+  function waUnread(row) {
+    var found = 0;
+    var nodes = row.querySelectorAll("[aria-label], [data-testid*='unread'], [data-testid*='badge']");
+    Array.prototype.forEach.call(nodes, function (el) {
+      var label = String(el.getAttribute("aria-label") || "");
+      var m = label.match(/(\d{1,4})\s*(?:pesan belum dibaca|unread messages?|mensajes no le[ií]dos)/i);
+      if (m) found = Math.max(found, parseInt(m[1], 10) || 0);
+      var testid = String(el.getAttribute("data-testid") || "");
+      var text = waClean(el.textContent, 12);
+      if (/unread|badge/i.test(testid) && /^\d{1,4}\+?$/.test(text)) {
+        found = Math.max(found, parseInt(text, 10) || 0);
+      }
+    });
+    if (!found) {
+      Array.prototype.forEach.call(row.querySelectorAll("span"), function (el) {
+        var text = waClean(el.textContent, 12);
+        if (!/^\d{1,3}\+?$/.test(text)) return;
+        var cls = String(el.className || "");
+        var label = String(el.getAttribute("aria-label") || "");
+        if (/unread|badge/i.test(cls + " " + label)) found = Math.max(found, parseInt(text, 10) || 0);
+      });
+    }
+    return found;
+  }
+  function waTime(row, lines) {
+    var el = row.querySelector('[data-testid="cell-frame-primary-detail"], [data-testid="cell-frame-secondary-detail"]');
+    var value = el ? waClean(el.textContent, 40) : "";
+    if (value) return value;
+    for (var i = 0; i < lines.length; i++) {
+      if (/^(\d{1,2}[.:]\d{2}|kemarin|yesterday|senin|selasa|rabu|kamis|jumat|sabtu|minggu|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{1,2}[\/-]\d{1,2}([\/-]\d{2,4})?)$/i.test(lines[i])) return lines[i];
+    }
+    return "";
+  }
+  function waPreview(row, name, timeLabel, unread) {
+    var el = row.querySelector('[data-testid="cell-frame-secondary"], [data-testid="last-message"], [data-testid="cell-frame-subtitle"]');
+    var value = el ? waClean(el.textContent, 240) : "";
+    if (value && value !== name) return value;
+    var lines = String(row.innerText || row.textContent || "").split(/\n+/).map(function (x) { return waClean(x, 240); }).filter(Boolean);
+    lines = lines.filter(function (line) {
+      return line !== name && line !== timeLabel && line !== String(unread) && line !== unread + "+" &&
+        !/^\d{1,4}\s*(pesan belum dibaca|unread messages?)$/i.test(line);
+    });
+    return lines.length ? lines[lines.length - 1] : "";
+  }
+  function waExtract(row, index, occurrence) {
+    var name = waName(row);
+    if (!name) return null;
+    var unread = waUnread(row);
+    if (!unread) return null;
+    var lines = String(row.innerText || row.textContent || "").split(/\n+/).map(function (x) { return waClean(x, 240); }).filter(Boolean);
+    var timeLabel = waTime(row, lines);
+    var preview = waPreview(row, name, timeLabel, unread);
+    var icons = Array.prototype.map.call(row.querySelectorAll("[data-icon]"), function (el) {
+      return String(el.getAttribute("data-icon") || "");
+    }).join(" ");
+    var labels = Array.prototype.map.call(row.querySelectorAll("[aria-label]"), function (el) {
+      return String(el.getAttribute("aria-label") || "");
+    }).join(" ");
+    var fingerprint = name.toLowerCase() + "|" + preview.toLowerCase();
+    occurrence[fingerprint] = (occurrence[fingerprint] || 0) + 1;
+    return {
+      chat_key: fingerprint + "|" + occurrence[fingerprint],
+      name: name,
+      preview: preview,
+      time_label: timeLabel,
+      unread: unread,
+      muted: /volume-off|mute|dibisukan|muted/i.test(icons + " " + labels),
+      pinned: /(^|\s)pin($|\s)|pinned|disematkan/i.test(icons + " " + labels),
+      order: index
+    };
+  }
+  var lastWaChatsHash = "";
+  function reportWaChats() {
+    try {
+      if (location.hostname !== "web.whatsapp.com") return;
+      var pane = document.querySelector("#pane-side");
+      if (!pane) return;
+      var occurrence = {};
+      var chats = [];
+      waRows().forEach(function (row, index) {
+        var chat = waExtract(row, index, occurrence);
+        if (chat && chats.length < 40) chats.push(chat);
+      });
+      var scroller = pane.querySelector('[aria-label="Chat list"]') || pane;
+      var complete = !scroller || scroller.scrollHeight <= scroller.clientHeight + 4;
+      var payload = { v: 1, t: "wa-chats", complete: complete, chats: chats };
+      var hash = JSON.stringify(payload);
+      if (hash === lastWaChatsHash) return;
+      lastWaChatsHash = hash;
+      post(payload);
+    } catch (e) {}
+  }
+  var waChatsTimer = 0;
+  function scheduleWaChats() {
+    if (waChatsTimer) return;
+    waChatsTimer = setTimeout(function () { waChatsTimer = 0; reportWaChats(); }, 700);
+  }
+  try {
+    if (location.hostname === "web.whatsapp.com") {
+      setInterval(reportWaChats, 5000);
+      setTimeout(reportWaChats, 1200);
+      var waObserver = new MutationObserver(scheduleWaChats);
+      var startWaObserver = function () {
+        var pane = document.querySelector("#pane-side");
+        if (pane) waObserver.observe(pane, { childList: true, subtree: true, characterData: true });
+        else setTimeout(startWaObserver, 1500);
+      };
+      startWaObserver();
+    }
+  } catch (e) {}
+
+  // Klik chat tepat atas perintah panel. Cari ulang saat klik,
+  // gulir daftar virtual bila perlu, dan jangan klik bila
+  // kandidat nama+preview ambigu. Tidak menyentuh composer.
+  window.__lokanaOpenWaChat = function (name, preview) {
+    var wantedName = waClean(name, 120).toLowerCase();
+    var wantedPreview = waClean(preview, 240).toLowerCase();
+    var pane = document.querySelector("#pane-side");
+    var scroller = pane && (pane.querySelector('[aria-label="Chat list"]') || pane);
+    var originalScroll = scroller ? scroller.scrollTop : 0;
+    function candidates() {
+      var occurrence = {};
+      var exact = [], byName = [];
+      waRows().forEach(function (row, index) {
+        var chatName = waName(row);
+        if (!chatName || chatName.toLowerCase() !== wantedName) return;
+        var unread = waUnread(row);
+        var lines = String(row.innerText || row.textContent || "").split(/\n+/).map(function (x) { return waClean(x, 240); }).filter(Boolean);
+        var chatPreview = waPreview(row, chatName, waTime(row, lines), unread).toLowerCase();
+        byName.push(row);
+        if (!wantedPreview || chatPreview === wantedPreview) exact.push(row);
+      });
+      return exact.length ? exact : byName;
+    }
+    function finish(ok, reason) {
+      if (!ok && scroller) scroller.scrollTop = originalScroll;
+      post({ v: 1, t: "wa-open-result", ok: !!ok, reason: cap(reason || "", 80) });
+    }
+    function clickRow(row) {
+      var target = row.querySelector('[data-testid="cell-frame-container"], [data-testid="cell-frame-title"]') || row;
+      ["pointerdown", "mousedown", "pointerup", "mouseup", "click"].forEach(function (type) {
+        try { target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window })); } catch (e) {}
+      });
+      if (typeof target.click === "function") target.click();
+    }
+    var step = 0;
+    function search() {
+      var found = candidates();
+      if (found.length === 1) { clickRow(found[0]); finish(true, ""); return; }
+      if (found.length > 1) { finish(false, "ambiguous"); return; }
+      if (!scroller || step >= 40) { finish(false, "not-found"); return; }
+      var before = scroller.scrollTop;
+      scroller.scrollTop = before + Math.max(240, scroller.clientHeight * 0.8);
+      step++;
+      setTimeout(function () {
+        if (scroller.scrollTop === before && step > 1) {
+          var again = candidates();
+          if (again.length === 1) { clickRow(again[0]); finish(true, ""); }
+          else finish(false, again.length > 1 ? "ambiguous" : "not-found");
+          return;
+        }
+        search();
+      }, 140);
+    }
+    if (scroller) scroller.scrollTop = 0;
+    setTimeout(search, 80);
+  };
 
   // ------------------------------------------------------------
   // Outside-click signal for the notification drawer
