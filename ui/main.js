@@ -2066,6 +2066,103 @@ function updateBadge(id, popped) {
   if (id === popId) popId = null;
 }
 
+
+// Drag-and-drop urutan sidebar (v0.3.19-20): seret baris layanan
+// ke posisi baru, urutan array services tersimpan persis seperti
+// Kelola. Klik biasa tetap switch (ambang 7px), scroll tetap
+// jalan sebelum ambang, Alt+Panah atas/bawah untuk keyboard.
+function moveServiceInList(list, id, targetId, after) {
+  const from = list.findIndex(x => x.id === id);
+  const to = list.findIndex(x => x.id === targetId);
+  if (from < 0 || to < 0 || id === targetId) return list.slice();
+  const out = list.slice();
+  const [item] = out.splice(from, 1);
+  let insert = out.findIndex(x => x.id === targetId);
+  if (after) insert += 1;
+  out.splice(insert, 0, item);
+  return out;
+}
+let sidebarDragSuppressClick = 0;
+function commitSidebarOrder(id, targetId, after, targetGroup) {
+  const item = svcById(id), target = svcById(targetId);
+  if (!item || !target || id === targetId) return false;
+  services = moveServiceInList(services, id, targetId, after);
+  // Menyeberang grup berarti ikut grup tujuan; tanpa ini header
+  // grup lama muncul lagi di tengah dan urutan terlihat acak.
+  const g = targetGroup !== undefined ? targetGroup : groupOf(target);
+  if (g) item.group = g; else delete item.group;
+  store.save(services);
+  render();
+  const btn = nav.querySelector('.svc[data-svc="' + id + '"]');
+  if (btn) btn.focus({ preventScroll: true });
+  return true;
+}
+function moveSidebarServiceBy(id, dir) {
+  const rail = railServices();
+  const i = rail.findIndex(x => x.id === id);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= rail.length) return false;
+  return commitSidebarOrder(id, rail[j].id, dir > 0);
+}
+function attachSidebarDrag(b, s) {
+  b.setAttribute("aria-keyshortcuts", "Alt+ArrowUp Alt+ArrowDown");
+  b.title += " — seret untuk mengatur urutan, Alt+Panah untuk pindah";
+  b.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || e.pointerType === "touch") return;
+    const startY = e.clientY, startScroll = nav.scrollTop;
+    let dragging = false, cancelled = false, target = null, after = false, targetGroup;
+    const clearMarks = () => nav.querySelectorAll(".dropBefore,.dropAfter").forEach(x => x.classList.remove("dropBefore", "dropAfter"));
+    const onMove = (ev) => {
+      if (!dragging && Math.abs(ev.clientY - startY) < 7) return;
+      if (!dragging) {
+        dragging = true;
+        b.classList.add("dragging");
+        nav.classList.add("dragging");
+        try { b.setPointerCapture(ev.pointerId); } catch (_) {}
+      }
+      ev.preventDefault();
+      b.style.transform = "translateY(" + (ev.clientY - startY - (nav.scrollTop - startScroll)) + "px)";
+      const navRect = nav.getBoundingClientRect();
+      if (ev.clientY < navRect.top + 36) nav.scrollTop -= 12;
+      else if (ev.clientY > navRect.bottom - 36) nav.scrollTop += 12;
+      clearMarks(); target = null; targetGroup = undefined;
+      for (const child of nav.children) {
+        if (child === b) continue;
+        const r = child.getBoundingClientRect();
+        if (ev.clientY < r.top || ev.clientY > r.bottom) continue;
+        if (child.classList.contains("svc") && child.dataset.svc) {
+          target = child.dataset.svc;
+          after = ev.clientY > r.top + r.height / 2;
+          child.classList.add(after ? "dropAfter" : "dropBefore");
+        } else if (child.classList.contains("grpHead") && child.dataset.group) {
+          const first = railServices().find(x => groupOf(x) === child.dataset.group && x.id !== s.id);
+          if (first) { target = first.id; after = false; targetGroup = child.dataset.group; child.classList.add("dropAfter"); }
+        }
+        break;
+      }
+    };
+    const onKey = (ev) => { if (ev.key === "Escape" && dragging) { cancelled = true; onUp(ev); } };
+    const onUp = (ev) => {
+      b.removeEventListener("pointermove", onMove);
+      b.removeEventListener("pointerup", onUp);
+      b.removeEventListener("pointercancel", onUp);
+      document.removeEventListener("keydown", onKey, true);
+      if (!dragging) return;
+      sidebarDragSuppressClick = Date.now();
+      b.classList.remove("dragging");
+      nav.classList.remove("dragging");
+      b.style.transform = "";
+      clearMarks();
+      if (target && !cancelled) commitSidebarOrder(s.id, target, after, targetGroup);
+      else render();
+    };
+    b.addEventListener("pointermove", onMove);
+    b.addEventListener("pointerup", onUp);
+    b.addEventListener("pointercancel", onUp);
+    document.addEventListener("keydown", onKey, true);
+  });
+}
+
 function render() {
   syncWelcome();
   document.body.classList.toggle("showNames", showNames);
@@ -2111,7 +2208,7 @@ function render() {
     const g = groupOf(s);
     if (g !== prevGroup && (g || prevGroup)) {
       const sep = document.createElement("div");
-      sep.className = "svcSep grpHead";
+      sep.className = "svcSep grpHead" + (g ? "" : " grpSepPlain");
       if (g) {
         sep.dataset.group = g;
         sep.innerHTML = msIcon(collapsedGroups.has(g) ? "chevron_right" : "expand_more", "msIcon msIconSm grpChev"); sep.append(document.createTextNode(g));
@@ -2191,13 +2288,17 @@ function render() {
       b.appendChild(bd);
       if (s.id === popId) popBadge(bd);
     }
-    b.addEventListener("click", () => switchTo(s));
+    attachSidebarDrag(b, s);
+    b.addEventListener("click", () => { if (Date.now() - sidebarDragSuppressClick > 250) switchTo(s); });
     b.addEventListener("contextmenu", async (e) => {
       e.preventDefault();
       await openCtx(s);
     });
     b.addEventListener("keydown", async (e) => {
-      if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+      if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+        e.preventDefault();
+        moveSidebarServiceBy(s.id, e.key === "ArrowUp" ? -1 : 1);
+      } else if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
         e.preventDefault();
         await openCtx(s);
       }
@@ -11105,7 +11206,8 @@ function renderTabs() {
     x.setAttribute("aria-label", "Tutup " + s.name);
     x.addEventListener("click", (e) => { e.stopPropagation(); closeTabService(s); });
     b.appendChild(x);
-    b.addEventListener("click", () => switchTo(s));
+    attachSidebarDrag(b, s);
+    b.addEventListener("click", () => { if (Date.now() - sidebarDragSuppressClick > 250) switchTo(s); });
     box.appendChild(b);
   }
   const xb = document.createElement("button");

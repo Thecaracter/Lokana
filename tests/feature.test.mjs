@@ -3153,3 +3153,19 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(!/\.excelMain\{[^}]*theme-motif|body::before\{[^}]*theme-motif/.test(block), "motif tidak masuk pane WA/Excel");
   console.log("v0.3.19-20 theme motif assets tests OK");
 }
+
+// v0.3.19-20 drag urutan sidebar + spacing grup konsisten.
+{
+  const fn = js.slice(js.indexOf("function moveServiceInList"), js.indexOf("let sidebarDragSuppressClick"));
+  const move = new Function(fn + "; return moveServiceInList;")();
+  const list = [{id:"wa"},{id:"ima"},{id:"codingin"},{id:"wa2"}];
+  assert.deepEqual(move(list,"wa2","wa",false).map(x=>x.id),["wa2","wa","ima","codingin"],"WhatsApp 2 bisa ke atas");
+  assert.deepEqual(move(list,"wa","codingin",true).map(x=>x.id),["ima","codingin","wa","wa2"]);
+  assert.deepEqual(move(list,"wa","wa",true).map(x=>x.id),["wa","ima","codingin","wa2"]);
+  assert.ok(js.includes("store.save(services)") && js.includes("attachSidebarDrag(b, s)"), "urutan drag tersimpan");
+  assert.ok(js.includes("Alt+ArrowUp") && js.includes("moveSidebarServiceBy"), "keyboard reorder");
+  assert.ok(js.includes("sidebarDragSuppressClick"), "klik sesudah drag tidak switch");
+  assert.ok(css.includes(".svcSep.grpSepPlain{height:8px!important"), "separator polos tidak berjarak header grup");
+  assert.ok(css.includes(".svc.dropBefore") && css.includes(".svc.dragging"), "indikator drop drag");
+  console.log("v0.3.19-20 sidebar drag order tests OK");
+}
