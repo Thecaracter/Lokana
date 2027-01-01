@@ -1,5 +1,6 @@
 import assert from "node:assert";
 import { readFileSync, existsSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 const html = readFileSync("ui/index.html", "utf8").replace(/\r\n/g, "\n"); // Windows checkout CRLF
 const js = readFileSync("ui/main.js", "utf8").replace(/\r\n/g, "\n");
 const css = readFileSync("ui/style.css", "utf8").replace(/\r\n/g, "\n");
@@ -1890,9 +1891,14 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && agentRs.includes("execute_ai_parity_tool"),
     "Muse MCP dan API-key agent: registry sama");
   assert.ok(wsRs.includes("xl_excel_com_read_active") && wsRs.includes("Batas baca workbook aktif adalah 500 cell")
+    && wsRs.includes("#[tauri::command]\npub async fn xl_excel_com_read_active")
     && js.includes('case "lokana_excel_read_active"')
     && libRs.includes("workspace::xl_excel_com_read_active"),
     "MCP dapat membaca range live workbook aktif dengan batas dan executor GUI");
+  assert.ok(aiRs.includes("active_excel_read_schema_requires_explicit_bounded_range_inputs")
+    && wsRs.includes("excel_range_cell_count_is_bounded_and_validated")
+    && wsRs.includes("replace_file_failure_preserves_existing_destination"),
+    "Excel aktif: skema, range bounds, dan atomic replace punya unit tests");
   assert.ok(js.includes("executeAiCommand") && js.includes('invoke("ai_poll")')
     && js.includes('invoke("ai_cmd_result"'),
     "executor GUI + poll gabungan");
@@ -2770,6 +2776,52 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
       "if (enabled && cur && cur !== lastInitialSeen)"]) {
     assert.ok(yt.includes(marker), `youtube.js memuat ${marker}`);
   }
+  // Execute the actual page script in a small browser-like sandbox:
+  // disabled mode must leave both initial assignments and fetch responses
+  // untouched, and turning it back on must resume initial-response pruning.
+  const styleNodes = new Map();
+  const documentMock = {
+    documentElement: {},
+    head: { appendChild(node) { styleNodes.set(node.id, node); } },
+    getElementById(id) { return styleNodes.get(id) || null; },
+    createElement() { return { id: "", textContent: "", remove() { styleNodes.delete(this.id); } }; },
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+    addEventListener() {},
+  };
+  let cloneCalls = 0;
+  const untouchedResponse = {
+    headers: { get() { return "application/json"; } },
+    clone() { cloneCalls++; throw new Error("disabled fetch must not inspect clone"); },
+  };
+  const windowMock = {
+    __lokanaYtAdblockEnabled: false,
+    fetch: async () => untouchedResponse,
+  };
+  runInNewContext(yt, {
+    window: windowMock,
+    document: documentMock,
+    location: { hostname: "www.youtube.com", href: "https://www.youtube.com/watch?v=test" },
+    MutationObserver: class { observe() {} },
+    setTimeout() { return 1; },
+    URL,
+    WeakSet,
+    WeakMap,
+  });
+  const disabledInitial = { adPlacements: [{ ad: true }], videoDetails: { videoId: "off" } };
+  windowMock.ytInitialPlayerResponse = disabledInitial;
+  assert.ok(disabledInitial.adPlacements, "toggle off leaves newly assigned player response unchanged");
+  const fetchResult = await windowMock.fetch("https://www.youtube.com/youtubei/v1/player");
+  assert.strictEqual(fetchResult, untouchedResponse, "toggle off returns the original fetch response");
+  assert.equal(cloneCalls, 0, "toggle off does not inspect/clone the response");
+  windowMock.__lokanaSetYtAdblockEnabled(true);
+  const enabledInitial = { adPlacements: [{ ad: true }], videoDetails: { videoId: "on" } };
+  windowMock.ytInitialPlayerResponse = enabledInitial;
+  assert.ok(!("adPlacements" in enabledInitial), "toggle on resumes player-response pruning");
+  windowMock.__lokanaSetYtAdblockEnabled(false);
+  const disabledAgain = { playerAds: [{ ad: true }], videoDetails: { videoId: "off-again" } };
+  windowMock.ytInitialPlayerResponse = disabledAgain;
+  assert.ok(disabledAgain.playerAds, "turning toggle off again stops pruning immediately");
   const eng = readFileSync("src-tauri/src/adblock_engine.rs", "utf8");
   for (const rule of ["||youtube.com/pagead/", "@@||youtube.com/ptracking^$important",
       "||youtube.com/youtubei/v1/player/ad_break",

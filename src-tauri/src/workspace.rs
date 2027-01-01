@@ -2983,11 +2983,7 @@ fn xl_excel_com_read_active_sync(
     if sheet.trim().is_empty() || sheet.len() > 128 || sheet.chars().any(|c| c.is_control()) {
         return Err("Nama sheet tidak valid.".into());
     }
-    if range.is_empty() || range.len() > 64 || !range.chars().all(|c| c.is_ascii_alphanumeric() || c == ':' || c == '$') {
-        return Err("Range tidak valid. Contoh: A1 atau A1:F20.".into());
-    }
-    let cells = excel_range_cell_count(&range).ok_or("Format range tidak valid atau terlalu besar.")?;
-    if cells > 500 { return Err("Batas baca workbook aktif adalah 500 cell per panggilan.".into()); }
+    let cells = validate_excel_active_range(&range)?;
 
     #[cfg(not(target_os = "windows"))]
     { let _ = (target, sheet, range); return Err("Baca workbook aktif melalui Excel asli hanya tersedia di Windows.".into()); }
@@ -3047,6 +3043,18 @@ fn excel_range_cell_count(range: &str) -> Option<usize> {
     let (c2, r2) = match parts.next() { Some(v) => cell(v)?, None => (c1, r1) };
     if parts.next().is_some() || c2 < c1 || r2 < r1 { return None; }
     (c2 - c1 + 1).checked_mul(r2 - r1 + 1)
+}
+
+fn validate_excel_active_range(range: &str) -> Result<usize, String> {
+    if range.is_empty() || range.len() > 64 || !range.chars().all(|c| c.is_ascii_alphanumeric() || c == ':' || c == '$') {
+        return Err("Range tidak valid. Contoh: A1 atau A1:F20.".into());
+    }
+    let cells = excel_range_cell_count(range)
+        .ok_or_else(|| "Format range tidak valid atau terlalu besar.".to_string())?;
+    if cells > 500 {
+        return Err("Batas baca workbook aktif adalah 500 cell per panggilan.".into());
+    }
+    Ok(cells)
 }
 
 fn xl_excel_com_action_sync(
@@ -7196,10 +7204,52 @@ mod tests {
         assert_eq!(excel_range_cell_count("A1"), Some(1));
         assert_eq!(excel_range_cell_count("$B$2:D4"), Some(9));
         assert_eq!(excel_range_cell_count("A1:Z20"), Some(520));
+        assert_eq!(excel_range_cell_count("a1:b2"), Some(4));
+        assert_eq!(excel_range_cell_count("XFD1048576"), Some(1));
         assert_eq!(excel_range_cell_count("D4:B2"), None);
         assert_eq!(excel_range_cell_count("A0"), None);
+        assert_eq!(excel_range_cell_count("A1:B0"), None);
+        assert_eq!(excel_range_cell_count("A1:B501"), Some(1002));
         assert_eq!(excel_range_cell_count("A1:B2:C3"), None);
         assert_eq!(excel_range_cell_count("A1:bad!"), None);
+        assert_eq!(excel_range_cell_count("A1:1048577"), None);
+        assert_eq!(excel_range_cell_count("A1:ZZZZZZZZZZZZZZZZZZZZ1"), None);
+    }
+
+    #[test]
+    fn active_excel_range_enforces_exact_500_cell_limit() {
+        assert_eq!(validate_excel_active_range("A1:J50").unwrap(), 500);
+        assert!(validate_excel_active_range("A1:J51").unwrap_err().contains("500 cell"));
+        assert!(validate_excel_active_range("").is_err());
+        assert!(validate_excel_active_range("A1,Sheet2!B2").is_err());
+        assert!(validate_excel_active_range("A1:ZZZZZZZZZZZZZZZZZZZZ1").is_err());
+    }
+
+    #[test]
+    fn replace_file_replaces_existing_destination_without_delete_gap() {
+        let dir = temp_dir("replace-existing");
+        let src = dir.join("replacement.tmp");
+        let dest = dir.join("workbook.xlsx");
+        std::fs::write(&src, b"new contents").unwrap();
+        std::fs::write(&dest, b"old contents").unwrap();
+
+        replace_file(&src, &dest).expect("replace existing destination");
+
+        assert_eq!(std::fs::read(&dest).unwrap(), b"new contents");
+        assert!(!src.exists(), "temporary source should be moved");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn replace_file_failure_preserves_existing_destination() {
+        let dir = temp_dir("replace-failure");
+        let missing = dir.join("missing.tmp");
+        let dest = dir.join("workbook.xlsx");
+        std::fs::write(&dest, b"old contents").unwrap();
+
+        assert!(replace_file(&missing, &dest).is_err());
+        assert_eq!(std::fs::read(&dest).unwrap(), b"old contents");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

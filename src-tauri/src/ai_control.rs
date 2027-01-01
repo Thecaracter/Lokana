@@ -725,7 +725,6 @@ mod tests {
                       "lokana_workbook_activate", "lokana_workbook_close",
                       "lokana_file_open", "lokana_excel_edit", "lokana_excel_save",
                       "lokana_excel_read_active",
-                      "lokana_excel_read_active",
                      "lokana_draft_chat", "lokana_send_chat", "lokana_stop"] {
             assert!(mcp.iter().any(|n| n == must), "tool parity hilang: {must}");
         }
@@ -734,6 +733,8 @@ mod tests {
         assert!(needs_confirm("lokana_click"));
         assert!(!needs_confirm("lokana_context"));
         assert!(!needs_confirm("lokana_draft_chat"), "draft saja, kirim yang konfirmasi");
+        assert!(!needs_confirm("lokana_excel_read_active"), "read aktif tidak minta consent tulis");
+        assert!(!stop_blocks("lokana_excel_read_active", true), "STOP tetap mengizinkan read-only");
     }
 
     #[test]
@@ -865,6 +866,28 @@ mod tests {
         assert!(validate("lokana_excel_save", &json!({})).is_err(),
             "excel_save wajib path target");
         assert!(validate("lokana_excel_save", &json!({"path":"D:/a.xlsx"})).is_ok());
+    }
+
+    #[test]
+    fn active_excel_read_schema_requires_explicit_bounded_range_inputs() {
+        let def = tool_def("lokana_excel_read_active").expect("tool terdaftar");
+        let schema = schema(def);
+        assert_eq!(schema["required"], json!(["path", "sheet", "range"]));
+        assert_eq!(schema["properties"]["path"]["type"], "string");
+        assert_eq!(schema["properties"]["sheet"]["type"], "string");
+        assert_eq!(schema["properties"]["range"]["type"], "string");
+        assert!(validate("lokana_excel_read_active", &json!({
+            "path":"C:/data/piutang.xlsx", "sheet":"Piutang", "range":"A1:D20"
+        })).is_ok());
+        for args in [
+            json!({"path":"C:/data/piutang.xlsx", "sheet":"Piutang"}),
+            json!({"path":"C:/data/piutang.xlsx", "range":"A1:D20"}),
+            json!({"sheet":"Piutang", "range":"A1:D20"}),
+            json!({"path":"C:/data/piutang.xlsx", "sheet":"Piutang", "range":"A1:D20", "write":true}),
+        ] {
+            assert!(validate("lokana_excel_read_active", &args).is_err(),
+                "read aktif menolak argumen kurang/di luar skema: {args}");
+        }
     }
 
     #[test]
