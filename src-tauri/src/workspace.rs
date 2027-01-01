@@ -2945,6 +2945,7 @@ pub async fn xl_excel_com_action(
 /// disk), this observes live in-memory values and formulas. This
 /// is read-only, workspace-scoped, and requires an exact registered
 /// workbook path supplied by xl_workbook_tabs.
+#[tauri::command]
 pub async fn xl_excel_com_read_active(
     app: AppHandle,
     path: String,
