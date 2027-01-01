@@ -734,7 +734,7 @@ mod tests {
         assert!(!needs_confirm("lokana_context"));
         assert!(!needs_confirm("lokana_draft_chat"), "draft saja, kirim yang konfirmasi");
         assert!(!needs_confirm("lokana_excel_read_active"), "read aktif tidak minta consent tulis");
-        assert!(!stop_blocks("lokana_excel_read_active", true), "STOP tetap mengizinkan read-only");
+        assert!(stop_blocks("lokana_excel_read_active", true), "STOP blocks workbook reads too");
     }
 
     #[test]
