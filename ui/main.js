@@ -7254,16 +7254,16 @@ el("updateInstall").addEventListener("click", async () => {
 // Rust via set_adblock_script. The copy bundled with
 // the app is the fallback until a download succeeds. The on/off
 // switch is global for every youtube.com service.
-const ADBLOCK_BUNDLED_VERSION = "1.3.0";
+const ADBLOCK_BUNDLED_VERSION = "1.3.1";
 const ADBLOCK_MANIFEST_URL = "https://raw.githubusercontent.com/Thecaracter/Lokana/main/adblock/manifest.json";
 const ADBLOCK_SCRIPT_URL = "https://raw.githubusercontent.com/Thecaracter/Lokana/main/adblock/youtube.js";
 // S6 (v0.17.2): the expected SHA-256 of the adblock script in
-// the repo (adblock/youtube.js v1.2.0). A downloaded script
+// the repo (adblock/youtube.js; version is in manifest.json). A downloaded script
 // whose hash does not match is refused, so a compromised repo
 // or a corrupted download cannot inject code into YouTube
 // webviews. Changing the script means shipping a new app
 // release carrying the new hash (see BLUEPRINT §48).
-const ADBLOCK_EXPECTED_SHA256 = "8a6188c3a0dd87a2d956eaed44e74c9473ba8bd14eeb13812d8783063857924a";
+const ADBLOCK_EXPECTED_SHA256 = "8a1af95ec78fbc11f9d3b2cc6d5ec86e4e244de471209ee9e07086a0f15229c5";
 async function sha256Hex(text) {
   if (!window.crypto || !crypto.subtle) throw new Error("no subtle crypto");
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -10796,6 +10796,17 @@ async function executeAiCommand(cmd) {
       const st = await invoke("xl_workbook_tabs");
       xlTabsRender(st);
       return JSON.stringify(st);
+    }
+    case "lokana_excel_read_active": {
+      const st = await invoke("xl_workbook_tabs");
+      const wanted = String(a.path || "").replace(/\//g, "\\").toLowerCase();
+      const active = (st.tabs || []).find(t => t.active);
+      if (!active || String(active.path || "").replace(/\//g, "\\").toLowerCase() !== wanted) {
+        throw new Error("Workbook yang diminta bukan tab aktif; panggil lokana_workbook_list lalu pilih path aktif.");
+      }
+      return await invoke("xl_excel_com_read_active", {
+        path: active.path, sheet: a.sheet, range: a.range,
+      });
     }
     case "lokana_workbook_activate": {
       await showExcelMain();

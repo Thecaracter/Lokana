@@ -117,9 +117,9 @@ console.log("v0.1.2 feature tests OK");
 const cargoToml = readFileSync("src-tauri/Cargo.toml", "utf8");
 const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(pkg.version, "0.3.23-2");
-assert.equal(tauriConf.version, "0.3.23-2");
-assert.ok(cargoToml.includes('version = "0.3.23-2"'));
+assert.equal(pkg.version, "0.3.23-3");
+assert.equal(tauriConf.version, "0.3.23-3");
+assert.ok(cargoToml.includes('version = "0.3.23-3"'));
 assert.ok(cargoToml.includes('[profile.release]'));
 assert.ok(cargoToml.includes('lto = "thin"'));
 assert.ok(cargoToml.includes('strip = "symbols"'));
@@ -1882,13 +1882,17 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     "lokana_click","lokana_type_text","lokana_navigate","lokana_zoom",
     "lokana_layout","lokana_pane_assign","lokana_workbook_activate",
     "lokana_workbook_close","lokana_file_open","lokana_excel_edit",
-    "lokana_excel_save","lokana_draft_chat","lokana_send_chat","lokana_stop"]) {
+    "lokana_excel_save","lokana_excel_read_active","lokana_draft_chat","lokana_send_chat","lokana_stop"]) {
     assert.ok(aiRs.includes(t), "registry parity " + t);
   }
   assert.ok(mcpRs.includes("ai_control::mcp_tools()")
     && agentRs.includes("ai_control::agent_tools()")
     && agentRs.includes("execute_ai_parity_tool"),
     "Muse MCP dan API-key agent: registry sama");
+  assert.ok(wsRs.includes("xl_excel_com_read_active") && wsRs.includes("Batas baca workbook aktif adalah 500 cell")
+    && js.includes('case "lokana_excel_read_active"')
+    && libRs.includes("workspace::xl_excel_com_read_active"),
+    "MCP dapat membaca range live workbook aktif dengan batas dan executor GUI");
   assert.ok(js.includes("executeAiCommand") && js.includes('invoke("ai_poll")')
     && js.includes('invoke("ai_cmd_result"'),
     "executor GUI + poll gabungan");
@@ -2209,7 +2213,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // fail-fast dialog modal. Tanpa bump versi.
 {
   const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkg.version, "0.3.23-2", "suffix -2 atas koreksi Pak, bukan .24");
+  assert.equal(pkg.version, "0.3.23-3", "lanjutan suffix -3, bukan .24");
   // 1 Stage marker LOKANA_COM_STAGE + label operasi di
   // Detail teknis timeout, stderr tail tidak dibuang.
   assert.ok(wsRs.includes('"LOKANA_COM_STAGE"')
@@ -2318,7 +2322,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
 // Tanpa bump versi.
 {
   const pkgJ = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkgJ.version, "0.3.23-2", "suffix -2 atas koreksi Pak, bukan .24");
+  assert.equal(pkgJ.version, "0.3.23-3", "lanjutan suffix -3, bukan .24");
   // 1 Judul: subjek Excel eksplisit, bukan "Belum muncul" saja.
   assert.ok(html.includes("<strong>Excel belum muncul di dalam Lokana.</strong>"),
     "judul banner Excel belum muncul");
@@ -2735,12 +2739,12 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
     && glueS.includes("let base_lx = if rect.hide_sidebar { 0.0 } else { SIDEBAR_W };"),
     "embed glue Excel lx 0/208, ribbon utuh di bawah tab bar");
   // Versi tidak berubah (tugas tanpa rilis/bump).
-  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.23-2"'),
-    "versi 0.3.23-2");
+  assert.ok(readFileSync("package.json", "utf8").includes('"version": "0.3.23-3"'),
+    "versi 0.3.23-3");
   console.log("sidebar sembunyi total tests OK");
 }
 
-// Adblock YouTube diperkuat (skrip v1.2.0): prune
+// Adblock YouTube diperkuat (skrip v1.3.1): prune
 // adPlacements/adSlots/playerAds dari ytInitialPlayerResponse +
 // fetch/XHR /youtubei/v1/player|next (fail-open, live/login
 // tidak disentuh), auto-skip 250 ms, aturan network YouTube di
@@ -2751,6 +2755,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   const yt = readFileSync("adblock/youtube.js", "utf8").replace(/\r\n/g, "\n");
   const man = JSON.parse(readFileSync("adblock/manifest.json", "utf8"));
   const sha = createHash("sha256").update(yt).digest("hex");
+  console.log("adblock youtube.js SHA-256:", sha);
   assert.ok(js.includes(`ADBLOCK_EXPECTED_SHA256 = "${sha}"`),
     "hash pin ui/main.js = sha256 adblock/youtube.js");
   assert.ok(js.includes(`ADBLOCK_BUNDLED_VERSION = "${man.version}"`)
@@ -2760,7 +2765,9 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
       "/youtubei/v1/player", "/youtubei/v1/next",
       "ytInitialPlayerResponse", "isLive", "playabilityStatus",
       "ad-showing", "playbackRate = 8", "adShowing ? 250 : 1000",
-      "ytp-skip-ad-button", "ytd-promoted-video-renderer"]) {
+      "ytp-skip-ad-button", "ytd-promoted-video-renderer",
+      "if (!enabled) return res", "if (!enabled) return descResponse.get.call(self)",
+      "if (enabled && cur && cur !== lastInitialSeen)"]) {
     assert.ok(yt.includes(marker), `youtube.js memuat ${marker}`);
   }
   const eng = readFileSync("src-tauri/src/adblock_engine.rs", "utf8");
@@ -2770,7 +2777,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
       "blocks_youtube_ad_endpoints_but_not_playback"]) {
     assert.ok(eng.includes(rule), `adblock_engine memuat ${rule}`);
   }
-  console.log("adblock YouTube v1.3.0 tests OK");
+  console.log("adblock YouTube v1.3.1 tests OK");
 }
 
 // v0.3.19-12 prioritas tinggi + tema + pengaturan
@@ -3340,7 +3347,7 @@ console.log("v0.3.8 iterasi 2 veto tests OK");
   assert.ok(css.includes("#agentPanel .agentStatusBar{display:flex!important}"), "status + STOP terlihat di panel kanan");
   assert.ok(js.includes("function aiBridgeDraft") && js.includes('aiMode = "apikey"; applyAiMode();'), "chip beralih mode lalu isi draft saja");
   assert.ok(!js.includes('".museQuickRow", "#agentAttachPill", ".agentStatusBar"'), "mode Muse tidak menyembunyikan jembatan/STOP");
-  assert.ok(pkg.version === "0.3.23-2" && pkg.version !== "0.3.24", "versi suffix -2, bukan .24");
+  assert.ok(pkg.version === "0.3.23-3" && pkg.version !== "0.3.24", "versi suffix -3, bukan .24");
   console.log("v0.3.23-1 AI bridge right panel tests OK");
 }
 

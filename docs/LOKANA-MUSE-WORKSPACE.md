@@ -295,3 +295,48 @@ roadmap dan belum teruji malam ini.
   dikompresi dan dipotong ke area relevan.
 - **Kompresi konteks:** riwayat panjang diringkas bertingkat, bukan dikirim
   mentah setiap giliran.
+
+## Koreksi arsitektur Muse + MCP (2027-01-01)
+
+Bagian roadmap/status di atas mencerminkan keadaan saat ditulis. Implementasi
+sekarang sudah memiliki **MCP lokal stdio** (`lokana --mcp-stdio`) dengan
+registry `lokana_*`, consent GUI untuk aksi tulis, STOP, audit, serta akses
+workspace/Excel. Karena itu, MCP lokal bukan lagi roadmap.
+
+Namun MCP lokal **tidak sama dengan koneksi Muse AI cloud**:
+
+- Mode Muse di Lokana membuka webview `muse.ai`; percakapan di webview itu
+  tidak otomatis diteruskan ke agent Lokana atau MCP lokal.
+- MCP stdio dijalankan oleh client lokal dan tidak menyediakan endpoint
+  jaringan yang dapat dipanggil dari VM cloud Meta.
+- Meta menyebut MCP sebagai salah satu interface connector dan mendokumentasi
+  review connector developer, tetapi dokumentasi publik yang diperiksa belum
+  menetapkan transport MCP, autentikasi runtime, atau jaminan bahwa custom
+  MCP pribadi dapat ditambahkan langsung ke Muse AI cloud.
+- Muse Code adalah produk berbeda; dukungan MCP di Muse Code tidak membuktikan
+  bahwa Muse AI cloud memiliki konfigurasi MCP yang sama.
+
+### Target tahap lokal
+
+1. Pertahankan MCP stdio lokal yang ada dan perluas tool Lokana melalui
+   registry tunggal yang dipakai MCP dan agent API-key.
+2. Pastikan tool yang memerlukan UI diarahkan ke executor GUI, dan tool tulis
+   tetap meminta consent Lokana per aksi. Read tetap dibatasi permission
+   workspace; semua aksi melewati STOP/audit yang sama.
+3. Dokumentasikan kontrak tool, transport lokal, consent, serta batasan
+   workbook aktif vs file `.xlsx` tersimpan.
+4. Jangan membuka port publik atau menaruh token MCP lokal di prompt Muse.
+
+### Syarat sebelum tahap Muse cloud
+
+Sebelum mengimplementasikan endpoint remote, verifikasi di akun Muse pengguna
+apakah Custom Connector dapat menerima API/MCP endpoint, lalu pastikan
+transport dan autentikasi yang benar. Endpoint yang dapat dijangkau cloud
+memerlukan adapter HTTPS serta jalur tunnel/hosting yang dipilih pengguna.
+Gateway wajib memakai kredensial terpisah/terputar, allowlist tool, batas
+workspace, validasi origin/host, dan mempertahankan consent GUI Lokana.
+Membuka tunnel saja tidak menggantikan autentikasi maupun otorisasi.
+
+Tidak ada klaim bahwa tahap lokal ini sendiri menyambungkan chat Muse cloud.
+Rincian sumber resmi dan hal yang belum terkonfirmasi ada di
+[`RISET-META-MUSE-REMOTE-MCP-2027-01-01.md`](RISET-META-MUSE-REMOTE-MCP-2027-01-01.md).

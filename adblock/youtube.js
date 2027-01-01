@@ -1,4 +1,4 @@
-// Lokana — YouTube adblock (script version 1.3.0, see manifest.json)
+// Lokana — YouTube adblock (script version 1.3.1, see manifest.json)
 //
 // Maintained in the Lokana repo (adblock/youtube.js) so it can be
 // updated independently of app releases: Lokana periodically
@@ -21,11 +21,10 @@
 //     something was actually removed — video, login, comments
 //     and live chat payloads pass through byte-identical.
 //  2. Cosmetic: ad slots/banners/overlays hidden with CSS.
-//  3. Auto-skip fallback for ads that still get through: click
-//     every skip-button variant, close overlay ads, and race the
-//     ad muted at 16x (seek-to-end as a bonus attempt; YouTube's
-//     ad player reverts seeks, so playback rate is what actually
-//     finishes the ad), checked every 250 ms while an ad shows.
+  //  3. Auto-skip fallback for ads that still get through: click
+  //     every skip-button variant and conservatively accelerate
+  //     short, visibly identified ads, checked every 250 ms while
+  //     an ad shows. The content's speed/mute are restored after.
 //     The content's own speed/mute are restored when the break
 //     ends.
 // It only ever runs on youtube.com hosts (Lokana checks before
@@ -40,6 +39,7 @@
   if (host !== "youtube.com" && !/\.youtube\.com$/.test(host)) return;
   if (window.__sodiumYtAdblock) return;
   window.__sodiumYtAdblock = true;
+  var enabled = window.__lokanaYtAdblockEnabled !== false;
 
   // ---------------------------------------------------------------
   // Layer 1: prune ad fields from player responses
@@ -147,14 +147,14 @@
   try {
     if (window.ytInitialPlayerResponse) {
       initialPlayerResponse = window.ytInitialPlayerResponse;
-      pruneAds(initialPlayerResponse);
+      if (enabled) pruneAds(initialPlayerResponse);
     }
     Object.defineProperty(window, "ytInitialPlayerResponse", {
       configurable: true,
       enumerable: true,
       get: function () { return initialPlayerResponse; },
       set: function (v) {
-        try { pruneAds(v); } catch (e) { /* fail-open */ }
+        try { if (enabled) pruneAds(v); } catch (e) { /* fail-open */ }
         initialPlayerResponse = v;
       }
     });
@@ -177,6 +177,7 @@
         }
         return promise.then(function (res) {
           try {
+            if (!enabled) return res;
             if (!res || typeof res.clone !== "function") return res;
             var ct = "";
             try { ct = (res.headers && res.headers.get("content-type")) || ""; } catch (e) { ct = ""; }
@@ -231,9 +232,9 @@
               configurable: true,
               enumerable: true,
               get: function () {
-                var original = descText.get.call(self);
-                try {
-                  if (self.readyState !== 4 || !isPlayerOrNextUrl(st.url)) return original;
+                  var original = descText.get.call(self);
+                  try {
+                    if (!enabled || self.readyState !== 4 || !isPlayerOrNextUrl(st.url)) return original;
                   if (!st.textDone) {
                     st.textDone = true;
                     var pruned = pruneJsonText(original);
@@ -247,8 +248,9 @@
               configurable: true,
               enumerable: true,
               get: function () {
-                try {
-                  if (!isPlayerOrNextUrl(st.url)) return descResponse.get.call(self);
+                  try {
+                    if (!enabled) return descResponse.get.call(self);
+                    if (!isPlayerOrNextUrl(st.url)) return descResponse.get.call(self);
                   var rt = self.responseType;
                   if (rt === "json") {
                     if (!st.respDone) {
@@ -311,9 +313,11 @@
 
   function injectStyle() {
     try {
-      if (document.getElementById("sodium-yt-adblock-style")) return;
+      var existing = document.getElementById("lokana-yt-adblock-style");
+      if (!enabled) { if (existing) existing.remove(); return; }
+      if (existing) return;
       var st = document.createElement("style");
-      st.id = "sodium-yt-adblock-style";
+      st.id = "lokana-yt-adblock-style";
       st.textContent = CSS_HIDE;
       (document.head || document.documentElement).appendChild(st);
     } catch (e) { /* page not ready yet; the observer retries */ }
@@ -326,6 +330,28 @@
   // once per break so the content's own speed/mute can be restored
   // when the break ends. null while no ad is showing.
   var adState = null;
+
+  // The Settings switch can turn the existing page controller off
+  // immediately, rather than only affecting future webviews.
+  function setEnabled(next) {
+    enabled = !!next;
+    window.__lokanaYtAdblockEnabled = enabled;
+    if (!enabled) {
+      if (adState) {
+        try {
+          if (adState.video) {
+            adState.video.playbackRate = adState.rate;
+            adState.video.muted = adState.muted;
+          }
+        } catch (e) { /* page may have replaced the video */ }
+        adState = null;
+      }
+      try { var old = document.getElementById("lokana-yt-adblock-style"); if (old) old.remove(); } catch (e) {}
+    } else {
+      injectStyle();
+    }
+  }
+  window.__lokanaSetYtAdblockEnabled = setEnabled;
 
   var SKIP_SELECTORS = [
     ".ytp-skip-ad-button",
@@ -386,6 +412,7 @@
   // 250 ms check interval; idle checks run at 500 ms).
   function skipAds() {
     try {
+      if (!enabled) return false;
       var player = document.querySelector(".html5-video-player");
       var video = player ? player.querySelector("video") : null;
       var adShowing = !!(player && player.classList &&
@@ -463,7 +490,7 @@
       if (!initialHookOk) {
         try {
           var cur = window.ytInitialPlayerResponse;
-          if (cur && cur !== lastInitialSeen) {
+          if (enabled && cur && cur !== lastInitialSeen) {
             lastInitialSeen = cur;
             pruneAds(cur);
           }

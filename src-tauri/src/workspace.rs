@@ -293,18 +293,34 @@ fn load_store(app: &AppHandle) -> Store {
     path.parent().map(load_store_at).unwrap_or_default()
 }
 
-/// Replace `dest` with `tmp`. std::fs::rename FAILS on Windows
-/// when dest already exists, which silently froze
-/// workspaces.json at its first write: picked folders and STOP
-/// changes never persisted (v0.1.5 root cause). Remove dest
-/// first, then rename; fall back to copy.
+/// Replace `dest` with `tmp` without deleting the old file first.
+/// On Windows MoveFileExW performs a same-volume replacement;
+/// elsewhere rename is atomic on the same filesystem. `tmp` is
+/// deliberately created beside `dest` by callers.
 pub(crate) fn replace_file(tmp: &Path, dest: &Path) -> Result<(), String> {
-    if dest.exists() {
-        let _ = std::fs::remove_file(dest);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::PCWSTR;
+        use windows::Win32::Storage::FileSystem::{
+            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+        };
+
+        let source: Vec<u16> = tmp.as_os_str().encode_wide().chain(Some(0)).collect();
+        let target: Vec<u16> = dest.as_os_str().encode_wide().chain(Some(0)).collect();
+        return unsafe {
+            MoveFileExW(
+                PCWSTR(source.as_ptr()),
+                PCWSTR(target.as_ptr()),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        }
+        .map_err(|e| e.to_string());
     }
-    std::fs::rename(tmp, dest).or_else(|_| {
-        std::fs::copy(tmp, dest).map(|_| ()).map_err(|e| e.to_string())
-    })
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::fs::rename(tmp, dest).map_err(|e| e.to_string())
+    }
 }
 
 pub(crate) fn save_store_at(data_dir: &Path, store: &Store) -> Result<(), String> {
@@ -2923,6 +2939,115 @@ pub async fn xl_excel_com_action(
     .await
     .unwrap_or_else(|e| Err(layperson_detail("Permintaan ke Excel gagal dijalankan. Coba lagi; bila tetap gagal, buka Detail teknis.", &format!("Thread COM Excel gagal: {e}"))))
 }
+
+/// Read a bounded range from the workbook currently open in the
+/// user's Excel instance. Unlike mcp_read_excel (saved .xlsx on
+/// disk), this observes live in-memory values and formulas. This
+/// is read-only, workspace-scoped, and requires an exact registered
+/// workbook path supplied by xl_workbook_tabs.
+pub async fn xl_excel_com_read_active(
+    app: AppHandle,
+    path: String,
+    sheet: String,
+    range: String,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        xl_excel_com_read_active_sync(app, path, sheet, range)
+    })
+    .await
+    .unwrap_or_else(|e| Err(format!("Excel read thread gagal: {e}")))
+}
+
+fn xl_excel_com_read_active_sync(
+    app: AppHandle,
+    path: String,
+    sheet: String,
+    range: String,
+) -> Result<String, String> {
+    let path = PathBuf::from(path);
+    let path_key = workbook_path_key(&path.to_string_lossy());
+    let tab = lock_recover(workbook_registry()).iter()
+        .find(|entry| workbook_path_key(&entry.tab.path) == path_key)
+        .map(|entry| entry.tab.clone())
+        .ok_or("Workbook tidak terdaftar/terbuka di Lokana; panggil lokana_workbook_list dulu.")?;
+    let active = lock_recover(active_tab_path()).clone();
+    if workbook_path_key(&active) != path_key {
+        return Err(format!("Workbook bukan tab aktif. Aktif: {active}"));
+    }
+    let ws = get_workspace(&app, &tab.ws_id, "read")?;
+    let target = resolve_in_root(Path::new(&ws.path), &tab.rel)?;
+    if !target.is_file() || workbook_path_key(&target.to_string_lossy()) != path_key {
+        return Err("Path workbook aktif tidak cocok dengan file workspace berizin.".into());
+    }
+    if sheet.trim().is_empty() || sheet.len() > 128 || sheet.chars().any(|c| c.is_control()) {
+        return Err("Nama sheet tidak valid.".into());
+    }
+    if range.is_empty() || range.len() > 64 || !range.chars().all(|c| c.is_ascii_alphanumeric() || c == ':' || c == '$') {
+        return Err("Range tidak valid. Contoh: A1 atau A1:F20.".into());
+    }
+    let cells = excel_range_cell_count(&range).ok_or("Format range tidak valid atau terlalu besar.")?;
+    if cells > 500 { return Err("Batas baca workbook aktif adalah 500 cell per panggilan.".into()); }
+
+    #[cfg(not(target_os = "windows"))]
+    { let _ = (target, sheet, range); return Err("Baca workbook aktif melalui Excel asli hanya tersedia di Windows.".into()); }
+
+    #[cfg(target_os = "windows")]
+    {
+        let target_s = target.to_string_lossy().to_string();
+        let hwnd = com_attach_hwnd_for_path(&target_s)
+            .or_else(|| excel_com_probe_workbook(&target_s).ok().flatten().map(|(h, _, _)| h))
+            .or_else(com_attach_hwnd_any)
+            .ok_or("Instance Excel pemilik workbook tidak ditemukan.")?;
+        let script = format!(
+            "{}\n{}\n{}",
+            COM_FINALLY_PS,
+            com_excel_acquire_ps(Some(hwnd)),
+            r#"
+$wb = $null; $alerts0 = $true; $wbSudahTerbuka = $false
+try {
+  $alerts0 = $excel.DisplayAlerts
+  foreach ($cand in $excel.Workbooks) { try { if ($cand.FullName -ieq $env:LOKANA_XL_PATH) { $wb = $cand; $wbSudahTerbuka = $true; break } } catch {} }
+  if ($null -eq $wb) { throw 'Workbook tidak sedang terbuka di instance Excel pemilik tab.' }
+  $ws = $wb.Worksheets.Item($env:LOKANA_XL_SHEET)
+  $rg = $ws.Range($env:LOKANA_XL_RANGE)
+  $values = $rg.Value2
+  $formulas = $rg.Formula
+  $out = @{ range = $env:LOKANA_XL_RANGE; values = $values; formulas = $formulas }
+  Write-Output (ConvertTo-Json -InputObject $out -Depth 8 -Compress)
+} finally { Close-LokanaExcel $excel $wb $alerts0 $wbSudahTerbuka $true }
+"#
+        );
+        let envs = com_attach_envs(Some(hwnd), vec![
+            ("LOKANA_COM_OPERATION", "read-active".into()),
+            ("LOKANA_XL_PATH", target.to_string_lossy().to_string()),
+            ("LOKANA_XL_SHEET", sheet.clone()),
+            ("LOKANA_XL_RANGE", range.clone()),
+        ]);
+        let out = excel_com_acquire_run(&script, &envs, Some(hwnd))?;
+        audit(&app, &ws.name, "excel_com_read_active", &tab.rel, &format!("{}!{} ({} cell)", sheet, range, cells));
+        Ok(out)
+    }
+}
+
+fn excel_range_cell_count(range: &str) -> Option<usize> {
+    fn cell(s: &str) -> Option<(usize, usize)> {
+        let s = s.replace('$', "");
+        let split = s.find(|c: char| c.is_ascii_digit())?;
+        let (col_s, row_s) = s.split_at(split);
+        if col_s.is_empty() || row_s.is_empty() || !col_s.bytes().all(|b| b.is_ascii_alphabetic()) || !row_s.bytes().all(|b| b.is_ascii_digit()) { return None; }
+        let mut col = 0usize;
+        for b in col_s.bytes() { col = col.checked_mul(26)?.checked_add((b.to_ascii_uppercase() - b'A' + 1) as usize)?; }
+        let row = row_s.parse::<usize>().ok()?;
+        if row == 0 { return None; }
+        Some((col, row))
+    }
+    let mut parts = range.split(':');
+    let (c1, r1) = cell(parts.next()?)?;
+    let (c2, r2) = match parts.next() { Some(v) => cell(v)?, None => (c1, r1) };
+    if parts.next().is_some() || c2 < c1 || r2 < r1 { return None; }
+    (c2 - c1 + 1).checked_mul(r2 - r1 + 1)
+}
+
 fn xl_excel_com_action_sync(
     app: AppHandle,
     id: String,
@@ -6469,8 +6594,19 @@ pub fn xl_restore_backup(app: AppHandle, id: String, rel: String, backup_name: S
     // Backup file saat ini dulu sebelum restore, supaya restore bisa dibatalkan.
     let backups = backup_dir(&app, &ws.id)?;
     let base = target.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "workbook.xlsx".into());
-    let _ = std::fs::copy(&target, backups.join(format!("{}__pre-restore__{}", now_ms(), base)));
-    std::fs::copy(&backup, &target).map_err(|e| e.to_string())?;
+    let pre_restore = backups.join(format!("{}__pre-restore__{}", now_ms(), base));
+    std::fs::copy(&target, &pre_restore)
+        .map_err(|e| format!("Restore dibatalkan: backup kondisi file saat ini gagal dibuat: {e}"))?;
+    let parent = target.parent().ok_or("Folder file Excel tidak valid.")?;
+    let tmp = parent.join(format!(".lokana-restore-{}-{base}", now_ms()));
+    if let Err(e) = std::fs::copy(&backup, &tmp) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("Restore gagal menyiapkan file sementara: {e}"));
+    }
+    if let Err(e) = replace_file(&tmp, &target) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("Restore gagal; file tujuan lama tetap dipertahankan: {e}"));
+    }
     invalidate_excel_cache(&target);
     audit(&app, &ws.name, "excel_restore_backup", &rel, &backup_name);
     Ok(())
@@ -7052,6 +7188,17 @@ mod tests {
         assert!(!p.allows("edit"));
         assert!(!p.allows("delete"));
         assert!(!p.allows("apa-aja"));
+    }
+
+    #[test]
+    fn excel_range_cell_count_is_bounded_and_validated() {
+        assert_eq!(excel_range_cell_count("A1"), Some(1));
+        assert_eq!(excel_range_cell_count("$B$2:D4"), Some(9));
+        assert_eq!(excel_range_cell_count("A1:Z20"), Some(520));
+        assert_eq!(excel_range_cell_count("D4:B2"), None);
+        assert_eq!(excel_range_cell_count("A0"), None);
+        assert_eq!(excel_range_cell_count("A1:B2:C3"), None);
+        assert_eq!(excel_range_cell_count("A1:bad!"), None);
     }
 
     #[test]

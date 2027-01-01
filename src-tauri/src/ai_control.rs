@@ -64,6 +64,7 @@ pub const TOOLS: &[ToolDef] = &[
     ToolDef { name: "lokana_workbook_close", description: "Tutup tab workbook. save=true simpan dulu, false buang, kosong=tolak bila kotor. Wajib konfirmasi.", risk: Risk::Confirm, backend: false, properties: r#"{"path":{"type":"string"},"save":{"type":"boolean"}}"#, required: &["path"] },
     ToolDef { name: "lokana_file_open", description: "Buka file Excel dari workspace berizin (workspace_id+rel) ke pane Excel.", risk: Risk::Ui, backend: false, properties: r#"{"workspace_id":{"type":"string"},"rel":{"type":"string"}}"#, required: &["workspace_id", "rel"] },
     ToolDef { name: "lokana_excel_read", description: "Baca range Excel workspace berizin read.", risk: Risk::Read, backend: true, properties: r#"{"workspace_id":{"type":"string"},"path":{"type":"string"},"sheet":{"type":"string"},"range":{"type":"string"}}"#, required: &["workspace_id", "path"] },
+    ToolDef { name: "lokana_excel_read_active", description: "Baca nilai dan formula range terbatas dari workbook yang sedang aktif/terbuka di Excel asli. path wajib persis dari lokana_workbook_list; sheet dan range wajib. Hanya workspace berizin read, maksimal 500 cell.", risk: Risk::Read, backend: false, properties: r#"{"path":{"type":"string"},"sheet":{"type":"string"},"range":{"type":"string"}}"#, required: &["path", "sheet", "range"] },
     ToolDef { name: "lokana_excel_edit", description: "Edit cell file .xlsx TERTUTUP di workspace berizin edit (backup+audit, wajib konfirmasi). save=true atau absen: tulis dan simpan file di disk. save=false: pratinjau diff saja, file tidak diubah. Ini BUKAN edit workbook yang sedang terbuka di Excel/Lokana: file yang terbuka sebagai tab atau terkunci Excel ditolak (tutup tab dulu, atau edit di Excel lalu lokana_excel_save).", risk: Risk::Confirm, backend: true, properties: r#"{"workspace_id":{"type":"string"},"path":{"type":"string"},"sheet":{"type":"string"},"save":{"type":"boolean"},"edits":{"type":"array","minItems":1,"maxItems":100,"items":{"type":"object","properties":{"cell":{"type":"string"},"value":{"type":"string"}},"required":["cell","value"],"additionalProperties":false}}}"#, required: &["workspace_id", "path", "sheet", "edits"] },
     ToolDef { name: "lokana_excel_save", description: "Simpan workbook yang SEDANG TERBUKA lewat Excel asli (COM calculate+save, backup+audit). path wajib = path tab aktif persis (cek lokana_workbook_list); executor menolak bila tab aktif berbeda. Wajib konfirmasi.", risk: Risk::Confirm, backend: false, properties: r#"{"path":{"type":"string"}}"#, required: &["path"] },
     ToolDef { name: "lokana_draft_chat", description: "Buat draft chat: ketik ke composer TANPA kirim, kembalikan draft_id terikat teks+hash+chat tujuan. Composer yang sudah berisi teks lain ditolak, tidak ditimpa diam-diam. User meninjau dulu.", risk: Risk::Draft, backend: false, properties: r#"{"service_id":{"type":"string"},"selector":{"type":"string"},"text":{"type":"string"},"send_selector":{"type":"string"}}"#, required: &["service_id", "selector", "text"] },
@@ -468,6 +469,9 @@ pub fn consent_summary(data_dir: Option<&Path>, name: &str, args: &Value) -> Str
         "lokana_file_open" => format!(
             "Buka file Excel workspace {}: {}",
             a_str(args, "workspace_id"), a_str(args, "rel")),
+        "lokana_excel_read_active" => format!(
+            "Baca workbook Excel AKTIF {}\nSheet: {}\nRange: {} (maks. 500 cell; nilai dan formula)",
+            a_str(args, "path"), a_str(args, "sheet"), a_str(args, "range")),
         "lokana_excel_read" => format!(
             "Baca Excel workspace {} file {} sheet {} range {}",
             a_str(args, "workspace_id"), a_str(args, "path"),
@@ -718,8 +722,10 @@ mod tests {
         for must in ["lokana_context", "lokana_switch_service", "lokana_read_page",
                      "lokana_click", "lokana_type_text", "lokana_navigate",
                      "lokana_zoom", "lokana_layout", "lokana_pane_assign",
-                     "lokana_workbook_activate", "lokana_workbook_close",
-                     "lokana_file_open", "lokana_excel_edit", "lokana_excel_save",
+                      "lokana_workbook_activate", "lokana_workbook_close",
+                      "lokana_file_open", "lokana_excel_edit", "lokana_excel_save",
+                      "lokana_excel_read_active",
+                      "lokana_excel_read_active",
                      "lokana_draft_chat", "lokana_send_chat", "lokana_stop"] {
             assert!(mcp.iter().any(|n| n == must), "tool parity hilang: {must}");
         }
@@ -818,6 +824,7 @@ mod tests {
             ("lokana_workbook_close", json!({"path":"D:/data.xlsx","save":false}), "D:/data.xlsx"),
             ("lokana_excel_edit", json!({"workspace_id":"ws1","path":"data.xlsx","sheet":"Sheet1","save":false,"edits":[{"cell":"A1","value":"123"}]}), "A1 = 123"),
             ("lokana_excel_save", json!({"path":"D:/data.xlsx"}), "D:/data.xlsx"),
+            ("lokana_excel_read_active", json!({"path":"D:/data.xlsx","sheet":"Piutang","range":"A1:D20"}), "A1:D20"),
             ("lokana_draft_chat", json!({"service_id":"wa1","selector":"#box","text":"draft isi"}), "draft isi"),
             ("lokana_switch_service", json!({"service_id":"excel"}), "excel"),
             ("lokana_file_open", json!({"workspace_id":"ws1","rel":"laporan.xlsx"}), "laporan.xlsx"),

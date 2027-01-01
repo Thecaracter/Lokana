@@ -2447,19 +2447,21 @@ fn create_service_webview(
     if *state.adblock_enabled.lock().unwrap() {
         let css = crate::adblock_engine::cosmetic_css(url);
         if !css.is_empty() {
-            init_script.push_str("\n;\n(function(){try{var st=document.createElement('style');st.textContent=");
+            init_script.push_str("\n;\n(function(){try{var st=document.createElement('style');st.id='lokana-network-adblock-style';st.textContent=");
             init_script.push_str(&serde_json::to_string(&css).unwrap_or_else(|_| "\"\"".into()));
             init_script.push_str(";(document.head||document.documentElement).appendChild(st);}catch(e){}})();");
         }
     }
-    if *state.adblock_enabled.lock().unwrap() {
-        if let Some(host) = parsed.host_str() {
-            if is_youtube_host(host) {
-                let script = state.adblock_script.lock().unwrap().clone();
-                if !script.is_empty() {
-                    init_script.push_str("\n;\n");
-                    init_script.push_str(&script);
-                }
+    if let Some(host) = parsed.host_str() {
+        if is_youtube_host(host) {
+            // Keep the controller installed even when filtering is
+            // initially off, so Settings can toggle the live page.
+            let enabled = *state.adblock_enabled.lock().unwrap();
+            init_script.push_str("\n;window.__lokanaYtAdblockEnabled=");
+            init_script.push_str(if enabled { "true;\n;" } else { "false;\n;" });
+            let script = state.adblock_script.lock().unwrap().clone();
+            if !script.is_empty() {
+                init_script.push_str(&script);
             }
         }
     }
@@ -6666,11 +6668,25 @@ fn set_adblock_script(state: State<'_, AppState>, script: String) -> Result<(), 
     Ok(())
 }
 
-/// Switch the YouTube adblock on or off (applies at webview
-/// creation, like the script itself).
+/// Switch adblocking on/off. Network requests are checked live;
+/// cosmetic filters and YouTube's page controller are updated in
+/// existing service webviews when possible.
 #[tauri::command]
-fn set_adblock_enabled(state: State<'_, AppState>, enabled: bool) {
+fn set_adblock_enabled(app: tauri::AppHandle, state: State<'_, AppState>, enabled: bool) {
     *state.adblock_enabled.lock().unwrap() = enabled;
+    let urls = state.service_urls.lock().unwrap().clone();
+    for (id, url) in urls {
+        let Ok(parsed) = tauri::Url::parse(&url) else { continue };
+        let css = crate::adblock_engine::cosmetic_css(&url);
+        let css_json = serde_json::to_string(&css).unwrap_or_else(|_| "\"\"".into());
+        let is_youtube = parsed.host_str().map(is_youtube_host).unwrap_or(false);
+        let js = format!(
+            "(function(){{var s=document.getElementById('lokana-network-adblock-style');if({enabled}){{if(!s){{s=document.createElement('style');s.id='lokana-network-adblock-style';(document.head||document.documentElement).appendChild(s);}}s.textContent={css_json};}}else if(s){{s.remove();}}if({is_youtube}){{if(typeof window.__lokanaSetYtAdblockEnabled==='function')window.__lokanaSetYtAdblockEnabled({enabled});}}}})();"
+        );
+        if let Some(webview) = app.get_webview(&label_for(&id)) {
+            let _ = webview.eval(&js);
+        }
+    }
 }
 
 /// How many requests the Brave-engine adblock has blocked
@@ -7825,6 +7841,7 @@ pub fn run() {
             workspace::xl_excel_com_edit,
             workspace::xl_excel_status,
             workspace::xl_excel_com_action,
+            workspace::xl_excel_com_read_active,
             workspace::xl_excel_embed_open,
             workspace::xl_excel_embed_resize,
             workspace::xl_excel_embed_hide,
